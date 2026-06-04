@@ -2,6 +2,7 @@ package com.sarqyt.android.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,34 +27,37 @@ import com.sarqyt.model.Order
 
 @Composable
 fun OrdersScreen(orders: List<Order>) {
+    val isDark = isSystemInDarkTheme()
+    val bg = if (isDark) DarkBackground else SlateBackground
+    val onBg = if (isDark) DarkText else SlateText
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SlateBackground)
+            .background(bg)
             .padding(horizontal = 20.dp)
     ) {
         Text(
             text = "Мои спасения",
             fontWeight = FontWeight.ExtraBold,
             fontSize = 30.sp,
-            color = SlateText,
+            color = onBg,
             modifier = Modifier.padding(top = 16.dp, bottom = 20.dp)
         )
 
         if (orders.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         Icons.Default.ConfirmationNumber,
                         contentDescription = null,
-                        tint = SlateTextLight,
+                        tint = subtle,
                         modifier = Modifier.size(64.dp)
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text("У вас пока нет активных заказов.", color = SlateTextMuted, fontWeight = FontWeight.Medium)
+                    Text("У вас пока нет активных заказов.", color = muted, fontWeight = FontWeight.Medium)
                 }
             }
         } else {
@@ -62,7 +66,7 @@ fun OrdersScreen(orders: List<Order>) {
                 contentPadding = PaddingValues(bottom = 100.dp)
             ) {
                 items(orders, key = { it.id }) { order ->
-                    OrderCard(order)
+                    OrderCard(order, isDark)
                 }
             }
         }
@@ -70,15 +74,21 @@ fun OrdersScreen(orders: List<Order>) {
 }
 
 @Composable
-private fun OrderCard(order: Order) {
+private fun OrderCard(order: Order, isDark: Boolean) {
+    val surface = if (isDark) DarkCard else SlateCard
+    val onSurface = if (isDark) DarkText else SlateText
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+    val border = if (isDark) DarkBorder else SlateBorder
+    val inputBg = if (isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = SlateCard),
+        colors = CardDefaults.cardColors(containerColor = surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
-            // Header: order ID + thumbnail
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -89,7 +99,7 @@ private fun OrderCard(order: Order) {
                 Column {
                     Text(
                         text = "Заказ ${order.id}",
-                        color = SlateTextLight,
+                        color = subtle,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp
@@ -98,14 +108,10 @@ private fun OrderCard(order: Order) {
                         text = order.listing.name,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 20.sp,
-                        color = SlateText
+                        color = onSurface
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                ) {
+                Box(modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))) {
                     AsyncImage(
                         model = order.listing.imageUrl,
                         contentDescription = null,
@@ -115,9 +121,8 @@ private fun OrderCard(order: Order) {
                 }
             }
 
-            HorizontalDivider(color = SlateBorder)
+            HorizontalDivider(color = border)
 
-            // Pickup time
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -129,24 +134,23 @@ private fun OrderCard(order: Order) {
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFFEE2E2)),
+                        .background(Color(0xFFDC2626).copy(alpha = if (isDark) 0.2f else 0.1f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.AccessTime, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(20.dp))
                 }
                 Column {
-                    Text("Заберите сегодня в интервале:", color = SlateTextLight, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text(order.listing.pickupTime, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = SlateText)
+                    Text("Заберите сегодня в интервале:", color = subtle, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(order.listing.pickupTime, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = onSurface)
                 }
             }
 
-            // QR code area (mock)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFFF8FAFC))
-                    .border(1.dp, SlateBorder, RoundedCornerShape(16.dp))
+                    .background(inputBg)
+                    .border(1.dp, border, RoundedCornerShape(16.dp))
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -154,22 +158,22 @@ private fun OrderCard(order: Order) {
                 Icon(
                     Icons.Default.QrCode2,
                     contentDescription = "QR код",
-                    tint = SlateText,
+                    tint = onSurface,
                     modifier = Modifier.size(56.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Покажите этот экран на кассе", color = SlateTextMuted, fontSize = 12.sp)
+                    Text("Покажите этот экран на кассе", color = muted, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(SarqytGreenExtraLight),
+                            .background(if (isDark) SarqytGreenDarker else SarqytGreenExtraLight),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             "Свайп для получения →",
-                            color = SarqytGreenDark,
+                            color = if (isDark) SarqytGreen else SarqytGreenDark,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)

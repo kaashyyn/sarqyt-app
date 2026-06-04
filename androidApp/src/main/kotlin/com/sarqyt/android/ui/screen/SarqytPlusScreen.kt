@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -43,32 +43,27 @@ private val plans = listOf(
     PlusPlan("max", "Max", "Максимальная экономия", 22_990, 43_200, 47, 24, bonusBags = 18)
 )
 
-private val features = listOf(
-    Triple(Icons.Default.Inventory2, "Фиксированное число пакетов", "по выгодной цене"),
-    Triple(Icons.Default.Storefront, "Ранний доступ к новым заведениям", ""),
-    Triple(Icons.Default.AccessTime, "Приоритет за 1 час до открытия", ""),
-    Triple(Icons.Default.Eco, "Эко-сертификат и статистика CO₂", "")
-)
-
 @Composable
 fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
     var selectedPlan by remember { mutableStateOf(plans[1]) }
     val isDark = isSystemInDarkTheme()
 
-    val bgColor = MaterialTheme.colorScheme.background
-    val cardColor = MaterialTheme.colorScheme.surface
-    val textColor = MaterialTheme.colorScheme.onBackground
-    val mutedColor = if (isDark) DarkTextMuted else SlateTextMuted
-    val borderColor = MaterialTheme.colorScheme.outline
+    // Explicit color choices that work in both light and dark
+    val bg = if (isDark) DarkBackground else SlateBackground
+    val surface = if (isDark) DarkCard else SlateCard
+    val onSurface = if (isDark) DarkText else SlateText
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+    val border = if (isDark) DarkBorder else SlateBorder
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(bg)
             .verticalScroll(rememberScrollState())
             .padding(bottom = 32.dp)
     ) {
-        // Header gradient
+        // Header gradient — always works, uses white text on green bg
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -91,7 +86,10 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
                     .offset(x = 20.dp, y = (-10).dp)
             )
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Icon(Icons.Default.Star, contentDescription = null, tint = KaspiYellow, modifier = Modifier.size(20.dp))
                     Text("Sarqyt Plus", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
                 }
@@ -104,14 +102,20 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
             }
         }
 
-        // Features
+        // Features list
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            features.forEach { (icon, title, subtitle) ->
+            val features = listOf(
+                Icons.Default.Inventory2 to "Фиксированное число пакетов по выгодной цене",
+                Icons.Default.Storefront to "Ранний доступ к новым заведениям",
+                Icons.Default.AccessTime to "Приоритет за 1 час до открытия",
+                Icons.Default.Eco to "Эко-сертификат и статистика CO₂"
+            )
+            features.forEach { (icon, title) ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -120,29 +124,23 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(SarqytGreen.copy(alpha = 0.12f)),
+                            .background(SarqytGreen.copy(alpha = if (isDark) 0.2f else 0.1f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(icon, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(18.dp))
                     }
-                    Column {
-                        Text(title, color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        if (subtitle.isNotEmpty()) {
-                            Text(subtitle, color = mutedColor, fontSize = 12.sp)
-                        }
-                    }
+                    Text(title, color = onSurface, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 }
             }
         }
 
-        // Plan selector header
+        // Section header
         Text(
             "Выберите план",
-            color = mutedColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            color = onSurface,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
         )
 
         // Plan cards
@@ -156,49 +154,61 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
                 PlanCard(
                     plan = plan,
                     isSelected = plan.id == selectedPlan.id,
-                    cardColor = cardColor,
-                    textColor = textColor,
-                    mutedColor = mutedColor,
-                    borderColor = borderColor,
+                    isDark = isDark,
+                    surface = surface,
+                    onSurface = onSurface,
+                    muted = muted,
+                    border = border,
                     onClick = { selectedPlan = plan }
                 )
             }
         }
 
-        // Summary
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Summary card — explicit surface background so text is always visible
         val pricePerBag = selectedPlan.price / selectedPlan.bags
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(surface)
+                .border(1.dp, border, RoundedCornerShape(16.dp))
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            HorizontalDivider(color = borderColor, modifier = Modifier.padding(bottom = 16.dp))
+            Text(
+                "ИТОГО В МЕСЯЦ",
+                color = muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
             ) {
-                Text("Итого в месяц", color = mutedColor, fontSize = 14.sp)
                 Text(
                     "${selectedPlan.price.formatTenge()} ₸",
-                    color = textColor,
+                    color = onSurface,          // explicit — always readable
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 22.sp
+                    fontSize = 28.sp
                 )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Один пакет", color = mutedColor, fontSize = 12.sp)
-                Text(
-                    "${pricePerBag.formatTenge()} ₸/пак",
-                    color = SarqytGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Один пакет", color = muted, fontSize = 11.sp)
+                    Text(
+                        "${pricePerBag.formatTenge()} ₸/пак",
+                        color = SarqytGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
             }
         }
+
+        Spacer(modifier = Modifier.height(20.dp))
 
         // CTA buttons
         Column(
@@ -211,7 +221,7 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
                 onClick = onSubscribe,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen)
             ) {
@@ -220,7 +230,8 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
                 Text(
                     "Подключить Sarqyt Plus",
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp
+                    fontSize = 15.sp,
+                    color = Color.White
                 )
             }
             TextButton(
@@ -229,7 +240,7 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
             ) {
                 Text(
                     "Не сейчас",
-                    color = mutedColor,
+                    color = muted,
                     fontWeight = FontWeight.Medium,
                     fontSize = 14.sp
                 )
@@ -242,30 +253,42 @@ fun SarqytPlusScreen(onSubscribe: () -> Unit, onDismiss: () -> Unit) {
 private fun PlanCard(
     plan: PlusPlan,
     isSelected: Boolean,
-    cardColor: Color,
-    textColor: Color,
-    mutedColor: Color,
-    borderColor: Color,
+    isDark: Boolean,
+    surface: Color,
+    onSurface: Color,
+    muted: Color,
+    border: Color,
     onClick: () -> Unit
 ) {
-    val borderCol = if (isSelected) SarqytGreen else borderColor
+    // Selected background: dark tinted green in dark mode, light green in light mode
+    val cardBg = when {
+        isSelected && isDark  -> Color(0xFF0D2818)   // dark green tint — text stays visible
+        isSelected && !isDark -> SarqytGreenExtraLight
+        else                  -> surface
+    }
+    val borderCol = if (isSelected) SarqytGreen else border
     val borderWidth = if (isSelected) 2.dp else 1.dp
+    // Text must contrast with cardBg — use explicit colors, not inherited
+    val nameColor = if (isSelected && !isDark) SarqytGreenDarker else onSurface
+    val tagColor  = if (isSelected && !isDark) SarqytGreenDark.copy(alpha = 0.75f) else muted
+    val priceColor = if (isSelected && !isDark) SarqytGreenDarker else onSurface
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(cardColor)
+            .background(cardBg)
             .border(borderWidth, borderCol, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(16.dp)
     ) {
         if (plan.isPopular) {
             Text(
-                "Хит",
+                "ХИТ",
                 color = Color.White,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.5.sp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .clip(RoundedCornerShape(20.dp))
@@ -274,27 +297,30 @@ private fun PlanCard(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Radio indicator
+            // Radio
             Box(
                 modifier = Modifier
                     .size(20.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .border(2.dp, if (isSelected) SarqytGreen else mutedColor, androidx.compose.foundation.shape.CircleShape),
+                    .clip(CircleShape)
+                    .border(2.dp, if (isSelected) SarqytGreen else muted, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (isSelected) {
                     Box(
                         modifier = Modifier
                             .size(10.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .clip(CircleShape)
                             .background(SarqytGreen)
                     )
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(plan.name, color = textColor, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(plan.name, color = nameColor, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     if (plan.bonusBags > 0) {
                         Text(
                             "+${plan.bonusBags}",
@@ -303,23 +329,23 @@ private fun PlanCard(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(SarqytGreen.copy(alpha = 0.12f))
+                                .background(SarqytGreen.copy(alpha = if (isDark) 0.25f else 0.12f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
-                Text(plan.tagline, color = mutedColor, fontSize = 12.sp)
+                Text(plan.tagline, color = tagColor, fontSize = 12.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     "${plan.oldPrice.formatTenge()} ₸",
-                    color = mutedColor,
+                    color = muted,
                     fontSize = 11.sp,
                     textDecoration = TextDecoration.LineThrough
                 )
                 Text(
                     "${plan.price.formatTenge()} ₸",
-                    color = textColor,
+                    color = priceColor,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 16.sp
                 )

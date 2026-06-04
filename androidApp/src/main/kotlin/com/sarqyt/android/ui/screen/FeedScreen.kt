@@ -31,6 +31,7 @@ import com.sarqyt.android.viewmodel.SarqytUiState
 import com.sarqyt.model.Category
 import com.sarqyt.model.Listing
 import kotlin.math.*
+import androidx.compose.foundation.isSystemInDarkTheme
 
 @Composable
 fun FeedScreen(
@@ -39,10 +40,12 @@ fun FeedScreen(
     onListingClick: (Listing) -> Unit,
     onRetry: () -> Unit
 ) {
+    val isDark = isSystemInDarkTheme()
+    val bg = if (isDark) DarkBackground else SlateBackground
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(SlateBackground),
+            .background(bg),
         contentPadding = PaddingValues(bottom = 100.dp)
     ) {
         // Eco stats card
@@ -60,7 +63,7 @@ fun FeedScreen(
                     text = "Что спасаем сегодня?",
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
-                    color = SlateText,
+                    color = if (isDark) DarkText else SlateText,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
                 LazyRow(
@@ -96,7 +99,7 @@ fun FeedScreen(
                 ) {
                     Text(
                         text = "В этой категории пока ничего нет.",
-                        color = SlateTextMuted
+                        color = if (isDark) DarkTextMuted else SlateTextMuted
                     )
                 }
             }
@@ -182,13 +185,18 @@ private fun StatPill(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () -> Unit) {
-    val bg = if (isSelected) SlateText else SlateCard
-    val textColor = if (isSelected) Color.White else SlateTextMuted
+    val isDark = isSystemInDarkTheme()
+    val surface = if (isDark) DarkCard else SlateCard
+    val onSurface = if (isDark) DarkText else SlateText
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val border = if (isDark) DarkBorder else SlateBorder
+    val bg = if (isSelected) onSurface else surface
+    val textColor = if (isSelected) if (isDark) DarkBackground else Color.White else muted
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .background(bg)
-            .border(1.dp, if (isSelected) SlateText else SlateBorder, RoundedCornerShape(20.dp))
+            .border(1.dp, if (isSelected) onSurface else border, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -200,30 +208,30 @@ private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () ->
             Category.CAFE -> Icons.Default.Restaurant
             Category.FASTFOOD -> Icons.Default.LunchDining
         }
-        Icon(icon, contentDescription = null, tint = if (isSelected) SarqytGreenLight else SlateTextMuted, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = null, tint = if (isSelected) SarqytGreenLight else muted, modifier = Modifier.size(14.dp))
         Text(category.displayName, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun StackBadge(status: ConnectionStatus) {
+    val isDark = isSystemInDarkTheme()
+    val surface = if (isDark) DarkCard else SlateCard
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val border = if (isDark) DarkBorder else SlateBorder
     val dotColor = when (status) {
         ConnectionStatus.ONLINE -> SarqytGreen
         ConnectionStatus.LOADING -> Color(0xFFF59E0B)
         ConnectionStatus.OFFLINE -> Color(0xFFEF4444)
-    }
-    val label = when (status) {
-        ConnectionStatus.ONLINE -> "GCP · PostgreSQL"
-        ConnectionStatus.LOADING -> "подключение..."
-        ConnectionStatus.OFFLINE -> "нет соединения"
     }
     Row(
         modifier = Modifier
             .padding(horizontal = 20.dp, vertical = 6.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(SlateCard)
-            .border(1.dp, SlateBorder, RoundedCornerShape(16.dp))
+            .background(surface)
+            .border(1.dp, border, RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -232,33 +240,33 @@ private fun StackBadge(status: ConnectionStatus) {
             modifier = Modifier
                 .size(32.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFFEFF6FF)),
+                .background(if (isDark) Color(0xFF1E3A5F) else Color(0xFFEFF6FF)),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Default.Cloud, contentDescription = null, tint = Color(0xFF3B82F6), modifier = Modifier.size(16.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text("Архитектура", color = SlateTextLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Text("KMM · GCP Cloud Run · PostgreSQL", color = SlateTextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Архитектура", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text("KMM · GCP Cloud Run · PostgreSQL", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
     }
 }
 
 @Composable
 private fun ListingCard(listing: Listing, onClick: () -> Unit) {
+    val isDark = isSystemInDarkTheme()
+    val surface = if (isDark) DarkCard else SlateCard
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+    val iconBg = if (isDark) DarkBackground else Color(0xFFF8FAFC)
     Card(
         modifier = Modifier
             .padding(horizontal = 20.dp, vertical = 6.dp)
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = SlateCard),
+        colors = CardDefaults.cardColors(containerColor = surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column {
@@ -338,7 +346,7 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SlateCard)
+                    .background(surface)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -348,17 +356,17 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFF8FAFC)),
+                        modifier = Modifier.size(32.dp).clip(CircleShape).background(iconBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = SlateTextMuted, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
                     }
-                    Text(listing.pickupTime, color = SlateTextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(listing.pickupTime, color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = "${listing.oldPrice.formatTenge()} ₸",
-                        color = SlateTextLight,
+                        color = subtle,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         textDecoration = TextDecoration.LineThrough
@@ -393,7 +401,7 @@ private fun SkeletonCard() {
     Card(
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = SlateCard)
+        colors = CardDefaults.cardColors(containerColor = if (isSystemInDarkTheme()) DarkCard else SlateCard)
     ) {
         Column {
             Box(modifier = Modifier.fillMaxWidth().height(160.dp).background(shimmerBrush))

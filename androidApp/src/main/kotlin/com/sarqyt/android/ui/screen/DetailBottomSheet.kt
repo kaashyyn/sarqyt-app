@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.sarqyt.android.ui.theme.*
-import com.sarqyt.model.Category
 import com.sarqyt.model.Listing
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -32,11 +31,19 @@ fun DetailBottomSheet(
     onReserve: () -> Unit,
     sheetState: SheetState
 ) {
+    val isDark = isSystemInDarkTheme()
+    val surface = if (isDark) DarkCard else SlateCard
+    val onSurface = if (isDark) DarkText else SlateText
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+    val border = if (isDark) DarkBorder else SlateBorder
+    val inputBg = if (isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = SlateCard
+        containerColor = surface
     ) {
         Column(
             modifier = Modifier
@@ -60,11 +67,7 @@ fun DetailBottomSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))
-                            )
-                        )
+                        .background(Brush.verticalGradient(colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
                 )
                 Text(
                     text = listing.category.displayName,
@@ -93,44 +96,43 @@ fun DetailBottomSheet(
                     text = listing.name,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 24.sp,
-                    color = SlateText,
+                    color = onSurface,
                     lineHeight = 28.sp,
                     modifier = Modifier.weight(1f)
                 )
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SarqytGreenExtraLight)
-                        .border(1.dp, SarqytGreenLight, RoundedCornerShape(12.dp))
+                        .background(if (isDark) SarqytGreenDarker else SarqytGreenExtraLight)
+                        .border(1.dp, if (isDark) SarqytGreenDark else SarqytGreenLight, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(Icons.Default.Star, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
-                    Text("4.8", color = SarqytGreenDark, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("4.8", color = if (isDark) SarqytGreen else SarqytGreenDark, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
             // Address
             Row(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(Icons.Default.LocationOn, contentDescription = null, tint = SlateTextMuted, modifier = Modifier.size(16.dp))
-                Text(listing.address, color = SlateTextMuted, fontSize = 14.sp)
+                Icon(Icons.Default.LocationOn, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
+                Text(listing.address, color = muted, fontSize = 14.sp)
             }
 
-            // Surprise bag description
+            // Surprise bag box
             Row(
                 modifier = Modifier
                     .padding(horizontal = 24.dp)
                     .padding(top = 8.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFFFFFBEB))
-                    .border(1.dp, Color(0xFFFDE68A), RoundedCornerShape(20.dp))
+                    .background(if (isDark) Color(0xFF1C1608) else Color(0xFFFFFBEB))
+                    .border(1.dp, if (isDark) Color(0xFF78350F) else Color(0xFFFDE68A), RoundedCornerShape(20.dp))
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -138,15 +140,15 @@ fun DetailBottomSheet(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFFFEF3C7)),
+                        .background(if (isDark) Color(0xFF291A00) else Color(0xFFFEF3C7)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(24.dp))
                 }
                 Column {
-                    Text("Пакет-Сюрприз", fontWeight = FontWeight.Bold, color = Color(0xFF78350F), fontSize = 14.sp)
+                    Text("Пакет-Сюрприз", fontWeight = FontWeight.Bold, color = if (isDark) Color(0xFFFCD34D) else Color(0xFF78350F), fontSize = 14.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text(listing.description, color = Color(0xFF92400E).copy(alpha = 0.8f), fontSize = 12.sp, lineHeight = 18.sp)
+                    Text(listing.description, color = if (isDark) Color(0xFFFBBF24).copy(alpha = 0.7f) else Color(0xFF92400E).copy(alpha = 0.8f), fontSize = 12.sp, lineHeight = 18.sp)
                 }
             }
 
@@ -163,18 +165,18 @@ fun DetailBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFF8FAFC)),
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(inputBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = SlateTextMuted, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
                     }
                     Column {
-                        Text("ВРЕМЯ ЗАБОРА", color = SlateTextLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Text(listing.pickupTime, color = SlateText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("ВРЕМЯ ЗАБОРА", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(listing.pickupTime, color = onSurface, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("ОСТАЛОСЬ", color = SlateTextLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("ОСТАЛОСЬ", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text(
                         text = "${listing.bagsLeft} шт",
                         color = Color(0xFFDC2626),
@@ -182,27 +184,23 @@ fun DetailBottomSheet(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFFEE2E2))
+                            .background(Color(0xFFDC2626).copy(alpha = if (isDark) 0.2f else 0.1f))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
-            HorizontalDivider(color = SlateBorder, modifier = Modifier.padding(horizontal = 24.dp))
+            HorizontalDivider(color = border, modifier = Modifier.padding(horizontal = 24.dp))
 
             // Price + button
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(24.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Column {
-                        Text("К ОПЛАТЕ", color = SlateTextLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text("К ОПЛАТЕ", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Row(
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -215,7 +213,7 @@ fun DetailBottomSheet(
                             )
                             Text(
                                 text = "${listing.oldPrice.formatTenge()} ₸",
-                                color = SlateTextLight,
+                                color = subtle,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 textDecoration = TextDecoration.LineThrough,
@@ -224,20 +222,16 @@ fun DetailBottomSheet(
                         }
                     }
                 }
-
                 Spacer(Modifier.height(16.dp))
-
                 Button(
                     onClick = if (listing.bagsLeft > 0) onReserve else ({}),
                     enabled = listing.bagsLeft > 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = SlateText,
+                        containerColor = if (isDark) SarqytGreen else SlateText,
                         contentColor = Color.White,
-                        disabledContainerColor = SlateText.copy(alpha = 0.4f)
+                        disabledContainerColor = if (isDark) SarqytGreenDarker else SlateText.copy(alpha = 0.4f)
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp)
                 ) {
