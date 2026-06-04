@@ -102,6 +102,10 @@ private fun SarqytApp() {
                     onListingClick = { viewModel.selectListing(it) }
                 )
                 Tab.ORDERS -> OrdersScreen(orders = uiState.orders)
+                Tab.PLUS -> SarqytPlusScreen(
+                    onSubscribe = { /* TODO: handle subscription */ },
+                    onDismiss = { currentTab = Tab.FEED }
+                )
             }
         }
     }
@@ -155,7 +159,7 @@ private fun SarqytTopBar(connectionStatus: ConnectionStatus, hasOrders: Boolean)
     }
 
     Surface(
-        color = Color.White.copy(alpha = 0.9f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
         shadowElevation = 1.dp
     ) {
         Row(
@@ -192,10 +196,10 @@ private fun SarqytTopBar(connectionStatus: ConnectionStatus, hasOrders: Boolean)
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFF1F5F9)),
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Person, contentDescription = "Профиль", tint = SlateTextMuted, modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Person, contentDescription = "Профиль", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -204,7 +208,8 @@ private fun SarqytTopBar(connectionStatus: ConnectionStatus, hasOrders: Boolean)
 enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     FEED("Витрина", Icons.Default.Store, Icons.Default.Store),
     MAP("Карта", Icons.Default.Map, Icons.Default.Map),
-    ORDERS("Билеты", Icons.Default.Receipt, Icons.Default.Receipt)
+    ORDERS("Билеты", Icons.Default.Receipt, Icons.Default.Receipt),
+    PLUS("Plus", Icons.Default.Star, Icons.Default.Star)
 }
 
 @Composable
@@ -214,7 +219,7 @@ private fun SarqytBottomNav(
     onTabSelect: (Tab) -> Unit
 ) {
     NavigationBar(
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
         modifier = Modifier.navigationBarsPadding()
     ) {

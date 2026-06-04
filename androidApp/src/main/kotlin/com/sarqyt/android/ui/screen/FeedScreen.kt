@@ -377,7 +377,11 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
 
 @Composable
 private fun SkeletonCard() {
-    val shimmerColors = listOf(Color(0xFFE2E8F0), Color(0xFFF1F5F9), Color(0xFFE2E8F0))
+    val shimmerColors = listOf(
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.1f),
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+    )
     val transition = rememberInfiniteTransition(label = "shimmer")
     val xOffset by transition.animateFloat(
         initialValue = -400f, targetValue = 400f,
