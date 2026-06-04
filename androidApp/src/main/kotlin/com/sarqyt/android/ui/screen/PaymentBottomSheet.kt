@@ -1,0 +1,164 @@
+package com.sarqyt.android.ui.screen
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sarqyt.android.ui.theme.*
+import com.sarqyt.model.Listing
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PaymentBottomSheet(
+    listing: Listing,
+    isLoading: Boolean,
+    onPay: () -> Unit,
+    onDismiss: () -> Unit,
+    sheetState: SheetState
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = SlateCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Оформление",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 24.sp,
+                color = SlateText
+            )
+            Spacer(Modifier.height(6.dp))
+            Row {
+                Text("Вы спасаете пакет из ", color = SlateTextMuted, fontSize = 14.sp)
+                Text(listing.name, fontWeight = FontWeight.Bold, color = SlateText, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // Security badge
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF8FAFC))
+                    .border(1.dp, SlateBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Shield, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
+                Text("Транзакция через GCP · PostgreSQL · SSL", color = SlateTextLight, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Price breakdown
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFFF8FAFC))
+                    .border(1.dp, SlateBorder, RoundedCornerShape(20.dp))
+                    .padding(16.dp)
+            ) {
+                PriceRow("Стоимость", "${listing.price.formatTenge()} ₸", valueColor = SlateText)
+                Spacer(Modifier.height(8.dp))
+                PriceRow("Эко-сбор", "0 ₸", valueColor = SarqytGreenDark)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = SlateBorder)
+                PriceRow(
+                    label = "Итого к оплате",
+                    value = "${listing.price.formatTenge()} ₸",
+                    labelBold = true,
+                    valueColor = SarqytGreenDark,
+                    valueFontSize = 22
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // Kaspi Pay button
+            Button(
+                onClick = onPay,
+                enabled = !isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KaspiYellow,
+                    contentColor = Color.Black,
+                    disabledContainerColor = KaspiYellow.copy(alpha = 0.6f)
+                ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = Color.Black,
+                        strokeWidth = 2.5.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text("Обработка...", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("K", color = KaspiYellow, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text("Оплатить через Kaspi", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                }
+            }
+
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Отмена", color = SlateTextLight, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PriceRow(
+    label: String,
+    value: String,
+    labelBold: Boolean = false,
+    valueColor: Color = SlateText,
+    valueFontSize: Int = 14
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = SlateTextMuted, fontSize = 14.sp, fontWeight = if (labelBold) FontWeight.Bold else FontWeight.Normal)
+        Text(value, color = valueColor, fontSize = valueFontSize.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun Int.formatTenge(): String =
+    this.toString().reversed().chunked(3).joinToString(" ").reversed()
