@@ -77,17 +77,6 @@
         .status-dot.loading { background:#f59e0b; animation:pulse-dot 1s infinite; }
         @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:.4} }
 
-        .sub-plan { transition:all .2s; cursor:pointer; }
-        .sub-plan.selected { border-color:#059669 !important; background:linear-gradient(135deg,#ecfdf5,#d1fae5) !important; }
-
-        @keyframes badge-shine { 0%{left:-60%} 100%{left:110%} }
-        .shine-badge::after {
-            content:''; position:absolute; top:0; left:-60%;
-            width:40%; height:100%;
-            background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
-            animation:badge-shine 2.2s infinite;
-        }
-
         .city-item { transition:background .15s; }
         .city-item:hover  { background:#f0fdf4; }
         .city-item.active { background:#ecfdf5; }
@@ -211,10 +200,6 @@
             </button>
         </div>
         <div class="flex items-center gap-2">
-            <button onclick="openSub()" class="relative flex items-center gap-1.5 bg-gradient-to-r from-amber-400 to-orange-400 text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow-md hover:shadow-lg transition-shadow shine-badge overflow-hidden">
-                <i data-lucide="zap" class="w-3.5 h-3.5 fill-current"></i>
-                Подписка
-            </button>
             <button onclick="toggleDark()" id="dark-toggle"
                 class="w-9 h-9 bg-slate-100 rounded-full flex items-center justify-center hover:bg-slate-200 transition-colors">
                 <i data-lucide="moon" class="w-4 h-4 text-slate-600" id="dark-icon"></i>
@@ -243,19 +228,6 @@
                     </div>
                 </div>
             </div>
-        </div>
-
-        <div id="sub-promo" class="px-5 mb-3">
-            <button onclick="openSub()" class="w-full bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl px-4 py-3 flex items-center gap-3 text-left hover:shadow-md transition-shadow">
-                <div class="w-10 h-10 bg-gradient-to-br from-amber-400 to-orange-400 rounded-xl flex items-center justify-center shrink-0 shadow">
-                    <i data-lucide="zap" class="w-5 h-5 text-white fill-current"></i>
-                </div>
-                <div class="flex-1">
-                    <p class="text-[11px] font-bold text-amber-700 uppercase tracking-wide">Sarqyt Plus</p>
-                    <p class="text-sm font-bold text-slate-700">12 пакетов за <span class="text-orange-500">12 990 ₸</span> в месяц</p>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-amber-400 shrink-0"></i>
-            </button>
         </div>
 
         <div class="px-5 mb-2">
@@ -322,40 +294,6 @@
             <p class="text-sm text-slate-400 mb-5">Показываем заведения поблизости</p>
             <div class="space-y-2" id="city-list"></div>
             <p class="text-center text-xs text-slate-300 mt-6">Скоро в других городах Казахстана</p>
-        </div>
-    </div>
-
-    <!-- ══ SUB SHEET ══ -->
-    <div id="sub-sheet" class="sheet sheet-z60 max-h-[90vh] overflow-y-auto">
-        <div class="w-12 h-1.5 bg-slate-200 rounded-full mx-auto my-3"></div>
-        <div class="px-6 pt-2 pb-8">
-            <div class="flex items-center gap-3 mb-4">
-                <div class="w-10 h-10 bg-gradient-to-br from-amber-400 to-orange-500 rounded-2xl flex items-center justify-center shadow-lg">
-                    <i data-lucide="zap" class="w-5 h-5 text-white fill-current"></i>
-                </div>
-                <div>
-                    <h3 class="font-display font-black text-2xl text-slate-800 leading-none">Sarqyt Plus</h3>
-                    <p class="text-xs text-amber-600 font-bold">Экономь больше каждый месяц</p>
-                </div>
-            </div>
-            <div class="space-y-2 mb-5">
-                <div class="flex items-center gap-3"><div class="w-7 h-7 bg-sarqyt-50 rounded-full flex items-center justify-center shrink-0"><i data-lucide="check" class="w-4 h-4 text-sarqyt-600"></i></div><p class="text-sm text-slate-600">Фиксированное число пакетов по выгодной цене</p></div>
-                <div class="flex items-center gap-3"><div class="w-7 h-7 bg-sarqyt-50 rounded-full flex items-center justify-center shrink-0"><i data-lucide="check" class="w-4 h-4 text-sarqyt-600"></i></div><p class="text-sm text-slate-600">Ранний доступ к новым заведениям</p></div>
-                <div class="flex items-center gap-3"><div class="w-7 h-7 bg-sarqyt-50 rounded-full flex items-center justify-center shrink-0"><i data-lucide="check" class="w-4 h-4 text-sarqyt-600"></i></div><p class="text-sm text-slate-600">Приоритет за 1 час до открытия</p></div>
-                <div class="flex items-center gap-3"><div class="w-7 h-7 bg-sarqyt-50 rounded-full flex items-center justify-center shrink-0"><i data-lucide="check" class="w-4 h-4 text-sarqyt-600"></i></div><p class="text-sm text-slate-600">Эко-сертификат и статистика CO₂</p></div>
-            </div>
-            <h4 class="font-bold text-slate-700 mb-3">Выберите план</h4>
-            <div class="space-y-3" id="sub-plans"></div>
-            <div id="sub-summary" class="mt-4 bg-sarqyt-50 border border-sarqyt-100 rounded-2xl px-4 py-3 hidden">
-                <div class="flex justify-between items-center">
-                    <div><p class="text-xs font-bold text-sarqyt-600 uppercase tracking-wide">Итого в месяц</p><p class="font-display font-black text-2xl text-sarqyt-700" id="sub-total-price">—</p></div>
-                    <div class="text-right"><p class="text-xs text-slate-400">Один пакет</p><p class="font-bold text-slate-600" id="sub-per-pack">—</p></div>
-                </div>
-            </div>
-            <button onclick="subscribePlan()" class="mt-4 w-full bg-gradient-to-r from-amber-400 to-orange-500 text-white font-extrabold text-lg py-4 rounded-2xl shadow-xl transition-all transform active:scale-95 flex items-center justify-center gap-2">
-                <i data-lucide="zap" class="w-5 h-5 fill-current"></i> Подключить Sarqyt Plus
-            </button>
-            <button onclick="closeSub()" class="w-full text-slate-400 font-bold py-3 mt-1 text-sm">Не сейчас</button>
         </div>
     </div>
 
@@ -729,12 +667,6 @@ const DB_SEED = {
     ],
 };
 
-const SUB_PLANS = [
-    { id:'starter', label:'Стартер', packs:4,  price:4990,  oldPrice:7200,  perPack:1248, color:'slate',  popular:false, desc:'Попробуй без риска' },
-    { id:'plus',    label:'Plus',    packs:12, price:12990, oldPrice:21600, perPack:1083, color:'green',  popular:true,  desc:'Самый популярный выбор' },
-    { id:'max',     label:'Max',     packs:24, price:22990, oldPrice:43200, perPack:958,  color:'purple', popular:false, desc:'Максимальная экономия' },
-];
-
 const CATEGORIES = [
     { id:'all',      name:'Все',        icon:'compass'   },
     { id:'bakery',   name:'Выпечка',    icon:'croissant' },
@@ -754,7 +686,6 @@ let myOrders         = [];
 let totalSaved       = 0;
 let totalCo2         = 0;
 let isLoading        = false;
-let selectedPlan     = SUB_PLANS[1];
 let isDark           = false;
 
 // ═══════════════════════════════════
@@ -1041,73 +972,6 @@ function openCity() { renderCities(); openSheet_('city-sheet'); }
 function closeCity() { closeAll(); }
 
 // ═══════════════════════════════════
-// SUBSCRIPTION
-// ═══════════════════════════════════
-function renderSubPlans() {
-    document.getElementById('sub-plans').innerHTML = SUB_PLANS.map(p => {
-        const disc = Math.round((1 - p.price/p.oldPrice)*100);
-        const palette = {
-            slate:  { border:'border-slate-200', bg:'bg-white',         badge:'bg-slate-100 text-slate-600',   txt:'text-slate-500'   },
-            green:  { border:'border-sarqyt-300', bg:'bg-sarqyt-50/40', badge:'bg-sarqyt-500 text-white',      txt:'text-sarqyt-600'  },
-            purple: { border:'border-purple-200', bg:'bg-purple-50/40', badge:'bg-purple-500 text-white',      txt:'text-purple-600'  },
-        }[p.color];
-        const pkgGrad = { slate:'from-slate-300 to-slate-500', green:'from-sarqyt-400 to-sarqyt-600', purple:'from-purple-400 to-purple-600' }[p.color];
-
-        return `<button onclick="selectPlan('${p.id}', this)"
-            class="sub-plan w-full text-left border-2 rounded-2xl p-4 ${palette.border} ${palette.bg} ${p.id===selectedPlan.id?'selected':''}">
-            <div class="flex justify-between items-start mb-2">
-                <div>
-                    <div class="flex items-center gap-2">
-                        <span class="font-display font-black text-lg text-slate-800">${p.label}</span>
-                        ${p.popular ? `<span class="${palette.badge} text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wide">Хит</span>` : ''}
-                    </div>
-                    <p class="text-xs text-slate-400 mt-0.5">${p.desc}</p>
-                </div>
-                <div class="text-right">
-                    <div class="font-display font-black text-xl text-slate-800">${fmt(p.price)} ₸</div>
-                    <div class="text-xs text-slate-400 line-through">${fmt(p.oldPrice)} ₸</div>
-                </div>
-            </div>
-            <div class="flex items-center justify-between mt-3 pt-3 border-t border-slate-100/80">
-                <div class="flex items-center gap-1.5">
-                    ${Array.from({length:Math.min(p.packs,6)}).map(()=>`
-                        <div class="w-6 h-6 rounded-lg bg-gradient-to-br ${pkgGrad} flex items-center justify-center shadow-sm">
-                            <i data-lucide="package" class="w-3 h-3 text-white"></i>
-                        </div>`).join('')}
-                    ${p.packs>6 ? `<span class="text-xs font-bold text-slate-400">+${p.packs-6}</span>` : ''}
-                </div>
-                <span class="text-xs font-bold ${palette.txt}">−${disc}% · ${p.packs} пак.</span>
-            </div>
-        </button>`;
-    }).join('');
-    lucide.createIcons();
-    updateSubSummary();
-}
-
-// FIX: pass element directly, no global event
-function selectPlan(id, el) {
-    selectedPlan = SUB_PLANS.find(p => p.id === id);
-    document.querySelectorAll('.sub-plan').forEach(b => b.classList.remove('selected'));
-    el.classList.add('selected');
-    updateSubSummary();
-}
-
-function updateSubSummary() {
-    document.getElementById('sub-summary').classList.remove('hidden');
-    document.getElementById('sub-total-price').textContent = fmt(selectedPlan.price) + ' ₸';
-    document.getElementById('sub-per-pack').textContent    = fmt(selectedPlan.perPack) + ' ₸/пак';
-}
-
-function openSub()  { renderSubPlans(); openSheet_('sub-sheet'); }
-function closeSub() { closeAll(); }
-
-function subscribePlan() {
-    document.getElementById('sub-promo').style.display = 'none';
-    closeAll();
-    showToast('<i data-lucide="zap" class="w-4 h-4 fill-current text-amber-300"></i> Sarqyt Plus активирован! 🎉');
-}
-
-// ═══════════════════════════════════
 // SHEET HELPERS
 // ═══════════════════════════════════
 function openSheet_(id) {
@@ -1116,7 +980,7 @@ function openSheet_(id) {
 }
 
 function closeAll() {
-    ['detail-sheet','payment-sheet','city-sheet','sub-sheet'].forEach(id => {
+    ['detail-sheet','payment-sheet','city-sheet'].forEach(id => {
         document.getElementById(id).classList.remove('open');
     });
     document.getElementById('overlay').classList.remove('open');

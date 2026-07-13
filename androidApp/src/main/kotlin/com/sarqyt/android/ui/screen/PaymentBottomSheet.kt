@@ -2,7 +2,6 @@ package com.sarqyt.android.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +28,7 @@ fun PaymentBottomSheet(
     onDismiss: () -> Unit,
     sheetState: SheetState
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -75,7 +74,7 @@ fun PaymentBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Default.Shield, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
-                Text("Транзакция через GCP · PostgreSQL · SSL", color = subtle, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text("Защищённая оплата · SSL", color = subtle, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
 
             Spacer(Modifier.height(16.dp))
