@@ -1,9 +1,12 @@
 package com.sarqyt.android
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,11 +39,20 @@ import com.sarqyt.model.UserProfile
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Держим splash на экране, пока из DataStore не поднимется сохранённая сессия,
+        // иначе на долю секунды мелькает экран входа у уже залогиненного пользователя.
+        val splash = installSplashScreen()
+        var restoring = true
+        splash.setKeepOnScreenCondition { restoring }
+
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: SarqytViewModel = viewModel()
+            val viewModel: SarqytViewModel = viewModel(
+                factory = SarqytViewModel.factory(applicationContext)
+            )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            restoring = uiState.isRestoring
 
             val darkTheme = when (uiState.themeMode) {
                 ThemeMode.LIGHT -> false
@@ -181,11 +194,20 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
 
     // Payment bottom sheet
     if (showPaymentSheet && uiState.selectedListing != null) {
+        val context = LocalContext.current
+        val kaspiPayUrl = BuildConfig.KASPI_PAY_URL
         PaymentBottomSheet(
             listing = uiState.selectedListing!!,
             isLoading = uiState.isPaymentLoading,
+            demoMode = kaspiPayUrl.isBlank(),
             sheetState = paymentSheetState,
             onPay = {
+                // Мерчант настроен — уводим в Kaspi. Иначе бронируем без оплаты (демо).
+                if (kaspiPayUrl.isNotBlank()) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(kaspiPayUrl)))
+                    }
+                }
                 viewModel.placeOrder(uiState.selectedListing!!.id)
                 showPaymentSheet = false
                 currentTab = Tab.ORDERS
@@ -228,7 +250,7 @@ private fun SarqytTopBar(
         ConnectionStatus.OFFLINE -> Color(0xFFEF4444)
     }
     val statusLabel = when (connectionStatus) {
-        ConnectionStatus.ONLINE -> "онлайн"
+        ConnectionStatus.ONLINE -> "демо-каталог"
         ConnectionStatus.LOADING -> "подключение..."
         ConnectionStatus.OFFLINE -> "нет соединения"
     }

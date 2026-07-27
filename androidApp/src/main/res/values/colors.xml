@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#10B981</color>
+    <!-- Splash одинаков в обеих темах: брендовый зелёный -->
+    <color name="splash_background">#10B981</color>
+    <!-- Фон окна = SlateBackground из Theme.kt (светлая тема) -->
+    <color name="window_background">#F8FAFC</color>
 </resources>

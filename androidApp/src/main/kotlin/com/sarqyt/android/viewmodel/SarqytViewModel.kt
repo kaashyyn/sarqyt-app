@@ -1,7 +1,11 @@
 package com.sarqyt.android.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.sarqyt.android.data.PersistedState
+import com.sarqyt.android.data.SarqytStore
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.Gender
@@ -29,6 +33,8 @@ data class SarqytUiState(
     val totalSavedMoney: Int = 0,
     val totalSavedCo2: Float = 0f,
     val errorMessage: String? = null,
+    /** true, пока состояние поднимается из DataStore — на это время держим splash. */
+    val isRestoring: Boolean = true,
     // Auth / onboarding / profile
     val appStage: AppStage = AppStage.AUTH,
     val isAuthLoading: Boolean = false,
@@ -48,7 +54,7 @@ enum class ThemeMode(val displayName: String) {
     SYSTEM("Системная")
 }
 
-class SarqytViewModel : ViewModel() {
+class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     private val repository = MockListingRepository()
 
@@ -56,7 +62,53 @@ class SarqytViewModel : ViewModel() {
     val uiState: StateFlow<SarqytUiState> = _uiState.asStateFlow()
 
     init {
-        loadListings()
+        viewModelScope.launch {
+            restoreSession()
+            loadListings()
+        }
+    }
+
+    // ── Персистентность ───────────────────────────────────
+
+    private suspend fun restoreSession() {
+        val saved = store.load()
+        _uiState.update {
+            it.copy(
+                isRestoring = false,
+                appStage = when {
+                    !saved.signedIn -> AppStage.AUTH
+                    !saved.onboardingDone -> AppStage.ONBOARDING
+                    else -> AppStage.MAIN
+                },
+                user = saved.user,
+                selectedCity = City.ALL.find { c -> c.id == saved.cityId } ?: City.DEFAULT,
+                themeMode = runCatching { ThemeMode.valueOf(saved.themeMode) }.getOrDefault(ThemeMode.SYSTEM),
+                notificationsEnabled = saved.notificationsEnabled,
+                orders = saved.orders,
+                totalSavedMoney = saved.savedMoney,
+                totalSavedCo2 = saved.savedCo2
+            )
+        }
+    }
+
+    /** Сохраняем срез состояния после каждого значимого действия. */
+    private fun persist() {
+        val s = _uiState.value
+        viewModelScope.launch {
+            store.save(
+                PersistedState(
+                    signedIn = s.appStage != AppStage.AUTH,
+                    onboardingDone = s.appStage == AppStage.MAIN,
+                    user = s.user,
+                    cityId = s.selectedCity.id,
+                    themeMode = s.themeMode.name,
+                    notificationsEnabled = s.notificationsEnabled,
+                    orders = s.orders,
+                    savedMoney = s.totalSavedMoney,
+                    savedCo2 = s.totalSavedCo2
+                )
+            )
+        }
     }
 
     // ── Auth ──────────────────────────────────────────────
@@ -73,6 +125,7 @@ class SarqytViewModel : ViewModel() {
                     appStage = AppStage.MAIN
                 )
             }
+            persist()
         }
     }
 
@@ -87,6 +140,7 @@ class SarqytViewModel : ViewModel() {
                     appStage = AppStage.ONBOARDING
                 )
             }
+            persist()
         }
     }
 
@@ -97,6 +151,7 @@ class SarqytViewModel : ViewModel() {
             _uiState.update {
                 it.copy(isAuthLoading = false, appStage = AppStage.ONBOARDING)
             }
+            persist()
         }
     }
 
@@ -115,26 +170,37 @@ class SarqytViewModel : ViewModel() {
                 appStage = AppStage.MAIN
             )
         }
+        persist()
     }
 
     fun skipOnboarding() {
         _uiState.update { it.copy(appStage = AppStage.MAIN) }
+        persist()
     }
 
     fun logout() {
         _uiState.update {
-            it.copy(user = UserProfile(), appStage = AppStage.AUTH, orders = emptyList())
+            it.copy(
+                user = UserProfile(),
+                appStage = AppStage.AUTH,
+                orders = emptyList(),
+                totalSavedMoney = 0,
+                totalSavedCo2 = 0f
+            )
         }
+        viewModelScope.launch { store.clear() }
     }
 
     // ── Settings ──────────────────────────────────────────
 
     fun setThemeMode(mode: ThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
+        persist()
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
         _uiState.update { it.copy(notificationsEnabled = enabled) }
+        persist()
     }
 
     // ── City / listings ───────────────────────────────────
@@ -142,6 +208,7 @@ class SarqytViewModel : ViewModel() {
     fun selectCity(city: City) {
         if (city.id == _uiState.value.selectedCity.id) return
         _uiState.update { it.copy(selectedCity = city) }
+        persist()
         loadListings()
     }
 
@@ -199,6 +266,7 @@ class SarqytViewModel : ViewModel() {
                         }
                     )
                 }
+                persist()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isPaymentLoading = false, errorMessage = "Не удалось оформить заказ")
@@ -219,9 +287,18 @@ class SarqytViewModel : ViewModel() {
                 }
             )
         }
+        persist()
     }
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    companion object {
+        fun factory(context: Context) = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                SarqytViewModel(SarqytStore(context)) as T
+        }
     }
 }

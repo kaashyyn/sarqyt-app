@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Sarqyt" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Тема запуска: показывается системой до первого кадра Compose. -->
+    <style name="Theme.Sarqyt.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.Sarqyt</item>
+    </style>
+
+    <!-- Фон окна берётся из values/values-night, чтобы в тёмной теме не было белой вспышки. -->
+    <style name="Theme.Sarqyt" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
 </resources>
