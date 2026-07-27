@@ -4,9 +4,15 @@
 /.idea
 .DS_Store
 /build
+build/
+.kotlin/
 /captures
 .externalNativeBuild
 .cxx
 local.properties
 *.keystore
 !debug.keystore
+
+# Подпись релиза — никогда не коммитить
+*.jks
+keystore.properties
