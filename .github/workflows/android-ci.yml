@@ -38,6 +38,13 @@ jobs:
         env:
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY || 'PLACEHOLDER' }}
 
+      # Собираем релизный бандл (неподписанный) на каждый PR: R8/shrinker ломается
+      # только в release-конфигурации, и узнавать об этом при выкладке тега — поздно.
+      - name: Build Release Bundle (unsigned, smoke check)
+        run: ./gradlew :androidApp:bundleRelease --no-daemon --stacktrace
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY || 'PLACEHOLDER' }}
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
