@@ -80,11 +80,6 @@ fun FeedScreen(
             }
         }
 
-        // Stack badge
-        item {
-            StackBadge(status = uiState.connectionStatus)
-        }
-
         // Content
         if (uiState.isLoading) {
             items(3) { SkeletonCard() }
@@ -209,46 +204,6 @@ private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () ->
         }
         Icon(icon, contentDescription = null, tint = if (isSelected) SarqytGreenLight else muted, modifier = Modifier.size(14.dp))
         Text(category.displayName, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun StackBadge(status: ConnectionStatus) {
-    val isDark = LocalDarkTheme.current
-    val surface = if (isDark) DarkCard else SlateCard
-    val subtle = if (isDark) DarkTextLight else SlateTextLight
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val border = if (isDark) DarkBorder else SlateBorder
-    val dotColor = when (status) {
-        ConnectionStatus.ONLINE -> SarqytGreen
-        ConnectionStatus.LOADING -> Color(0xFFF59E0B)
-        ConnectionStatus.OFFLINE -> Color(0xFFEF4444)
-    }
-    Row(
-        modifier = Modifier
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(surface)
-            .border(1.dp, border, RoundedCornerShape(16.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isDark) Color(0xFF1E3A5F) else Color(0xFFEFF6FF)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.Cloud, contentDescription = null, tint = Color(0xFF3B82F6), modifier = Modifier.size(16.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Архитектура", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Text("KMM · GCP Cloud Run · PostgreSQL", color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
     }
 }
 

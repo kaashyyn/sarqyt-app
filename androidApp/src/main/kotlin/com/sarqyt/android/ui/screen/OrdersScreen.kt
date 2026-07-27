@@ -36,10 +36,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.Encoder
 import com.sarqyt.android.ui.theme.*
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -396,7 +398,7 @@ private fun TicketDialog(
                             tint = Color(0xFF94A3B8),
                             modifier = Modifier.size(96.dp)
                         )
-                        else -> QrCodePlaceholder(seed = order.id, modifier = Modifier.fillMaxSize())
+                        else -> OrderQrCode(order = order, modifier = Modifier.fillMaxSize())
                     }
                 }
 
@@ -470,41 +472,53 @@ private fun TicketDialog(
 }
 
 /**
- * Детерминированный QR-подобный узор по seed (демо-заглушка).
- * TODO: заменить на настоящий QR (zxing) с payload = order id, когда появится сканер на стороне заведения.
+ * Настоящий QR заказа. Payload читается любым сканером и содержит код заказа и заведение —
+ * на стороне заведения достаточно телефона, отдельное приложение-сканер не нужно.
+ * Уровень коррекции M: билет показывают с экрана, бликов хватает.
  */
 @Composable
-private fun QrCodePlaceholder(seed: String, modifier: Modifier = Modifier) {
+private fun OrderQrCode(order: Order, modifier: Modifier = Modifier) {
+    val payload = "SARQYT:${order.id};${order.listing.name}"
+    val matrix = remember(payload) {
+        runCatching {
+            Encoder.encode(
+                payload,
+                ErrorCorrectionLevel.M,
+                mapOf(EncodeHintType.CHARACTER_SET to "UTF-8")
+            ).matrix
+        }.getOrNull()
+    }
+
+    if (matrix == null) {
+        // Кодирование не должно ломать экран билета — человекочитаемый код ниже всё равно работает.
+        Icon(
+            Icons.Default.QrCode2,
+            contentDescription = "QR недоступен",
+            tint = Color(0xFF94A3B8),
+            modifier = modifier
+        )
+        return
+    }
+
     Canvas(modifier = modifier) {
-        val grid = 21
-        val cell = size.minDimension / grid
-        var hash = seed.hashCode()
+        val quietZone = 2 // модули отступа: без него сканеры теряют код
+        val modules = matrix.width + quietZone * 2
+        val cell = size.minDimension / modules
+        // Центрируем сетку в доступном квадрате
+        val originX = (size.width - cell * modules) / 2 + cell * quietZone
+        val originY = (size.height - cell * modules) / 2 + cell * quietZone
 
-        fun nextBit(): Boolean {
-            hash = hash * 31 + 17
-            return abs(hash) % 100 < 45
-        }
-
-        for (row in 0 until grid) {
-            for (col in 0 until grid) {
-                val inFinder = (row < 8 && col < 8) || (row < 8 && col >= grid - 8) || (row >= grid - 8 && col < 8)
-                if (!inFinder && nextBit()) {
+        for (row in 0 until matrix.height) {
+            for (col in 0 until matrix.width) {
+                if (matrix.get(col, row).toInt() == 1) {
                     drawRect(
                         Color.Black,
-                        topLeft = Offset(col * cell, row * cell),
-                        size = Size(cell, cell)
+                        topLeft = Offset(originX + col * cell, originY + row * cell),
+                        // +0.5 закрывает щели от округления при рендере
+                        size = Size(cell + 0.5f, cell + 0.5f)
                     )
                 }
             }
         }
-
-        fun drawFinder(x: Int, y: Int) {
-            drawRect(Color.Black, topLeft = Offset(x * cell, y * cell), size = Size(cell * 7, cell * 7))
-            drawRect(Color.White, topLeft = Offset((x + 1) * cell, (y + 1) * cell), size = Size(cell * 5, cell * 5))
-            drawRect(Color.Black, topLeft = Offset((x + 2) * cell, (y + 2) * cell), size = Size(cell * 3, cell * 3))
-        }
-        drawFinder(0, 0)
-        drawFinder(grid - 7, 0)
-        drawFinder(0, grid - 7)
     }
 }

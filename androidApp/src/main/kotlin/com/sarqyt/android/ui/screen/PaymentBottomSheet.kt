@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -24,6 +25,8 @@ import com.sarqyt.model.Listing
 fun PaymentBottomSheet(
     listing: Listing,
     isLoading: Boolean,
+    /** true, пока не настроен мерчант Kaspi (BuildConfig.KASPI_PAY_URL пуст). */
+    demoMode: Boolean,
     onPay: () -> Unit,
     onDismiss: () -> Unit,
     sheetState: SheetState
@@ -62,19 +65,34 @@ fun PaymentBottomSheet(
             }
             Spacer(Modifier.height(16.dp))
 
-            // Security badge
+            // В демо-режиме прямо говорим, что списания не будет — иначе это ввод в заблуждение.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(inputBg)
-                    .border(1.dp, border, RoundedCornerShape(12.dp))
+                    .background(if (demoMode) Color(0xFFF59E0B).copy(alpha = 0.12f) else inputBg)
+                    .border(
+                        1.dp,
+                        if (demoMode) Color(0xFFF59E0B).copy(alpha = 0.5f) else border,
+                        RoundedCornerShape(12.dp)
+                    )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Shield, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
-                Text("Защищённая оплата · SSL", color = subtle, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Icon(
+                    if (demoMode) Icons.Default.Info else Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = if (demoMode) Color(0xFFD97706) else SarqytGreen,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    if (demoMode) "Демо-режим: деньги не списываются, пакет бронируется в приложении"
+                    else "Защищённая оплата · SSL",
+                    color = if (demoMode) Color(0xFFD97706) else subtle,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -93,7 +111,7 @@ fun PaymentBottomSheet(
                 PriceRow("Эко-сбор", "0 ₸", SarqytGreenDark, muted)
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = border)
                 PriceRow(
-                    label = "Итого к оплате",
+                    label = if (demoMode) "Итого за пакет" else "Итого к оплате",
                     value = "${listing.price.formatTenge()} ₸",
                     valueColor = SarqytGreenDark,
                     labelColor = onSurface,
@@ -109,17 +127,25 @@ fun PaymentBottomSheet(
                 enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
+                colors = if (demoMode) ButtonDefaults.buttonColors(
+                    containerColor = SarqytGreen,
+                    contentColor = Color.White,
+                    disabledContainerColor = SarqytGreen.copy(alpha = 0.6f)
+                ) else ButtonDefaults.buttonColors(
                     containerColor = KaspiYellow,
                     contentColor = Color.Black,
                     disabledContainerColor = KaspiYellow.copy(alpha = 0.6f)
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
             ) {
+                val contentColor = if (demoMode) Color.White else Color.Black
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.Black, strokeWidth = 2.5.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = contentColor, strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(12.dp))
                     Text("Обработка...", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                } else if (demoMode) {
+                    // Без интеграции с Kaspi не показываем его брендинг — кнопка честно бронирует.
+                    Text("Забронировать пакет", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                 } else {
                     Box(
                         modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.Black),

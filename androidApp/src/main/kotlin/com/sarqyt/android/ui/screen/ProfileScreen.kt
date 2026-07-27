@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -157,6 +158,50 @@ fun ProfileScreen(
 
         Spacer(Modifier.height(24.dp))
 
+        // Sarqyt Plus: подписка ещё не запущена. Кнопки оплаты здесь сознательно нет —
+        // платная подписка на функции внутри приложения потребует Google Play Billing.
+        SectionTitle("Подписка", muted)
+        SettingsCard(surface, border) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    Icons.Default.Star,
+                    contentDescription = null,
+                    tint = SarqytGreen,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Sarqyt Plus", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
+                    Text(
+                        "Фиксированные пакеты и ранний доступ — скоро",
+                        color = subtle,
+                        fontSize = 12.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SarqytGreen.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        "СКОРО",
+                        color = SarqytGreenDark,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
         // Тема
         SectionTitle("Тема оформления", muted)
         SettingsCard(surface, border) {
@@ -244,7 +289,12 @@ fun ProfileScreen(
             onDismissRequest = { showLogoutDialog = false },
             containerColor = surface,
             title = { Text("Выйти из аккаунта?", fontWeight = FontWeight.Bold, color = onBg) },
-            text = { Text("Активные заказы останутся в системе — покажите код на кассе из СМС.", color = muted) },
+            text = {
+                Text(
+                    "Заказы и статистика хранятся только на этом устройстве и будут удалены при выходе.",
+                    color = muted
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showLogoutDialog = false
