@@ -31,7 +31,6 @@ import com.sarqyt.android.viewmodel.SarqytUiState
 import com.sarqyt.model.Category
 import com.sarqyt.model.Listing
 import kotlin.math.*
-import androidx.compose.foundation.isSystemInDarkTheme
 
 @Composable
 fun FeedScreen(
@@ -40,7 +39,7 @@ fun FeedScreen(
     onListingClick: (Listing) -> Unit,
     onRetry: () -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val bg = if (isDark) DarkBackground else SlateBackground
     LazyColumn(
         modifier = Modifier
@@ -185,7 +184,7 @@ private fun StatPill(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () -> Unit) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -215,7 +214,7 @@ private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () ->
 
 @Composable
 private fun StackBadge(status: ConnectionStatus) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -255,7 +254,7 @@ private fun StackBadge(status: ConnectionStatus) {
 
 @Composable
 private fun ListingCard(listing: Listing, onClick: () -> Unit) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
@@ -401,7 +400,7 @@ private fun SkeletonCard() {
     Card(
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = if (isSystemInDarkTheme()) DarkCard else SlateCard)
+        colors = CardDefaults.cardColors(containerColor = if (LocalDarkTheme.current) DarkCard else SlateCard)
     ) {
         Column {
             Box(modifier = Modifier.fillMaxWidth().height(160.dp).background(shimmerBrush))

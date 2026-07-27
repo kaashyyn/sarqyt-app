@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Sarqyt brand colors
@@ -55,13 +57,21 @@ private val DarkColorScheme = darkColorScheme(
     outline = DarkBorder
 )
 
+/**
+ * Актуальный флаг тёмной темы с учётом ручного переопределения в профиле.
+ * Экраны должны читать его вместо isSystemInDarkTheme().
+ */
+val LocalDarkTheme = staticCompositionLocalOf { false }
+
 @Composable
 fun SarqytTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-        content = content
-    )
+    CompositionLocalProvider(LocalDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+            content = content
+        )
+    }
 }

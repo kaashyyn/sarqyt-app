@@ -3,9 +3,14 @@ package com.sarqyt.android.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sarqyt.model.Category
+import com.sarqyt.model.City
+import com.sarqyt.model.Gender
 import com.sarqyt.model.Listing
 import com.sarqyt.model.Order
+import com.sarqyt.model.OrderStatus
+import com.sarqyt.model.UserProfile
 import com.sarqyt.repository.MockListingRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,15 +22,31 @@ data class SarqytUiState(
     val orders: List<Order> = emptyList(),
     val selectedCategory: Category = Category.ALL,
     val selectedListing: Listing? = null,
+    val selectedCity: City = City.DEFAULT,
     val isLoading: Boolean = false,
     val isPaymentLoading: Boolean = false,
     val connectionStatus: ConnectionStatus = ConnectionStatus.LOADING,
     val totalSavedMoney: Int = 0,
     val totalSavedCo2: Float = 0f,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    // Auth / onboarding / profile
+    val appStage: AppStage = AppStage.AUTH,
+    val isAuthLoading: Boolean = false,
+    val user: UserProfile = UserProfile(),
+    // Settings
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val notificationsEnabled: Boolean = true
 )
 
 enum class ConnectionStatus { LOADING, ONLINE, OFFLINE }
+
+enum class AppStage { AUTH, ONBOARDING, MAIN }
+
+enum class ThemeMode(val displayName: String) {
+    LIGHT("Светлая"),
+    DARK("Тёмная"),
+    SYSTEM("Системная")
+}
 
 class SarqytViewModel : ViewModel() {
 
@@ -35,6 +56,92 @@ class SarqytViewModel : ViewModel() {
     val uiState: StateFlow<SarqytUiState> = _uiState.asStateFlow()
 
     init {
+        loadListings()
+    }
+
+    // ── Auth ──────────────────────────────────────────────
+    // TODO: подключить к POST /auth/register, /auth/verify, /auth/social (backend ТЗ)
+
+    fun login(phone: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true) }
+            delay(1200) // simulate network
+            _uiState.update {
+                it.copy(
+                    isAuthLoading = false,
+                    user = it.user.copy(phone = phone),
+                    appStage = AppStage.MAIN
+                )
+            }
+        }
+    }
+
+    fun register(name: String, phone: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true) }
+            delay(1200) // simulate network
+            _uiState.update {
+                it.copy(
+                    isAuthLoading = false,
+                    user = it.user.copy(firstName = name, phone = phone),
+                    appStage = AppStage.ONBOARDING
+                )
+            }
+        }
+    }
+
+    fun loginWithGoogle() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true) }
+            delay(1400) // simulate OAuth
+            _uiState.update {
+                it.copy(isAuthLoading = false, appStage = AppStage.ONBOARDING)
+            }
+        }
+    }
+
+    // ── Onboarding ────────────────────────────────────────
+    // TODO: подключить к POST /auth/onboarding
+
+    fun completeOnboarding(firstName: String, lastName: String, gender: Gender?, age: Int?) {
+        _uiState.update {
+            it.copy(
+                user = it.user.copy(
+                    firstName = firstName.ifBlank { it.user.firstName },
+                    lastName = lastName,
+                    gender = gender,
+                    age = age
+                ),
+                appStage = AppStage.MAIN
+            )
+        }
+    }
+
+    fun skipOnboarding() {
+        _uiState.update { it.copy(appStage = AppStage.MAIN) }
+    }
+
+    fun logout() {
+        _uiState.update {
+            it.copy(user = UserProfile(), appStage = AppStage.AUTH, orders = emptyList())
+        }
+    }
+
+    // ── Settings ──────────────────────────────────────────
+
+    fun setThemeMode(mode: ThemeMode) {
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(notificationsEnabled = enabled) }
+    }
+
+    // ── City / listings ───────────────────────────────────
+
+    fun selectCity(city: City) {
+        if (city.id == _uiState.value.selectedCity.id) return
+        _uiState.update { it.copy(selectedCity = city) }
         loadListings()
     }
 
@@ -71,6 +178,8 @@ class SarqytViewModel : ViewModel() {
         }
     }
 
+    // ── Orders ────────────────────────────────────────────
+
     fun placeOrder(listingId: Int) {
         viewModelScope.launch {
             _uiState.update { it.copy(isPaymentLoading = true) }
@@ -95,6 +204,20 @@ class SarqytViewModel : ViewModel() {
                     it.copy(isPaymentLoading = false, errorMessage = "Не удалось оформить заказ")
                 }
             }
+        }
+    }
+
+    fun markOrderPickedUp(orderId: String) = updateOrderStatus(orderId, OrderStatus.PICKED_UP)
+
+    fun cancelOrder(orderId: String) = updateOrderStatus(orderId, OrderStatus.CANCELLED)
+
+    private fun updateOrderStatus(orderId: String, status: OrderStatus) {
+        _uiState.update { state ->
+            state.copy(
+                orders = state.orders.map { order ->
+                    if (order.id == orderId) order.copy(status = status) else order
+                }
+            )
         }
     }
 

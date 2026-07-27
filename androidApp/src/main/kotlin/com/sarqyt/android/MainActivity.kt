@@ -4,10 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,16 +26,42 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sarqyt.android.ui.screen.*
 import com.sarqyt.android.ui.theme.*
+import com.sarqyt.android.viewmodel.AppStage
 import com.sarqyt.android.viewmodel.ConnectionStatus
 import com.sarqyt.android.viewmodel.SarqytViewModel
+import com.sarqyt.android.viewmodel.ThemeMode
+import com.sarqyt.model.City
+import com.sarqyt.model.UserProfile
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SarqytTheme {
-                SarqytApp()
+            val viewModel: SarqytViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            val darkTheme = when (uiState.themeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+
+            SarqytTheme(darkTheme = darkTheme) {
+                when (uiState.appStage) {
+                    AppStage.AUTH -> AuthScreen(
+                        isLoading = uiState.isAuthLoading,
+                        onLogin = viewModel::login,
+                        onRegister = viewModel::register,
+                        onGoogleSignIn = viewModel::loginWithGoogle
+                    )
+                    AppStage.ONBOARDING -> OnboardingScreen(
+                        initialFirstName = uiState.user.firstName,
+                        onComplete = viewModel::completeOnboarding,
+                        onSkip = viewModel::skipOnboarding
+                    )
+                    AppStage.MAIN -> SarqytApp(viewModel)
+                }
             }
         }
     }
@@ -44,17 +69,19 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SarqytApp() {
-    val viewModel: SarqytViewModel = viewModel()
+private fun SarqytApp(viewModel: SarqytViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(Tab.FEED) }
+    var showProfile by remember { mutableStateOf(false) }
 
     // Sheet states
     var showDetailSheet by remember { mutableStateOf(false) }
     var showPaymentSheet by remember { mutableStateOf(false) }
+    var showCitySheet by remember { mutableStateOf(false) }
     val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val paymentSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val citySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // Show detail when listing selected
     LaunchedEffect(uiState.selectedListing) {
@@ -73,12 +100,38 @@ private fun SarqytApp() {
         }
     }
 
+    if (showProfile) {
+        ProfileScreen(
+            user = uiState.user,
+            orders = uiState.orders,
+            totalSavedMoney = uiState.totalSavedMoney,
+            totalSavedCo2 = uiState.totalSavedCo2,
+            themeMode = uiState.themeMode,
+            notificationsEnabled = uiState.notificationsEnabled,
+            onThemeModeChange = viewModel::setThemeMode,
+            onNotificationsChange = viewModel::setNotificationsEnabled,
+            onOpenOrders = {
+                showProfile = false
+                currentTab = Tab.ORDERS
+            },
+            onLogout = {
+                showProfile = false
+                viewModel.logout()
+            },
+            onBack = { showProfile = false }
+        )
+        return
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SarqytTopBar(
                 connectionStatus = uiState.connectionStatus,
-                hasOrders = uiState.orders.isNotEmpty()
+                selectedCity = uiState.selectedCity,
+                user = uiState.user,
+                onCityClick = { showCitySheet = true },
+                onProfileClick = { showProfile = true }
             )
         },
         bottomBar = {
@@ -101,10 +154,10 @@ private fun SarqytApp() {
                     listings = uiState.listings,
                     onListingClick = { viewModel.selectListing(it) }
                 )
-                Tab.ORDERS -> OrdersScreen(orders = uiState.orders)
-                Tab.PLUS -> SarqytPlusScreen(
-                    onSubscribe = { /* TODO: handle subscription */ },
-                    onDismiss = { currentTab = Tab.FEED }
+                Tab.ORDERS -> OrdersScreen(
+                    orders = uiState.orders,
+                    onMarkPickedUp = viewModel::markOrderPickedUp,
+                    onCancelOrder = viewModel::cancelOrder
                 )
             }
         }
@@ -143,17 +196,39 @@ private fun SarqytApp() {
             }
         )
     }
+
+    // City bottom sheet
+    if (showCitySheet) {
+        CityBottomSheet(
+            selectedCity = uiState.selectedCity,
+            sheetState = citySheetState,
+            onCitySelect = { city ->
+                viewModel.selectCity(city)
+                showCitySheet = false
+            },
+            onDismiss = { showCitySheet = false }
+        )
+    }
 }
 
 @Composable
-private fun SarqytTopBar(connectionStatus: ConnectionStatus, hasOrders: Boolean) {
+private fun SarqytTopBar(
+    connectionStatus: ConnectionStatus,
+    selectedCity: City,
+    user: UserProfile,
+    onCityClick: () -> Unit,
+    onProfileClick: () -> Unit
+) {
+    val isDark = LocalDarkTheme.current
+    val subtle = if (isDark) DarkTextLight else SlateTextLight
+
     val dotColor = when (connectionStatus) {
         ConnectionStatus.ONLINE -> SarqytGreen
         ConnectionStatus.LOADING -> Color(0xFFF59E0B)
         ConnectionStatus.OFFLINE -> Color(0xFFEF4444)
     }
     val statusLabel = when (connectionStatus) {
-        ConnectionStatus.ONLINE -> "GCP · PostgreSQL"
+        ConnectionStatus.ONLINE -> "онлайн"
         ConnectionStatus.LOADING -> "подключение..."
         ConnectionStatus.OFFLINE -> "нет соединения"
     }
@@ -179,27 +254,46 @@ private fun SarqytTopBar(connectionStatus: ConnectionStatus, hasOrders: Boolean)
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onCityClick)
                 ) {
                     Icon(Icons.Default.LocationOn, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(12.dp))
-                    Text("Алматы, Центр", color = SlateTextLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text(selectedCity.name, color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Выбрать город", tint = subtle, modifier = Modifier.size(12.dp))
                     Box(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
                             .background(dotColor)
                     )
-                    Text(statusLabel, color = SlateTextLight, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    Text(statusLabel, color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                    .clickable(onClick = onProfileClick),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Person, contentDescription = "Профиль", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
+                if (user.firstName.isNotBlank()) {
+                    Text(
+                        user.firstName.take(1).uppercase(),
+                        color = SarqytGreenDark,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Person,
+                        contentDescription = "Профиль",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
@@ -208,8 +302,7 @@ private fun SarqytTopBar(connectionStatus: ConnectionStatus, hasOrders: Boolean)
 enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     FEED("Витрина", Icons.Default.Store, Icons.Default.Store),
     MAP("Карта", Icons.Default.Map, Icons.Default.Map),
-    ORDERS("Билеты", Icons.Default.Receipt, Icons.Default.Receipt),
-    PLUS("Plus", Icons.Default.Star, Icons.Default.Star)
+    ORDERS("Билеты", Icons.Default.Receipt, Icons.Default.Receipt)
 }
 
 @Composable

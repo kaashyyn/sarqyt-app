@@ -31,7 +31,7 @@ fun DetailBottomSheet(
     onReserve: () -> Unit,
     sheetState: SheetState
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
