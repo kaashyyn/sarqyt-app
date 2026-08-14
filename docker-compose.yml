@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: sarqyt-db
+    environment:
+      POSTGRES_DB: sarqyt
+      POSTGRES_USER: sarqyt
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-sarqyt-local}
+    volumes:
+      - sarqyt-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sarqyt -d sarqyt"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: sarqyt-api:latest
+    container_name: sarqyt-api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      DATABASE_URL: jdbc:postgresql://db:5432/sarqyt
+      DATABASE_USER: sarqyt
+      DATABASE_PASSWORD: ${DB_PASSWORD:-sarqyt-local}
+      # Локально симуляции включены. Выключить их можно только вместе
+      # с настоящими JWT_SECRET и KASPI_WEBHOOK_SECRET — иначе сервер
+      # намеренно откажется стартовать (см. Config.validate).
+      SMS_SIMULATED: ${SMS_SIMULATED:-true}
+      PAYMENTS_SIMULATED: ${PAYMENTS_SIMULATED:-true}
+      # Код входа в ответе API — только для локальной разработки.
+      # На сервере оставить false: иначе войти под любым номером сможет каждый.
+      SMS_CODE_IN_RESPONSE: ${SMS_CODE_IN_RESPONSE:-false}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-secret-change-me}
+      KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
+      SEED_ON_START: ${SEED_ON_START:-false}
+      CORS_HOSTS: ${CORS_HOSTS:-}
+      # Админ-панель по секретному адресу /<ADMIN_PATH>. Пусто — панели нет.
+      # Локально включается вместе с настоящим JWT_SECRET: с отладочным
+      # ключом сервер откажется стартовать (см. Config.validate).
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_PATH: ${ADMIN_PATH:-}
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: webApp/Dockerfile
+    image: sarqyt-web:latest
+    container_name: sarqyt-web
+    depends_on:
+      - api
+    ports:
+      - "8081:80"
+    restart: unless-stopped
+
+volumes:
+  sarqyt-pgdata:

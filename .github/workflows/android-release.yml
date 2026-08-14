@@ -73,9 +73,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Sarqyt ${{ github.ref_name }}"
+          name: "Sarqyt App ${{ github.ref_name }}"
           body: |
-            ## Sarqyt — Спаси еду! 🌍
+            ## Sarqyt App — Спаси еду! 🌍
 
             **Для Google Play:** загрузите `.aab` в Play Console.
             **Для ручной установки:** скачайте `.apk` и разрешите установку из неизвестных источников.

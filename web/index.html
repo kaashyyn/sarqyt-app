@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Sarqyt — Спаси еду!</title>
+    <title>Sarqyt App — Спаси еду!</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
@@ -191,7 +191,7 @@
     <!-- ══ HEADER ══ -->
     <header class="bg-white/90 backdrop-blur-md sticky top-0 z-20 px-5 py-3 flex justify-between items-center border-b border-slate-100">
         <div>
-            <h1 class="font-display font-black text-2xl text-sarqyt-600 tracking-tight leading-none">Sarqyt.</h1>
+            <h1 class="font-display font-black text-2xl text-sarqyt-600 tracking-tight leading-none">Sarqyt App.</h1>
             <button onclick="openCity()" class="flex items-center gap-1 mt-0.5 group">
                 <i data-lucide="map-pin" class="w-3 h-3 text-sarqyt-500"></i>
                 <span id="city-label" class="text-[11px] font-bold text-slate-500 group-hover:text-sarqyt-600 transition-colors" style="letter-spacing:.05em">Алматы</span>
@@ -215,7 +215,7 @@
         <div class="px-5 py-4">
             <div class="bg-gradient-to-br from-sarqyt-500 to-emerald-800 rounded-3xl p-5 text-white shadow-lg relative overflow-hidden">
                 <i data-lucide="leaf" class="absolute -right-6 -bottom-6 w-32 h-32 text-white/10 rotate-12"></i>
-                <h2 class="font-display font-bold text-xl mb-1">Твой эко-вклад 🌍</h2>
+                <h2 class="font-display font-bold text-xl mb-1">Твой эко-вклад</h2>
                 <p class="text-sm text-sarqyt-100 mb-4 opacity-90">Спасая еду, ты бережёшь планету.</p>
                 <div class="flex gap-3">
                     <div class="bg-white/20 backdrop-blur-sm rounded-2xl px-4 py-2 flex-1">
@@ -390,19 +390,19 @@
             <div class="absolute top-16 -right-4 w-28 h-28 bg-white/5 rounded-full"></div>
             <div class="absolute -bottom-6 -left-8 w-36 h-36 bg-white/5 rounded-full"></div>
             <div class="relative z-10">
-                <h1 class="font-display font-black text-4xl tracking-tight mb-1">Sarqyt.</h1>
+                <h1 class="font-display font-black text-4xl tracking-tight mb-1">Sarqyt App.</h1>
                 <p class="text-sarqyt-100 text-sm font-medium mb-8">Спасай еду · Береги планету</p>
                 <div class="flex gap-3">
                     <div class="bg-white/15 backdrop-blur-sm border border-white/20 rounded-2xl p-3 flex items-center gap-2 flex-1">
-                        <span class="text-2xl">🥐</span>
+                        <i data-lucide="croissant" class="w-6 h-6 text-sarqyt-100"></i>
                         <div><p class="text-[10px] font-bold text-sarqyt-100">Выпечка</p><p class="text-sm font-black">−70%</p></div>
                     </div>
                     <div class="bg-white/15 backdrop-blur-sm border border-white/20 rounded-2xl p-3 flex items-center gap-2 flex-1">
-                        <span class="text-2xl">🍔</span>
+                        <i data-lucide="sandwich" class="w-6 h-6 text-sarqyt-100"></i>
                         <div><p class="text-[10px] font-bold text-sarqyt-100">Фастфуд</p><p class="text-sm font-black">−68%</p></div>
                     </div>
                     <div class="bg-white/15 backdrop-blur-sm border border-white/20 rounded-2xl p-3 flex items-center gap-2 flex-1">
-                        <span class="text-2xl">🍱</span>
+                        <i data-lucide="utensils" class="w-6 h-6 text-sarqyt-100"></i>
                         <div><p class="text-[10px] font-bold text-sarqyt-100">Кафе</p><p class="text-sm font-black">−65%</p></div>
                     </div>
                 </div>
@@ -432,7 +432,7 @@
                 <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Номер телефона</label>
                 <div class="relative">
                     <div class="absolute left-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 border-r border-slate-200 pr-3 pointer-events-none">
-                        <span class="text-lg leading-none">🇰🇿</span>
+                        <span class="bg-slate-200 text-slate-500 rounded-md px-1.5 py-0.5 text-[11px] font-extrabold tracking-wide leading-none">KZ</span>
                         <span class="text-sm font-bold text-slate-600">+7</span>
                     </div>
                     <input id="input-phone" type="tel" placeholder="700 000 00 00"
@@ -515,7 +515,7 @@
 
             <!-- STEP 1: Имя -->
             <div id="step-1" class="onboard-step absolute inset-0 px-6 pt-8 flex flex-col">
-                <div class="text-6xl mb-6 text-center">👋</div>
+                <div class="mb-6 flex justify-center"><div class="w-24 h-24 rounded-full bg-sarqyt-50 flex items-center justify-center"><div class="w-[68px] h-[68px] rounded-full bg-sarqyt-100 flex items-center justify-center"><i data-lucide="user" class="w-8 h-8 text-sarqyt-600"></i></div></div></div>
                 <h2 class="font-display font-black text-3xl text-slate-800 mb-2 text-center">Ваше имя</h2>
                 <p class="text-slate-400 text-sm text-center mb-8">Как вас называть в приложении?</p>
                 <div class="relative">
@@ -532,24 +532,24 @@
 
             <!-- STEP 2: Пол -->
             <div id="step-2" class="onboard-step absolute inset-0 px-6 pt-8 flex flex-col hidden">
-                <div class="text-6xl mb-6 text-center">🧑‍🤝‍🧑</div>
+                <div class="mb-6 flex justify-center"><div class="w-24 h-24 rounded-full bg-sarqyt-50 flex items-center justify-center"><div class="w-[68px] h-[68px] rounded-full bg-sarqyt-100 flex items-center justify-center"><i data-lucide="users" class="w-8 h-8 text-sarqyt-600"></i></div></div></div>
                 <h2 class="font-display font-black text-3xl text-slate-800 mb-2 text-center">Ваш пол</h2>
                 <p class="text-slate-400 text-sm text-center mb-8">Необязательно — помогает персонализировать опыт</p>
                 <div class="grid grid-cols-2 gap-3 mb-3">
                     <button onclick="selectGender('male', this)"
                         class="gender-btn flex flex-col items-center gap-3 p-5 rounded-3xl border-2 border-slate-200 bg-slate-50 hover:border-sarqyt-300 transition-all">
-                        <span class="text-4xl">👨</span>
+                        <i data-lucide="mars" class="w-8 h-8 text-slate-400"></i>
                         <span class="font-bold text-slate-700">Мужской</span>
                     </button>
                     <button onclick="selectGender('female', this)"
                         class="gender-btn flex flex-col items-center gap-3 p-5 rounded-3xl border-2 border-slate-200 bg-slate-50 hover:border-sarqyt-300 transition-all">
-                        <span class="text-4xl">👩</span>
+                        <i data-lucide="venus" class="w-8 h-8 text-slate-400"></i>
                         <span class="font-bold text-slate-700">Женский</span>
                     </button>
                 </div>
                 <button onclick="selectGender('other', this)"
                     class="gender-btn w-full flex items-center justify-center gap-3 p-4 rounded-3xl border-2 border-slate-200 bg-slate-50 hover:border-sarqyt-300 transition-all">
-                    <span class="text-2xl">🌈</span>
+                    <i data-lucide="transgender" class="w-6 h-6 text-slate-400"></i>
                     <span class="font-bold text-slate-700">Другое</span>
                 </button>
                 <button onclick="selectGender('skip', this)"
@@ -560,7 +560,7 @@
 
             <!-- STEP 3: Возраст -->
             <div id="step-3" class="onboard-step absolute inset-0 px-6 pt-8 flex flex-col hidden">
-                <div class="text-6xl mb-6 text-center">🎂</div>
+                <div class="mb-6 flex justify-center"><div class="w-24 h-24 rounded-full bg-sarqyt-50 flex items-center justify-center"><div class="w-[68px] h-[68px] rounded-full bg-sarqyt-100 flex items-center justify-center"><i data-lucide="cake" class="w-8 h-8 text-sarqyt-600"></i></div></div></div>
                 <h2 class="font-display font-black text-3xl text-slate-800 mb-2 text-center">Ваш возраст</h2>
                 <p class="text-slate-400 text-sm text-center mb-8">Поможет показывать подходящие предложения</p>
 
@@ -604,7 +604,7 @@
                 </div>
                 <h2 class="font-display font-black text-3xl text-slate-800 mb-3 text-center" id="ob-welcome-name">Привет!</h2>
                 <p class="text-slate-500 text-sm text-center leading-relaxed mb-8">
-                    Профиль создан. Теперь вы можете спасать еду<br>и беречь планету вместе с Sarqyt 🌍
+                    Профиль создан. Теперь вы можете спасать еду<br>и беречь планету вместе с Sarqyt App
                 </p>
                 <div id="ob-summary" class="w-full bg-slate-50 border border-slate-100 rounded-3xl p-5 space-y-3 mb-8">
                     <!-- заполняется JS -->
@@ -638,10 +638,10 @@ lucide.createIcons();
 // DATA
 // ═══════════════════════════════════
 const CITIES = [
-    { id:'almaty',    name:'Алматы',     emoji:'🏙️', sub:'Южная столица',      lat:43.2566, lng:76.9430 },
-    { id:'astana',    name:'Астана',     emoji:'🌃', sub:'Столица',             lat:51.1694, lng:71.4491 },
-    { id:'shymkent', name:'Шымкент',    emoji:'🌇', sub:'Южный хаб',            lat:42.3417, lng:69.5901 },
-    { id:'karaganda', name:'Қарағанды', emoji:'🏭', sub:'Промышленный центр',   lat:49.8047, lng:73.1094 },
+    { id:'almaty',    name:'Алматы',     sub:'Южная столица',      lat:43.2566, lng:76.9430 },
+    { id:'astana',    name:'Астана',     sub:'Столица',             lat:51.1694, lng:71.4491 },
+    { id:'shymkent', name:'Шымкент',    sub:'Южный хаб',            lat:42.3417, lng:69.5901 },
+    { id:'karaganda', name:'Қарағанды', sub:'Промышленный центр',   lat:49.8047, lng:73.1094 },
 ];
 
 const DB_SEED = {
@@ -792,7 +792,7 @@ function onboardNext() {
         const name = [fn, ln].filter(Boolean).join(' ');
         const genderLabel = { male:'Мужской', female:'Женский', other:'Другое', skip:'Не указан' }[obGender] || 'Не указан';
 
-        document.getElementById('ob-welcome-name').textContent = `Привет, ${fn}! 👋`;
+        document.getElementById('ob-welcome-name').textContent = `Привет, ${fn}!`;
         document.getElementById('ob-summary').innerHTML = `
             <div class="flex items-center gap-3">
                 <div class="w-8 h-8 bg-sarqyt-100 rounded-xl flex items-center justify-center shrink-0">
@@ -833,7 +833,7 @@ function finishOnboard() {
     s.classList.add('hiding');
     setTimeout(() => { s.style.display = 'none'; }, 420);
     const fn = document.getElementById('ob-firstname').value.trim();
-    showToast(`🎉 Добро пожаловать${fn ? ', ' + fn : ''}!`);
+    showToast(`Добро пожаловать${fn ? ', ' + fn : ''}!`);
 }
 
 function selectGender(val, btn) {
@@ -911,7 +911,7 @@ function submitAuth() {
             // after auth screen fades, open onboarding
             setTimeout(openOnboard, 450);
         } else {
-            showToast('👋 Добро пожаловать в Sarqyt!');
+            showToast('Добро пожаловать в Sarqyt App!');
         }
     }, 1400);
 }
@@ -919,7 +919,7 @@ function submitAuth() {
 function authGoogle(btn) {
     btn.disabled = true;
     btn.innerHTML = `<svg class="animate-spin w-5 h-5 text-slate-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-dasharray="60" stroke-dashoffset="20"/></svg><span class="ml-2 text-slate-500">Подключение...</span>`;
-    setTimeout(() => { closeAuth(); showToast('🎉 Вы вошли через Google!'); }, 1600);
+    setTimeout(() => { closeAuth(); showToast('Вы вошли через Google!'); }, 1600);
 }
 
 function closeAuth() {
@@ -944,7 +944,7 @@ function renderCities() {
         <button onclick="selectCity('${c.id}')"
             class="city-item w-full flex items-center gap-4 px-4 py-3 rounded-2xl border transition-all
             ${c.id===currentCity.id ? 'active border-sarqyt-200' : 'border-transparent'}">
-            <span class="text-3xl">${c.emoji}</span>
+            <span class="w-11 h-11 shrink-0 rounded-2xl bg-slate-100 text-slate-500 font-display font-extrabold text-sm flex items-center justify-center">${c.name.slice(0,2)}</span>
             <div class="flex-1 text-left">
                 <p class="font-bold text-slate-800">${c.name}</p>
                 <p class="text-xs text-slate-400">${c.sub}</p>
@@ -1285,7 +1285,7 @@ function renderOrders() {
                 <div class="w-14 h-14 bg-white border border-slate-200 rounded-xl flex items-center justify-center text-xs font-black text-sarqyt-600">QR</div>
                 <div class="flex-1">
                     <p class="text-xs text-slate-500 mb-1.5">Покажите на кассе</p>
-                    <div class="text-sarqyt-600 font-bold text-sm bg-sarqyt-50 px-3 py-2 rounded-xl text-center">Свайп для получения →</div>
+                    <div class="text-sarqyt-600 font-bold text-sm bg-sarqyt-50 px-3 py-2 rounded-xl text-center">Свайп для получения</div>
                 </div>
             </div>
         </div>`).join('');

@@ -1,0 +1,16 @@
+.git
+.gradle
+.kotlin
+.idea
+build
+*/build
+androidApp
+shared
+iosApp
+store
+docs
+web
+*.jks
+keystore.properties
+local.properties
+.DS_Store

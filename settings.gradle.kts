@@ -14,5 +14,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Sarqyt"
+include(":core")
 include(":shared")
 include(":androidApp")
+include(":webApp")
+include(":server")

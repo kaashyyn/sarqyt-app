@@ -1,4 +1,4 @@
-# Правила R8 для релизной сборки Sarqyt.
+# Правила R8 для релизной сборки Sarqyt App.
 # minifyEnabled + shrinkResources включены в build.gradle.kts.
 
 # --- Отладка креша в проде: без этого стектрейсы в Play Console нечитаемы ---

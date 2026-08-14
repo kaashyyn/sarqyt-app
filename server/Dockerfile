@@ -1,0 +1,41 @@
+# ─────────────────────────────────────────────────────────────
+# Этап 1: сборка Ktor-сервера
+# ─────────────────────────────────────────────────────────────
+FROM eclipse-temurin:17-jdk AS build
+
+WORKDIR /src
+
+# Сначала только файлы сборки — слой с ~/.gradle кэшируется
+# и не пересобирается при правке кода.
+COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY gradle gradle
+COPY core/build.gradle.kts core/
+COPY server/build.gradle.kts server/
+
+# Мобильные и веб-модули для серверной сборки не нужны, а Android SDK
+# в образе нет. Оставляем только :core и :server.
+RUN sed -i '/include(":shared")/d;/include(":androidApp")/d;/include(":webApp")/d' settings.gradle.kts
+
+COPY core/src core/src
+COPY server/src server/src
+
+RUN ./gradlew --no-daemon :server:installDist
+
+# ─────────────────────────────────────────────────────────────
+# Этап 2: рантайм
+# ─────────────────────────────────────────────────────────────
+FROM eclipse-temurin:17-jre
+
+WORKDIR /app
+COPY --from=build /src/server/build/install/server/ ./
+
+# Приложение не должно ходить под root.
+RUN useradd --system --uid 10001 sarqyt && chown -R sarqyt /app
+USER sarqyt
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=20s \
+    CMD ["/bin/sh", "-c", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+
+ENTRYPOINT ["./bin/server"]

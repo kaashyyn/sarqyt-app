@@ -6,6 +6,8 @@
 /build
 build/
 .kotlin/
+# Вывод Eclipse/Buildship: устаревшие копии тех же исходников
+bin/
 /captures
 .externalNativeBuild
 .cxx
@@ -16,3 +18,12 @@ local.properties
 # Подпись релиза — никогда не коммитить
 *.jks
 keystore.properties
+
+# Xcode
+xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# Прод-секреты сервера — только на сервере
+/.env
+deploy/.env

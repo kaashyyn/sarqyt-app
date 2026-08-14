@@ -1,0 +1,184 @@
+package com.sarqyt.server.routes
+
+import com.sarqyt.api.AdminAuthResponse
+import com.sarqyt.api.AdminLoginRequest
+import com.sarqyt.api.AdminMerchantsResponse
+import com.sarqyt.api.BanRequest
+import com.sarqyt.api.ErrorCode
+import com.sarqyt.api.MerchantActiveRequest
+import com.sarqyt.api.OkResponse
+import com.sarqyt.api.RevokeRequest
+import com.sarqyt.model.OrderStatus
+import com.sarqyt.server.ApiException
+import com.sarqyt.server.Config
+import com.sarqyt.server.monitor.Monitoring
+import com.sarqyt.server.security.RateLimiter
+import com.sarqyt.server.security.clientIp
+import com.sarqyt.server.service.AdminService
+import com.sarqyt.server.service.AuthService
+import io.ktor.server.application.call
+import io.ktor.server.auth.authenticate
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
+import java.time.Duration
+
+/**
+ * Админ-панель.
+ *
+ * Живёт не на `/admin`, а на секретном сегменте из `ADMIN_PATH`: и сама
+ * страница, и её API. По `/admin` круглосуточно ходят сканеры, по строке
+ * из двенадцати случайных символов — никто. Пароль от этого не становится
+ * менее нужным, просто до него почти никто не доходит.
+ *
+ * Пароль один на всю панель, поэтому лимит на попытки входа жёстче, чем
+ * где-либо ещё: пять в час на адрес. Каждая неудача попадает в журнал
+ * безопасности — и подбор виден в самой панели, на первом же экране.
+ *
+ * Если панель не настроена, роутов просто нет: не 401, а 404, как у
+ * любого несуществующего пути.
+ */
+fun Route.adminRoutes(
+    admin: AdminService,
+    auth: AuthService,
+    monitor: Monitoring,
+    config: Config,
+) {
+    if (!config.adminEnabled) return
+
+    val paths = config.adminPaths
+    val loginByIp = monitor.register(
+        RateLimiter(5, Duration.ofHours(1), "Слишком много попыток входа, попробуйте позже"),
+    )
+
+    /**
+     * «Этот адрес — панель?»
+     *
+     * Сайт открыт по неизвестному пути и должен решить, показывать вход
+     * в панель или витрину. Ответ ничего не выдаёт: чтобы его получить,
+     * секретный сегмент уже надо знать, а без пароля он бесполезен.
+     */
+    get(paths.ping) { call.respond(OkResponse()) }
+
+    post(paths.login) {
+        val body = call.receive<AdminLoginRequest>()
+        val ip = call.clientIp()
+        loginByIp.check(ip)
+
+        // В журнал попытка попадает сама: StatusPages видит 401 на этом пути
+        // и пишет событие ADMIN_LOGIN. Второй записи здесь быть не должно —
+        // иначе один подбор выглядит в панели как два.
+        if (!auth.checkAdminPassword(body.password)) {
+            throw ApiException(401, ErrorCode.UNAUTHORIZED, "Неверный пароль")
+        }
+
+        loginByIp.reset(ip)
+        call.respond(AdminAuthResponse(token = auth.issueToken(ADMIN_SUBJECT, subjectType = "admin")))
+    }
+
+    authenticate("admin") {
+
+        post(paths.logout) {
+            auth.revokeSessions("admin", ADMIN_SUBJECT)
+            call.respond(OkResponse())
+        }
+
+        get(paths.overview) { call.respond(admin.overview()) }
+
+        // ── Безопасность ─────────────────────────────────────
+
+        get(paths.security) { call.respond(admin.security()) }
+
+        post(paths.bans) {
+            val body = call.receive<BanRequest>()
+            // Забанить адрес, с которого сейчас смотришь панель, — самый
+            // быстрый способ потерять к ней доступ до следующего деплоя.
+            if (body.ip.trim() == call.clientIp()) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Это адрес, с которого вы открыли панель")
+            }
+            call.respond(monitor.blocklist.ban(body.ip, body.reason, body.hours))
+        }
+
+        delete("${paths.bans}/{ip}") {
+            val ip = call.parameters["ip"].orEmpty()
+            monitor.blocklist.remove(ip)
+            call.respond(OkResponse())
+        }
+
+        post(paths.limitsReset) {
+            val body = call.receive<BanRequest>()
+            // Сброс лимитера — обратное бану действие: человек ошибся кодом
+            // пять раз и заперт на десять минут, а он звонит в поддержку.
+            monitor.resetLimits(body.ip.trim())
+            call.respond(OkResponse())
+        }
+
+        post(paths.revoke) {
+            val body = call.receive<RevokeRequest>()
+            if (body.type !in setOf("user", "merchant")) {
+                throw ApiException(400, ErrorCode.VALIDATION, "type должен быть user или merchant")
+            }
+            auth.revokeSessions(body.type, body.id)
+            call.respond(OkResponse())
+        }
+
+        // ── Заказы ───────────────────────────────────────────
+
+        get(paths.orders) {
+            val q = call.request.queryParameters
+            val status = q["status"]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { OrderStatus.valueOf(raw.uppercase()) }.getOrElse {
+                    throw ApiException(400, ErrorCode.VALIDATION, "Неизвестный статус заказа")
+                }
+            }
+            call.respond(
+                admin.orders(
+                    status = status,
+                    query = q["q"],
+                    limit = q["limit"]?.toIntOrNull()?.coerceIn(1, MAX_ORDERS) ?: DEFAULT_ORDERS,
+                ),
+            )
+        }
+
+        patch("${paths.orders}/{id}/cancel") {
+            val id = call.parameters["id"].orEmpty()
+            call.respond(admin.cancelOrder(id))
+        }
+
+        // ── Заведения ────────────────────────────────────────
+
+        get(paths.merchants) { call.respond(AdminMerchantsResponse(admin.merchants())) }
+
+        patch("${paths.merchants}/{id}/active") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<MerchantActiveRequest>()
+            admin.setMerchantActive(id, body.active)
+            call.respond(OkResponse())
+        }
+
+        post("${paths.merchants}/{id}/code") {
+            val id = call.parameters["id"].orEmpty()
+            call.respond(admin.reissueMerchantCode(id))
+        }
+
+        delete("${paths.listings}/{id}") {
+            val id = call.parameters["id"]?.toLongOrNull()
+                ?: throw ApiException(400, ErrorCode.VALIDATION, "Некорректный идентификатор")
+            admin.withdrawListing(id)
+            call.respond(OkResponse())
+        }
+    }
+}
+
+/**
+ * Субъект админского токена. Пароль один, аккаунтов нет — но `sub` в JWT
+ * должен быть заполнен, иначе токен не пройдёт собственную же проверку.
+ */
+const val ADMIN_SUBJECT = "admin"
+
+private const val DEFAULT_ORDERS = 100
+private const val MAX_ORDERS = 500

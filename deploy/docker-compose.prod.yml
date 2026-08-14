@@ -1,0 +1,57 @@
+# Прод-надстройка над корневым docker-compose.yml.
+# Запускать только парой:
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d
+#
+# Что меняется против локального compose:
+#   * порты слушают только 127.0.0.1 — наружу пускает host nginx с TLS;
+#   * симуляции SMS и оплаты выключаются через .env;
+#   * пароль БД и JWT_SECRET обязательны, значений по умолчанию нет;
+#   * посев демо-данными выключен;
+#   * контейнерам заданы лимиты памяти — на 4 ГБ RAM без них
+#     Postgres и JVM выдавливают друг друга.
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?нужен DB_PASSWORD в .env}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=768MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - max_connections=60
+    mem_limit: 1200m
+
+  api:
+    # !override обязателен: без него Compose СКЛАДЫВАЕТ списки портов
+    # с базовым файлом, и публичный 0.0.0.0:8080 остаётся открытым
+    # в обход nginx и TLS.
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_PASSWORD: ${DB_PASSWORD:?нужен DB_PASSWORD в .env}
+      JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
+      KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
+      SMS_SIMULATED: ${SMS_SIMULATED:?задай явно в .env}
+      # Не наследуем локальный дефолт: на сервере код входа наружу не отдаём.
+      SMS_CODE_IN_RESPONSE: "false"
+      PAYMENTS_SIMULATED: ${PAYMENTS_SIMULATED:?задай явно в .env}
+      SEED_ON_START: ${SEED_ON_START:-false}
+      # Пустые по умолчанию: без пароля и секретного адреса
+      # админ-панели на сервере просто нет, и это нормальное
+      # состояние до её настройки.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_PATH: ${ADMIN_PATH:-}
+      CORS_HOSTS: ${CORS_HOSTS:-https://sarqytapp.com}
+      # Heap ограничиваем явно: по умолчанию JVM берёт четверть памяти
+      # хоста и не считается с Postgres рядом.
+      JAVA_OPTS: "-Xmx1024m -XX:MaxMetaspaceSize=256m"
+    mem_limit: 1600m
+
+  web:
+    ports: !override
+      - "127.0.0.1:8081:80"
+    mem_limit: 128m
