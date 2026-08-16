@@ -36,8 +36,12 @@ services:
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       SMS_SIMULATED: ${SMS_SIMULATED:?задай явно в .env}
-      # Боевой канал доставки кода входа. Задан — SMS_SIMULATED
-      # перестаёт что-либо значить: код уходит человеку в Telegram.
+      # Боевой канал доставки кода входа: письмо через Resend. Задан —
+      # SMS_SIMULATED перестаёт что-либо значить.
+      EMAIL_API_KEY: ${EMAIL_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      # Наследие: Telegram Gateway требует предоплаты через Fragment,
+      # недоступный из Казахстана. Код его больше не использует.
       TELEGRAM_GATEWAY_TOKEN: ${TELEGRAM_GATEWAY_TOKEN:-}
       TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
       # Не наследуем локальный дефолт: на сервере код входа наружу не отдаём.
