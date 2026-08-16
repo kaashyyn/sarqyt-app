@@ -32,6 +32,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
@@ -80,13 +81,13 @@ class SarqytApi(
     // ── Auth ─────────────────────────────────────────────────
 
     /** @return код из ответа — только если сервер поднят с SMS_CODE_IN_RESPONSE=true. */
-    suspend fun requestCode(phone: String): String? {
-        val r = client.post(url(Api.Auth.REQUEST_CODE)) { jsonBody(RequestCodeRequest(phone)) }
+    suspend fun requestCode(email: String): String? {
+        val r = client.post(url(Api.Auth.REQUEST_CODE)) { jsonBody(RequestCodeRequest(email)) }
         return checked(r).body<RequestCodeResponse>().devCode
     }
 
-    suspend fun verify(phone: String, code: String): AuthResponse {
-        val r = client.post(url(Api.Auth.VERIFY)) { jsonBody(VerifyRequest(phone, code)) }
+    suspend fun verify(email: String, code: String): AuthResponse {
+        val r = client.post(url(Api.Auth.VERIFY)) { jsonBody(VerifyRequest(email, code)) }
         return checked(r).body()
     }
 
@@ -188,8 +189,28 @@ class SarqytApi(
         if (response.status.isSuccess()) return response
         val error = runCatching { response.body<ApiError>() }.getOrNull()
         throw SarqytApiException(
-            code = error?.error ?: ErrorCode.INTERNAL,
-            message = error?.message ?: "Сервер вернул ошибку ${response.status.value}",
+            code = error?.error ?: fallbackCode(response.status),
+            message = error?.message ?: fallbackMessage(response.status),
         )
+    }
+
+    /**
+     * Ответ не от приложения: HTML-страницу nginx в [ApiError] не разобрать.
+     * Отказ лимитера приходит именно так, и подставлять на него
+     * [ErrorCode.INTERNAL] значит советовать человеку повторить то, что
+     * упрётся в тот же лимит.
+     */
+    private fun fallbackCode(status: HttpStatusCode): String = when (status.value) {
+        429 -> ErrorCode.TOO_MANY_REQUESTS
+        403 -> ErrorCode.FORBIDDEN
+        401 -> ErrorCode.UNAUTHORIZED
+        else -> ErrorCode.INTERNAL
+    }
+
+    private fun fallbackMessage(status: HttpStatusCode): String = when (status.value) {
+        429 -> "Слишком много попыток. Подождите минуту."
+        403 -> "Доступ закрыт"
+        401 -> "Нужно войти заново"
+        else -> "Сервер вернул ошибку ${status.value}"
     }
 }

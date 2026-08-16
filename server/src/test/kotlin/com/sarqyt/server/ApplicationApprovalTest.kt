@@ -1,0 +1,161 @@
+package com.sarqyt.server
+
+import com.sarqyt.api.ApplicationStatus
+import com.sarqyt.api.ApproveApplicationRequest
+import com.sarqyt.api.PartnerApplicationRequest
+import com.sarqyt.model.Category
+import com.sarqyt.server.db.ALL_TABLES
+import com.sarqyt.server.db.Merchants
+import com.sarqyt.server.monitor.Monitoring
+import com.sarqyt.server.service.AdminService
+import com.sarqyt.server.service.AuthService
+import com.sarqyt.server.service.MerchantService
+import com.sarqyt.server.service.OrderService
+import com.sarqyt.server.service.PartnerService
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.transaction
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * Путь заведения от анкеты до первого бокса.
+ *
+ * До появления одобрения заявки лежали в базе мёртвым грузом: заведение
+ * заводили руками, а телефон владельца привязывали отдельным действием,
+ * про которое забывали — и владелец не мог войти в собственный кабинет.
+ */
+class ApplicationApprovalTest {
+
+    private val config = Config.fromEnv { key ->
+        when (key) {
+            "DATABASE_URL" -> "jdbc:h2:mem:apply-${System.nanoTime()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1"
+            "JWT_SECRET" -> "x".repeat(40)
+            else -> null
+        }
+    }
+
+    private lateinit var admin: AdminService
+    private lateinit var partner: PartnerService
+    private lateinit var merchants: MerchantService
+
+    @BeforeTest
+    fun setUp() {
+        Database.connect(config.databaseUrl, driver = "org.h2.Driver")
+        transaction { SchemaUtils.create(*ALL_TABLES) }
+        merchants = MerchantService(config)
+        partner = PartnerService(AuthService(config), merchants)
+        admin = AdminService(config, Monitoring(), OrderService(config))
+    }
+
+    @AfterTest
+    fun tearDown() = transaction { SchemaUtils.drop(*ALL_TABLES) }
+
+    private fun apply(
+        phone: String = "+77001234567",
+        email: String = "owner@example.com",
+    ) = partner.apply(
+        PartnerApplicationRequest(
+            name = "Пекарня у дома",
+            categories = listOf(Category.BAKERY, Category.COFFEE),
+            city = "almaty",
+            address = "Абая, 1",
+            contactName = "Айгүл",
+            email = email,
+            phone = phone,
+        ),
+        ip = "127.0.0.1",
+    )
+
+    @Test
+    fun `одобрение создаёт заведение, привязывает владельца и выдаёт код`() {
+        val application = apply()
+
+        val approved = admin.approveApplication(
+            application.id,
+            ApproveApplicationRequest(lat = 43.24, lng = 76.89),
+        )
+
+        assertTrue(approved.loginCode.isNotBlank())
+        assertEquals(ApplicationStatus.APPROVED, admin.applications().first().status)
+
+        // Код из ответа — рабочий: им входят с планшета на кассе.
+        val byCode = merchants.loginByCode(approved.loginCode)
+        assertEquals(approved.merchantId, byCode.id)
+        assertEquals("Пекарня у дома", byCode.name)
+        // Основная категория — первая из заявки: выбирать её за заведение
+        // мы не будем, а карточка на витрине показывает одну иконку.
+        assertEquals(Category.BAKERY, byCode.category)
+
+        val ownerPhone = transaction {
+            Merchants.selectAll().where { Merchants.id eq approved.merchantId }.first()[Merchants.ownerPhone]
+        }
+        assertEquals("+77001234567", ownerPhone, "без привязки владелец не войдёт по своему номеру")
+    }
+
+    @Test
+    fun `заведение из одобренной заявки сразу может выставить товар`() {
+        val approved = admin.approveApplication(
+            apply().id,
+            ApproveApplicationRequest(lat = 43.24, lng = 76.89),
+        )
+
+        val listing = merchants.createListing(
+            merchantId = approved.merchantId,
+            description = "Выпечка дня",
+            price = 900,
+            oldPrice = 2700,
+            bags = 4,
+            date = java.time.LocalDate.now(com.sarqyt.server.db.KZ_ZONE).toString(),
+            from = "23:00",
+            to = "23:59",
+        )
+
+        assertEquals(4, listing.bagsLeft)
+        assertEquals("Пекарня у дома", listing.name)
+    }
+
+    @Test
+    fun `дважды одобрить одну заявку нельзя`() {
+        val application = apply()
+        admin.approveApplication(application.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+
+        val e = assertFailsWith<ApiException> {
+            admin.approveApplication(application.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        }
+        assertEquals(409, e.status)
+    }
+
+    @Test
+    fun `один номер не привязывается к двум заведениям`() {
+        admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        val second = apply()
+
+        // Номер владельца уникален: иначе по нему нельзя понять, в чей
+        // кабинет пускать при входе с телефона.
+        val e = assertFailsWith<ApiException> {
+            admin.approveApplication(second.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        }
+        assertEquals(409, e.status)
+    }
+
+    @Test
+    fun `отклонённая заявка не создаёт заведение`() {
+        val application = apply()
+        admin.rejectApplication(application.id)
+
+        assertEquals(ApplicationStatus.REJECTED, admin.applications().first().status)
+        assertEquals(0, transaction { Merchants.selectAll().count() }.toInt())
+
+        val e = assertFailsWith<ApiException> {
+            admin.approveApplication(application.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        }
+        assertEquals(409, e.status)
+    }
+}

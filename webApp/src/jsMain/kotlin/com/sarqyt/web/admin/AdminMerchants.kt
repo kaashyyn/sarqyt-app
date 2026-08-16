@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminMerchantDto
+import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PS
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.attributes.InputType
@@ -38,30 +40,38 @@ fun MerchantsScreen(store: AdminStore) {
     }
 
     Section {
-        H1({ classes(PS.h1) }) { Text("Заведения") }
-        P({ classes(PS.sub) }) { Text("Партнёры, их боксы и выручка. Комиссия считается от закрытых заказов.") }
+        H1({ classes(PS.h1) }) { Text(t("Заведения", "Мекемелер", "Venues")) }
+        P({ classes(PS.sub) }) {
+            Text(
+                t(
+                    "Партнёры, их боксы и выручка. Комиссия считается от закрытых заказов.",
+                    "Серіктестер, олардың бокстары және түсімі. Комиссия жабылған тапсырыстардан есептеледі.",
+                    "Partners, their boxes and revenue. Commission is counted from closed orders.",
+                ),
+            )
+        }
 
         Div({ classes(AS.toolbar) }) {
             Input(InputType.Search) {
                 classes(AS.search)
-                attr("placeholder", "Название или город")
-                attr("aria-label", "Поиск по заведениям")
+                attr("placeholder", t("Название или город", "Атауы немесе қаласы", "Name or city"))
+                attr("aria-label", t("Поиск по заведениям", "Мекемелерден іздеу", "Search venues"))
                 value(query)
                 onInput { query = it.value }
             }
             Button({
                 if (onlyOff) classes(PS.chip, PS.chipOn) else classes(PS.chip)
                 onClick { onlyOff = !onlyOff }
-            }) { Text("Только выключенные") }
+            }) { Text(t("Только выключенные", "Тек өшірілгендер", "Disabled only")) }
             Button({
                 classes(PS.btn, PS.btnGhost)
                 onClick { store.loadMerchants() }
-            }) { Text("Обновить") }
+            }) { Text(t("Обновить", "Жаңарту", "Refresh")) }
         }
 
         Div({ classes(AS.gridWide) }) {
             if (list.isEmpty()) {
-                Div({ classes(PS.emptyState) }) { Text("Ничего не нашлось.") }
+                Div({ classes(PS.emptyState) }) { Text(t("Ничего не нашлось.", "Ештеңе табылмады.", "Nothing found.")) }
             } else {
                 list.forEach { MerchantCard(store, it) }
             }
@@ -80,16 +90,49 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
                 Div({ classes(PS.rowSub) }) { Text("${merchant.city} · ${merchant.address}") }
             }
             Span({ classes(PS.tag, if (merchant.active) PS.tagDone else PS.tagDead) }) {
-                Text(if (merchant.active) "включено" else "выключено")
+                Text(
+                    if (merchant.active) t("включено", "қосулы", "on")
+                    else t("выключено", "өшірулі", "off"),
+                )
             }
         }
 
         Div({ style { property("margin-top", "12px") } }) {
-            Row("На витрине", "${merchant.listingsActive} предл. · ${merchant.bagsLeft} боксов")
-            Row("Заказов", merchant.ordersTotal.toString())
-            Row("Выручка", "${merchant.revenue.tenge()} · комиссия ${merchant.commissionPct}%")
-            Row("Последний заказ", merchant.lastOrderAt?.let(::humanTime) ?: "не было")
+            val offers = count(
+                merchant.listingsActive,
+                "предл.", "предл.", "предл.",
+                "ұсыныс",
+                "offer", "offers",
+            )
+            val boxes = count(
+                merchant.bagsLeft,
+                "бокс", "бокса", "боксов",
+                "бокс",
+                "box", "boxes",
+            )
+            Row(t("На витрине", "Витринада", "On the storefront"), "$offers · $boxes")
+            Row(t("Заказов", "Тапсырыстар", "Orders"), merchant.ordersTotal.toString())
+            Row(
+                t("Оборот", "Айналым", "Revenue"),
+                merchant.revenue.tenge() + " · " + t(
+                    "сервисный сбор ${merchant.serviceFee.tenge()} с бокса",
+                    "бокс үшін ${merchant.serviceFee.tenge()} қызмет ақысы",
+                    "service fee ${merchant.serviceFee.tenge()} per box",
+                ),
+            )
+            Row(
+                t("Последний заказ", "Соңғы тапсырыс", "Last order"),
+                merchant.lastOrderAt?.let(::humanTime) ?: t("не было", "болмаған", "none"),
+            )
+            Row(
+                t("Вход владельца", "Иесінің кіруі", "Owner sign-in"),
+                merchant.ownerPhone.ifBlank {
+                    t("только код кабинета", "тек кабинет коды", "dashboard code only")
+                },
+            )
         }
+
+        OwnerPhoneField(store, merchant)
 
         Div({
             style {
@@ -102,7 +145,12 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
             Button({
                 if (merchant.active) classes(PS.btn, PS.btnDanger) else classes(PS.btn, PS.btnPrimary)
                 onClick { store.setMerchantActive(merchant, !merchant.active) }
-            }) { Text(if (merchant.active) "Выключить" else "Включить") }
+            }) {
+                Text(
+                    if (merchant.active) t("Выключить", "Өшіру", "Turn off")
+                    else t("Включить", "Қосу", "Turn on"),
+                )
+            }
 
             if (confirmingCode) {
                 Button({
@@ -111,17 +159,62 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
                         confirmingCode = false
                         store.reissueCode(merchant)
                     }
-                }) { Text("Да, старый код перестанет работать") }
+                }) {
+                    Text(
+                        t(
+                            "Да, старый код перестанет работать",
+                            "Иә, ескі код жарамсыз болады",
+                            "Yes, the old code will stop working",
+                        ),
+                    )
+                }
                 Button({
                     classes(PS.btn, PS.btnGhost)
                     onClick { confirmingCode = false }
-                }) { Text("Нет") }
+                }) { Text(t("Нет", "Жоқ", "No")) }
             } else {
                 Button({
                     classes(PS.btn)
                     onClick { confirmingCode = true }
-                }) { Text("Новый код кабинета") }
+                }) { Text(t("Новый код кабинета", "Кабинеттің жаңа коды", "New dashboard code")) }
             }
+        }
+    }
+}
+
+/**
+ * Телефон владельца — контакт для менеджера; вход в кабинет идёт по почте,
+ * не называя код заведения. Пустое поле отвязывает номер.
+ */
+@Composable
+private fun OwnerPhoneField(store: AdminStore, merchant: AdminMerchantDto) {
+    var phone by remember(merchant.id, merchant.ownerPhone) { mutableStateOf(merchant.ownerPhone) }
+    val changed = phone.trim() != merchant.ownerPhone
+
+    Div({
+        style {
+            property("display", "flex")
+            property("gap", "8px")
+            property("margin-top", "12px")
+        }
+    }) {
+        Input(InputType.Tel) {
+            classes(AS.search)
+            style { property("flex", "1") }
+            attr("placeholder", t("+7 700 000 00 00", "+7 700 000 00 00", "+7 700 000 00 00"))
+            attr("aria-label", t("Телефон владельца", "Иесінің телефоны", "Owner phone"))
+            value(phone)
+            onInput { phone = it.value }
+        }
+        Button({
+            if (changed) classes(PS.btn, PS.btnPrimary) else classes(PS.btn, PS.btnGhost)
+            if (!changed) attr("disabled", "")
+            onClick { store.setOwnerPhone(merchant, phone.trim()) }
+        }) {
+            Text(
+                if (phone.isBlank()) t("Отвязать", "Ажырату", "Unlink")
+                else t("Привязать", "Байлау", "Link"),
+            )
         }
     }
 }

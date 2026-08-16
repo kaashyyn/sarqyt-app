@@ -18,17 +18,31 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
+import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.transactions.transaction
 import com.sarqyt.server.security.numericCode
 import com.sarqyt.server.security.randomToken
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(KZ_ZONE)
 
 private const val PICKUP_CODE_TRIES = 10
 private const val ORDER_ID_TRIES = 10
+
+/**
+ * Сколько бокс ждёт оплаты, прежде чем вернуться на витрину.
+ *
+ * Без срока резерв был вечным: вернуть бокс мог только вебхук Kaspi, а он
+ * не приходит, если человек просто закрыл окно оплаты. Один покупатель
+ * обнулял остатки заведения — по запросу на каждый бокс.
+ */
+private const val PAYMENT_TTL_MINUTES = 15L
+
+/** Больше трёх незакрытых платежей разом не нужно и честному покупателю. */
+private const val MAX_PENDING_PER_USER = 3
 
 /**
  * Заказы и оплата.
@@ -54,6 +68,20 @@ class OrderService(private val config: Config) {
             throw ApiException(409, ErrorCode.PICKUP_WINDOW_PASSED, "Окно выдачи уже закрылось")
         }
 
+        // Потолок незакрытых платежей. Без него один аккаунт разбирал весь
+        // склад заведения за столько запросов, сколько там боксов: каждый
+        // резервировал бокс, а платить было не обязательно.
+        val pending = Payments.selectAll()
+            .where { (Payments.userId eq userId) and (Payments.status eq PaymentStatus.PENDING) }
+            .count()
+        if (pending >= MAX_PENDING_PER_USER) {
+            throw ApiException(
+                429,
+                ErrorCode.TOO_MANY_REQUESTS,
+                "У вас есть незавершённая оплата. Закончите её или подождите $PAYMENT_TTL_MINUTES минут.",
+            )
+        }
+
         // Атомарный резерв: условие bagsLeft > 0 проверяется самой СУБД
         // внутри UPDATE, поэтому два одновременных заказа на последний бокс
         // не могут оба пройти. Проверка «сначала SELECT, потом UPDATE»
@@ -66,7 +94,9 @@ class OrderService(private val config: Config) {
         }
 
         val paymentId = UUID.randomUUID().toString()
-        val amount = row[Listings.price]
+        // Покупатель платит цену бокса плюс сервисный сбор Sarqyt App.
+        // Заведению уходит цена целиком, сбор — наш заработок.
+        val amount = row[Listings.price] + row[Merchants.serviceFee]
         Payments.insert {
             it[id] = paymentId
             it[Payments.userId] = userId
@@ -136,18 +166,60 @@ class OrderService(private val config: Config) {
             it[status] = OrderStatus.ACTIVE
             it[pickupCode] = uniquePickupCode(merchantId)
             it[pricePaid] = payment[Payments.amount]
-            it[savedMoney] = listing.oldPrice - listing.price
+            it[Orders.serviceFee] = row[Merchants.serviceFee]
+            // Экономия считается от того, что человек заплатил на самом
+            // деле — вместе со сбором, а не от одной цены бокса.
+            it[savedMoney] = (listing.oldPrice - payment[Payments.amount]).coerceAtLeast(0)
             it[createdAt] = now
         }
 
-        Payments.update({ Payments.id eq paymentId }) {
+        // Условие по статусу внутри UPDATE, а не проверка выше по коду:
+        // два одновременных вебхука по одному платежу читали PENDING оба
+        // и создавали два заказа на один оплаченный бокс.
+        val claimed = Payments.update({
+            (Payments.id eq paymentId) and (Payments.status eq PaymentStatus.PENDING)
+        }) {
             it[status] = PaymentStatus.SUCCESS
             it[Payments.orderId] = orderId
             it[kaspiPaymentId] = kaspiId
             it[confirmedAt] = now
         }
+        if (claimed == 0) {
+            // Платёж закрыли между нашим SELECT и этой строкой. Свой заказ
+            // откатываем и отдаём тот, что создал победивший вызов.
+            Orders.deleteWhere { Orders.id eq orderId }
+            val winner = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).first()
+            return@transaction winner[Payments.orderId]?.let { order(it) }
+                ?: throw ApiException(409, ErrorCode.PAYMENT_FAILED, "Платёж уже закрыт")
+        }
 
         order(orderId)!!
+    }
+
+    /**
+     * Возврат боксов по платежам, за которые никто не заплатил.
+     *
+     * Вызывается по расписанию из [com.sarqyt.server.module]. Без него
+     * единственным способом вернуть бокс на витрину был вебхук Kaspi —
+     * то есть закрытое окно оплаты стоило заведению бокса навсегда.
+     */
+    fun releaseStalePayments(): Int = transaction {
+        val deadline = Instant.now().minus(PAYMENT_TTL_MINUTES, ChronoUnit.MINUTES)
+        val stale = Payments.selectAll()
+            .where { (Payments.status eq PaymentStatus.PENDING) and (Payments.createdAt less deadline) }
+            .map { it[Payments.id] to it[Payments.listingId] }
+
+        stale.count { (paymentId, listingId) ->
+            // Условие по статусу обязательно: вебхук мог подтвердить платёж
+            // между выборкой выше и этой строкой, и тогда бокс уже продан.
+            val updated = Payments.update({
+                (Payments.id eq paymentId) and (Payments.status eq PaymentStatus.PENDING)
+            }) {
+                it[status] = PaymentStatus.FAILED
+            }
+            if (updated > 0) releaseBag(listingId)
+            updated > 0
+        }
     }
 
     /** Платёж не прошёл — возвращаем зарезервированный бокс на витрину. */
@@ -205,18 +277,77 @@ class OrderService(private val config: Config) {
             .firstOrNull()
             ?: throw ApiException(404, ErrorCode.ORDER_NOT_FOUND, "Заказ не найден")
 
-        if (existing[Orders.status] != OrderStatus.ACTIVE) {
-            throw ApiException(409, ErrorCode.ORDER_ALREADY_CLOSED, "Заказ уже закрыт")
-        }
-
-        Orders.update({ Orders.id eq orderId }) {
+        // Статус проверяется внутри UPDATE, а не отдельным SELECT выше.
+        // Раньше выдача в кабинете и отмена с телефона читали ACTIVE обе
+        // и обе писали свой статус: человек забирал бокс, получал возврат,
+        // а из выплат заведения заказ пропадал.
+        val closed = Orders.update({
+            (Orders.id eq orderId) and
+                (Orders.userId eq userId) and
+                (Orders.status eq OrderStatus.ACTIVE)
+        }) {
             it[status] = OrderStatus.CANCELLED
             it[closedAt] = Instant.now()
         }
+        if (closed == 0) throw ApiException(409, ErrorCode.ORDER_ALREADY_CLOSED, "Заказ уже закрыт")
+
         releaseBag(existing[Orders.listingId])
         Payments.update({ Payments.orderId eq orderId }) { it[status] = PaymentStatus.REFUNDED }
 
         order(orderId)!!
+    }
+
+    /**
+     * Подтверждение получения гостем: он отсканировал QR, висящий на кассе.
+     *
+     * Второй путь выдачи рядом с вводом кода в кабинете, а не замена ему:
+     * планшет в зале есть не у всех, а наклейку печатает кто угодно.
+     * Токен из QR доказывает только присутствие в заведении, поэтому
+     * закрывается ровно свой заказ этого гостя — чужие по нему недостижимы.
+     *
+     * Когда активных заказов несколько, закрывается самый ранний по окну
+     * выдачи: гость с двумя боксами забирает их подряд, и вопрос «какой
+     * именно из них» у кассы не задают.
+     */
+    fun pickupByQr(userId: String, rawToken: String): Pair<Order, String> = transaction {
+        val token = rawToken.trim().uppercase()
+        val merchant = Merchants.selectAll()
+            .where { (Merchants.pickupQrToken eq token) and (Merchants.active eq true) }
+            .limit(1)
+            .map { it[Merchants.id] to it[Merchants.name] }
+            .firstOrNull()
+            ?: throw ApiException(404, ErrorCode.ORDER_NOT_FOUND, "QR не распознан — попросите сотрудника показать актуальный")
+
+        val (merchantId, merchantName) = merchant
+
+        val row = Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .selectAll().where {
+                (Orders.userId eq userId) and
+                    (Listings.merchantId eq merchantId) and
+                    (Orders.status eq OrderStatus.ACTIVE)
+            }
+            .orderBy(Listings.pickupTo to SortOrder.ASC)
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(
+                404,
+                ErrorCode.ORDER_NOT_FOUND,
+                "В «$merchantName» у вас нет активного заказа",
+            )
+
+        val orderId = row[Orders.id]
+        // Как в confirmPickup: статус проверяет сама СУБД внутри UPDATE —
+        // между выборкой и записью заказ могли закрыть в кабинете.
+        val closed = Orders.update({
+            (Orders.id eq orderId) and (Orders.status eq OrderStatus.ACTIVE)
+        }) {
+            it[status] = OrderStatus.PICKED_UP
+            it[closedAt] = Instant.now()
+        }
+        if (closed == 0) throw ApiException(409, ErrorCode.ORDER_ALREADY_CLOSED, "Заказ уже закрыт")
+
+        order(orderId)!! to merchantName
     }
 
     /** Накопленная экономия. Считается по заказам, а не отдельным счётчиком, —

@@ -111,6 +111,8 @@ internal fun ResultRow.toListing(): Listing = Listing(
     merchantId = this[Listings.merchantId],
     name = this[Merchants.name],
     category = this[Merchants.category],
+    kind = this[Listings.kind],
+    title = this[Listings.title],
     city = this[Merchants.city],
     lat = this[Merchants.lat],
     lng = this[Merchants.lng],
@@ -121,8 +123,11 @@ internal fun ResultRow.toListing(): Listing = Listing(
     pickupTime = formatWindow(this[Listings.pickupFrom], this[Listings.pickupTo]),
     address = this[Merchants.address],
     description = this[Listings.description],
-    imageUrl = this[Merchants.imageUrl],
+    // Фото позиции перекрывает фото заведения: карточка блюда с общим
+    // фасадом кафе выглядит как бокс и так же плохо продаётся.
+    imageUrl = this[Listings.photoUrl].ifBlank { this[Merchants.imageUrl] },
     rating = this[Merchants.rating],
+    serviceFee = this[Merchants.serviceFee],
 )
 
 /** Расстояние по большому кругу, км. */

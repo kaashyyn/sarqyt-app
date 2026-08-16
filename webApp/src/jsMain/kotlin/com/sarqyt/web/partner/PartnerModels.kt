@@ -1,6 +1,9 @@
 package com.sarqyt.web.partner
 
 import com.sarqyt.model.Listing
+import com.sarqyt.web.i18n.L
+import com.sarqyt.web.i18n.Lang
+import com.sarqyt.web.i18n.t
 import kotlin.js.Date
 
 // ─────────────────────────────────────────────────────────────
@@ -18,17 +21,31 @@ fun todayIso(): String = Date().isoDate()
 
 fun tomorrowIso(): String = Date(Date().getTime() + 24 * 60 * 60 * 1000).isoDate()
 
-/** «2026-08-01» → «сегодня» / «завтра» / «1 августа». */
+/** «2026-08-01» → «сегодня» / «завтра» / «1 августа» на языке интерфейса. */
 fun humanDate(iso: String): String = when (iso) {
-    todayIso() -> "сегодня"
-    tomorrowIso() -> "завтра"
+    todayIso() -> t("сегодня", "бүгін", "today")
+    tomorrowIso() -> t("завтра", "ертең", "tomorrow")
     else -> {
         val d = Date("${iso}T12:00:00")
-        val months = listOf(
-            "января", "февраля", "марта", "апреля", "мая", "июня",
-            "июля", "августа", "сентября", "октября", "ноября", "декабря",
-        )
-        "${d.getDate()} ${months[d.getMonth()]}"
+        val months = when (L.current) {
+            Lang.RU -> listOf(
+                "января", "февраля", "марта", "апреля", "мая", "июня",
+                "июля", "августа", "сентября", "октября", "ноября", "декабря",
+            )
+            Lang.KZ -> listOf(
+                "қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым",
+                "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан",
+            )
+            Lang.EN -> listOf(
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December",
+            )
+        }
+        if (L.current == Lang.EN) {
+            "${months[d.getMonth()]} ${d.getDate()}"
+        } else {
+            "${d.getDate()} ${months[d.getMonth()]}"
+        }
     }
 }
 

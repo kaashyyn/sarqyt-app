@@ -13,12 +13,14 @@ import com.sarqyt.server.routes.authRoutes
 import com.sarqyt.server.routes.catalogRoutes
 import com.sarqyt.server.routes.merchantRoutes
 import com.sarqyt.server.routes.orderRoutes
+import com.sarqyt.server.routes.partnerRoutes
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
+import com.sarqyt.server.service.PartnerService
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.http.HttpHeaders
@@ -33,6 +35,7 @@ import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.jwt.jwt
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.callloging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
@@ -43,11 +46,16 @@ import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 
 private val log = LoggerFactory.getLogger("Application")
+
+/** Как часто проверять, не протух ли резерв бокса под неоплаченным платежом. */
+private const val RELEASE_INTERVAL_MS = 60_000L
 
 /** Ошибка, которую можно показать клиенту как есть. */
 class ApiException(
@@ -65,9 +73,9 @@ fun main() {
 
     if (!config.isProduction) {
         log.warn(
-            "Сервер в демонстрационном режиме: SMS_SIMULATED={}, PAYMENTS_SIMULATED={}. " +
+            "Сервер в демонстрационном режиме: доставка кода симулируется={}, PAYMENTS_SIMULATED={}. " +
                 "Деньги не списываются, код входа пишется в этот лог.",
-            config.smsSimulated, config.paymentsSimulated,
+            config.codeDeliverySimulated, config.paymentsSimulated,
         )
     }
     if (config.smsCodeInResponse) {
@@ -75,6 +83,14 @@ fun main() {
             "SMS_CODE_IN_RESPONSE=true: код входа возвращается прямо в ответе API. " +
                 "Под любым номером сможет войти кто угодно — только для локальной разработки.",
         )
+    }
+    if (config.telegramEnabled) {
+        log.info(
+            "Коды входа уходят через Telegram Gateway, отправитель: {}",
+            config.telegramSender.ifBlank { "по умолчанию" },
+        )
+    } else {
+        log.warn("TELEGRAM_GATEWAY_TOKEN не задан: код входа пишется в лог сервера, а не пользователю.")
     }
     if (config.jwtSecret == Config.DEV_SECRET) {
         log.warn("JWT_SECRET не задан — подписываем отладочным ключом из репозитория. Только для разработки.")
@@ -94,10 +110,23 @@ fun Application.module(config: Config) {
     val catalogService = CatalogService()
     val orderService = OrderService(config)
     val merchantService = MerchantService(config)
+    val partnerService = PartnerService(authService, merchantService)
     val adminService = AdminService(config, monitor, orderService)
 
     monitor.blocklist.load()
     installMonitoring(monitor)
+
+    // Возврат боксов по неоплаченным резервам. Раньше вернуть бокс на
+    // витрину мог только вебхук Kaspi, а он не приходит, если человек
+    // закрыл окно оплаты: один покупатель обнулял склад заведения.
+    launch {
+        while (true) {
+            delay(RELEASE_INTERVAL_MS)
+            runCatching { orderService.releaseStalePayments() }
+                .onSuccess { if (it > 0) log.info("Возвращено на витрину боксов по протухшим платежам: {}", it) }
+                .onFailure { log.error("Возврат протухших резервов не прошёл", it) }
+        }
+    }
 
     install(ContentNegotiation) {
         json(Json {
@@ -132,10 +161,18 @@ fun Application.module(config: Config) {
         allowHeader(HttpHeaders.ContentType)
         if (config.corsHosts.isEmpty()) {
             // Только локальная разработка: сайт поднимается на произвольном порту.
-            // В боевом режиме пустой CORS_HOSTS не пропускает Config.validate().
+            //
+            // Сюда доходим, только если сервер не публичный: непустой
+            // CORS_HOSTS требует Config.validate(), как только включена
+            // админка. Раньше это требование висело на «боевом режиме»,
+            // а сервер с обеими симуляциями боевым не считался — и пустой
+            // CORS_HOSTS открывал API любому сайту в браузере молча.
+            log.warn("CORS_HOSTS пуст: API отвечает любому origin. Только для локальной разработки.")
             anyHost()
         } else {
-            config.corsHosts.forEach { allowHost(it, schemes = listOf("http", "https")) }
+            // Только https: боевые домены по http не работают, а разрешённый
+            // http-origin — это origin, подставленный при перехвате трафика.
+            config.corsHosts.forEach { allowHost(it, schemes = listOf("https")) }
         }
     }
 
@@ -226,6 +263,22 @@ fun Application.module(config: Config) {
             }
             call.respond(HttpStatusCode.fromValue(cause.status), ApiError(cause.code, cause.message))
         }
+        /**
+         * Тело запроса не разобралось: не хватает поля, сломан JSON, незнакомое
+         * значение enum. Это ошибка клиента, а не сервера, но до сих пор она
+         * падала в общий `Throwable` и уходила наружу как 500 INTERNAL —
+         * и человек на форме заявки читал «что-то пошло не так на сервере»
+         * там, где сайт просто разъехался со сборкой API.
+         *
+         * Текст исключения наружу не отдаём: в нём перечислены поля контракта.
+         */
+        exception<BadRequestException> { call, cause ->
+            log.warn("Неразобранное тело запроса {}: {}", call.request.path(), cause.message)
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiError(ErrorCode.VALIDATION, "Проверьте введённые данные"),
+            )
+        }
         exception<Throwable> { call, cause ->
             monitor.security.record(
                 SecurityKind.SERVER_ERROR, call.clientIp(), call.request.path(),
@@ -246,15 +299,16 @@ fun Application.module(config: Config) {
             call.respond(
                 com.sarqyt.api.ServerInfo(
                     paymentsSimulated = config.paymentsSimulated,
-                    smsSimulated = config.smsSimulated,
+                    smsSimulated = config.codeDeliverySimulated,
                 ),
             )
         }
 
         authRoutes(authService, orderService, monitor)
         catalogRoutes(catalogService)
-        orderRoutes(orderService, config)
+        orderRoutes(orderService, config, monitor)
         merchantRoutes(merchantService, authService, monitor)
+        partnerRoutes(partnerService, monitor)
         adminRoutes(adminService, authService, monitor, config)
     }
 }

@@ -1,10 +1,15 @@
 package com.sarqyt.server.service
 
 import com.sarqyt.api.AdminAlert
+import com.sarqyt.api.AdminApplicationDto
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOrdersResponse
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.AlertCode
+import com.sarqyt.api.ApplicationStatus
+import com.sarqyt.api.ApproveApplicationRequest
+import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.BusinessStats
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantCodeResponse
@@ -13,6 +18,7 @@ import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.api.SecurityKind
 import com.sarqyt.api.ServerHealth
 import com.sarqyt.api.TrafficStats
+import com.sarqyt.model.Category
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
@@ -21,6 +27,7 @@ import com.sarqyt.server.db.KZ_ZONE
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
+import com.sarqyt.server.db.PartnerApplications
 import com.sarqyt.server.db.Payments
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.monitor.Monitoring
@@ -31,9 +38,14 @@ import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.like
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.lowerCase
+import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
@@ -41,6 +53,7 @@ import java.lang.management.ManagementFactory
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 private val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(KZ_ZONE)
 private val ISO: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
@@ -96,7 +109,7 @@ class AdminService(
             dbOk = dbOk,
             dbLatencyMs = dbLatency,
             paymentsSimulated = config.paymentsSimulated,
-            smsSimulated = config.smsSimulated,
+            smsSimulated = config.codeDeliverySimulated,
             production = config.isProduction,
         )
     }
@@ -146,13 +159,20 @@ class AdminService(
         val alerts = mutableListOf<AdminAlert>()
 
         if (!server.dbOk) {
-            alerts += AdminAlert("crit", "База не отвечает", "Запрос к Postgres не прошёл. Витрина и заказы сейчас не работают.")
+            alerts += AdminAlert(
+                "crit",
+                "База не отвечает",
+                "Запрос к Postgres не прошёл. Витрина и заказы сейчас не работают.",
+                AlertCode.DB_DOWN,
+            )
         }
         if (traffic.errors5xxHour > 0) {
             alerts += AdminAlert(
                 "crit",
                 "Ошибки сервера: ${traffic.errors5xxHour} за час",
                 "Каждая пятисотка — чей-то не оформленный заказ. Смотри логи контейнера api.",
+                AlertCode.SERVER_ERRORS,
+                traffic.errors5xxHour,
             )
         }
         val adminFails = monitor.security.countSince(SecurityKind.ADMIN_LOGIN, 3600)
@@ -161,6 +181,8 @@ class AdminService(
                 "crit",
                 "Подбор пароля админки: $adminFails попыток за час",
                 "Проверь вкладку «Безопасность» и забань адрес.",
+                AlertCode.ADMIN_BRUTEFORCE,
+                adminFails,
             )
         }
         if (traffic.rejected429Hour >= 50) {
@@ -168,6 +190,8 @@ class AdminService(
                 "warn",
                 "Лимитер отбил ${traffic.rejected429Hour} запросов за час",
                 "Похоже на перебор кодов. Виновника видно во вкладке «Безопасность».",
+                AlertCode.RATE_LIMITED,
+                traffic.rejected429Hour,
             )
         }
         if (business.paymentsStuck > 0) {
@@ -175,6 +199,8 @@ class AdminService(
                 "warn",
                 "Зависших платежей: ${business.paymentsStuck}",
                 "Боксы зарезервированы, оплата не подтвердилась. Проверь вебхук Kaspi.",
+                AlertCode.PAYMENTS_STUCK,
+                business.paymentsStuck,
             )
         }
         if (server.heapMaxMb > 0 && server.heapUsedMb * 100 / server.heapMaxMb >= 90) {
@@ -182,16 +208,26 @@ class AdminService(
                 "warn",
                 "Память на пределе: ${server.heapUsedMb} из ${server.heapMaxMb} МБ",
                 "JVM близка к лимиту heap. Ещё немного — и посыплются 500-е.",
+                AlertCode.HEAP_HIGH,
+                server.heapUsedMb,
+                server.heapMaxMb,
             )
         }
         if (server.dbLatencyMs >= 500) {
-            alerts += AdminAlert("warn", "База отвечает медленно: ${server.dbLatencyMs} мс", "Обычно это единицы миллисекунд.")
+            alerts += AdminAlert(
+                "warn",
+                "База отвечает медленно: ${server.dbLatencyMs} мс",
+                "Обычно это единицы миллисекунд.",
+                AlertCode.DB_SLOW,
+                server.dbLatencyMs,
+            )
         }
         if (!server.production) {
             alerts += AdminAlert(
                 "info",
                 "Демонстрационный режим",
                 "SMS и оплата симулируются: деньги не списываются, код входа пишется в лог сервера.",
+                AlertCode.DEMO_MODE,
             )
         }
         return alerts
@@ -215,36 +251,45 @@ class AdminService(
     // ── Заказы ───────────────────────────────────────────────
 
     fun orders(status: OrderStatus?, query: String?, limit: Int): AdminOrdersResponse = transaction {
-        val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let(::escapeLike)
 
-        val rows = Orders
+        // Фильтр и предел — в SQL. Раньше сюда выгружалась вся таблица
+        // заказов с тремя JOIN и все платежи разом, а `take(limit)`
+        // применялся уже в Kotlin: один открытый экран админки на
+        // десятках тысяч заказов упирался в -Xmx1024m и ронял процесс
+        // вместе с витриной.
+        val base = Orders
             .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
             .join(Users, JoinType.INNER, Orders.userId, Users.id)
             .selectAll()
             .apply { if (status != null) andWhere { Orders.status eq status } }
-            .orderBy(Orders.createdAt to SortOrder.DESC)
-            .toList()
+            .apply {
+                if (q != null) andWhere {
+                    (Orders.id.lowerCase() like "%$q%") or
+                        (Orders.pickupCode like "%$q%") or
+                        (Merchants.name.lowerCase() like "%$q%") or
+                        (Users.phone like "%$q%") or
+                        (Users.firstName.lowerCase() like "%$q%")
+                }
+            }
 
-        // Поиск идёт по уже выбранным строкам: он должен покрывать и номер
-        // заказа, и код выдачи, и название заведения, и телефон — в SQL это
-        // четыре OR с LIKE по трём таблицам ради выборки, которая всё равно
-        // помещается в память.
-        val filtered = if (q == null) rows else rows.filter { row ->
-            row[Orders.id].lowercase().contains(q) ||
-                row[Orders.pickupCode].contains(q) ||
-                row[Merchants.name].lowercase().contains(q) ||
-                row[Users.phone].contains(q) ||
-                row[Users.firstName].lowercase().contains(q)
+        val total = base.count().toInt()
+        val rows = base.orderBy(Orders.createdAt to SortOrder.DESC).limit(limit).toList()
+
+        // Платежи только для показанных заказов, а не для всех существующих.
+        val ids = rows.map { it[Orders.id] }
+        val payments = if (ids.isEmpty()) {
+            emptyMap()
+        } else {
+            Payments.selectAll()
+                .where { Payments.orderId inList ids }
+                .associateBy({ it[Payments.orderId]!! }, { it })
         }
 
-        val payments = Payments.selectAll()
-            .where { Payments.orderId.isNotNull() }
-            .associateBy({ it[Payments.orderId]!! }, { it })
-
         AdminOrdersResponse(
-            orders = filtered.take(limit).map { it.toAdminOrder(payments[it[Orders.id]]) },
-            total = filtered.size,
+            orders = rows.map { it.toAdminOrder(payments[it[Orders.id]]) },
+            total = total,
         )
     }
 
@@ -293,7 +338,8 @@ class AdminService(
                     address = row[Merchants.address],
                     category = row[Merchants.category],
                     active = row[Merchants.active],
-                    commissionPct = row[Merchants.commissionPct],
+                    ownerPhone = row[Merchants.ownerPhone].orEmpty(),
+                    serviceFee = row[Merchants.serviceFee],
                     listingsActive = live.size,
                     bagsLeft = live.sumOf { it[Listings.bagsLeft] },
                     ordersTotal = placed.size,
@@ -320,6 +366,62 @@ class AdminService(
     }
 
     /**
+     * Привязка телефона владельца — им он входит в кабинет кодом из
+     * Telegram, не называя код заведения.
+     *
+     * Смена номера гасит живые сессии: сменили владельца — старый
+     * не должен доработать сутки на своём токене.
+     */
+    fun setMerchantOwnerPhone(merchantId: String, rawPhone: String): String = transaction {
+        val phone = rawPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
+
+        if (phone != null) {
+            val busy = Merchants.selectAll()
+                .where { (Merchants.ownerPhone eq phone) and (Merchants.id neq merchantId) }
+                .limit(1)
+                .any()
+            if (busy) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Этот номер уже привязан к другому заведению")
+            }
+        }
+
+        val updated = Merchants.update({ Merchants.id eq merchantId }) {
+            it[ownerPhone] = phone
+            it[sessionsRevokedAt] = Instant.now()
+        }
+        if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+        phone.orEmpty()
+    }
+
+    /**
+     * Привязка почты владельца — то, чем стала привязка телефона после
+     * переезда с Telegram: код входа в кабинет приходит именно на неё.
+     *
+     * Смена гасит живые сессии по той же причине, что и у телефона:
+     * сменили владельца — старый не должен доработать сутки на своём токене.
+     */
+    fun setMerchantOwnerEmail(merchantId: String, rawEmail: String): String = transaction {
+        val address = rawEmail.trim().takeIf(String::isNotEmpty)?.let(::normalizeEmail)
+
+        if (address != null) {
+            val busy = Merchants.selectAll()
+                .where { (Merchants.ownerEmail eq address) and (Merchants.id neq merchantId) }
+                .limit(1)
+                .any()
+            if (busy) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Эта почта уже привязана к другому заведению")
+            }
+        }
+
+        val updated = Merchants.update({ Merchants.id eq merchantId }) {
+            it[ownerEmail] = address
+            it[sessionsRevokedAt] = Instant.now()
+        }
+        if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+        address.orEmpty()
+    }
+
+    /**
      * Перевыпуск кода входа в кабинет. Возвращается один раз — в базе
      * лежит только HMAC, и второй раз показать его будет неоткуда.
      */
@@ -331,12 +433,105 @@ class AdminService(
 
         val code = "$prefix-${randomToken(6)}"
         Merchants.update({ Merchants.id eq merchantId }) {
-            it[loginCodeHash] = hmacSha256(config.jwtSecret, code)
+            it[loginCodeHash] = hmacSha256(config.codeHmacKey, code)
             it[loginCode] = null
             // Старый код мог утечь — вместе с ним гасим и живые сессии.
             it[sessionsRevokedAt] = Instant.now()
         }
         MerchantCodeResponse(code)
+    }
+
+    // ── Заявки на подключение ────────────────────────────────
+
+    /** Заявки: новые сверху, рассмотренные ниже. */
+    fun applications(): List<AdminApplicationDto> = transaction {
+        PartnerApplications.selectAll()
+            .orderBy(PartnerApplications.createdAt to SortOrder.DESC)
+            .map { it.toAdminApplication() }
+    }
+
+    /**
+     * Одобрение: из заявки создаётся заведение, а телефон из неё
+     * привязывается владельцем.
+     *
+     * Привязка — самое важное здесь. Именно она даёт владельцу вход без
+     * нашего участия: он открывает партнёрский сайт, вводит свой номер и
+     * получает код в Telegram. Раньше одобрения не существовало вовсе —
+     * заявки лежали в базе, а заведение заводили руками через SQL.
+     *
+     * Код заведения (для планшета на кассе) возвращается один раз: в базе
+     * лежит только его HMAC.
+     */
+    fun approveApplication(id: String, request: ApproveApplicationRequest): ApproveApplicationResponse = transaction {
+        val row = PartnerApplications.selectAll().where { PartnerApplications.id eq id }.limit(1).firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Заявка не найдена")
+
+        if (row[PartnerApplications.status] != ApplicationStatus.PENDING) {
+            throw ApiException(
+                409,
+                ErrorCode.VALIDATION,
+                "Заявка уже рассмотрена: ${row[PartnerApplications.status].label}",
+            )
+        }
+
+        if (request.lat !in -90.0..90.0 || request.lng !in -180.0..180.0) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Координаты вне допустимого диапазона")
+        }
+
+        val phone = row[PartnerApplications.phone]
+        val ownerEmail = row[PartnerApplications.email].takeIf(String::isNotBlank)
+        // Почта уникальна среди заведений: если она уже чья-то, одобрять
+        // нечего — это второе заведение того же владельца, и заводить его
+        // надо руками, решив, чей кабинет тут главный. Проверяем именно её,
+        // а не телефон: по ней теперь идёт вход.
+        val busy = ownerEmail != null &&
+            Merchants.selectAll().where { Merchants.ownerEmail eq ownerEmail }.limit(1).any()
+        if (busy) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Эта почта уже привязана к другому заведению")
+        }
+
+        val categories = parseCategories(row[PartnerApplications.categories])
+        val city = row[PartnerApplications.city]
+        val merchantId = UUID.randomUUID().toString()
+        val code = "${city.take(3).uppercase()}-${randomToken(6)}"
+
+        Merchants.insert {
+            it[Merchants.id] = merchantId
+            it[name] = row[PartnerApplications.name]
+            it[category] = request.category ?: categories.firstOrNull() ?: Category.CAFE
+            it[Merchants.city] = city
+            it[lat] = request.lat
+            it[lng] = request.lng
+            it[address] = row[PartnerApplications.address]
+            it[imageUrl] = request.imageUrl.trim()
+            it[serviceFee] = request.serviceFee
+            it[loginCodeHash] = hmacSha256(config.codeHmacKey, code)
+            it[ownerPhone] = phone
+            it[Merchants.ownerEmail] = ownerEmail
+            it[active] = true
+            it[createdAt] = Instant.now()
+        }
+
+        PartnerApplications.update({ PartnerApplications.id eq id }) {
+            it[status] = ApplicationStatus.APPROVED
+        }
+
+        ApproveApplicationResponse(
+            merchantId = merchantId,
+            loginCode = code,
+            ownerPhone = maskPhone(phone),
+            ownerCanSignInHimself = config.emailEnabled && ownerEmail != null,
+        )
+    }
+
+    fun rejectApplication(id: String) = transaction {
+        val updated = PartnerApplications.update({
+            (PartnerApplications.id eq id) and (PartnerApplications.status eq ApplicationStatus.PENDING)
+        }) {
+            it[status] = ApplicationStatus.REJECTED
+        }
+        if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заявка не найдена или уже рассмотрена")
+        Unit
     }
 
     /** Снятие бокса с витрины. Оплаченные заказы по нему остаются в силе. */
@@ -346,6 +541,29 @@ class AdminService(
         Unit
     }
 }
+
+private fun ResultRow.toAdminApplication() = AdminApplicationDto(
+    id = this[PartnerApplications.id],
+    name = this[PartnerApplications.name],
+    categories = parseCategories(this[PartnerApplications.categories]),
+    city = this[PartnerApplications.city],
+    address = this[PartnerApplications.address],
+    contactName = this[PartnerApplications.contactName],
+    phone = maskPhone(this[PartnerApplications.phone]),
+    bin = this[PartnerApplications.bin],
+    comment = this[PartnerApplications.comment],
+    status = this[PartnerApplications.status],
+    createdAt = ISO.format(this[PartnerApplications.createdAt]),
+)
+
+/**
+ * Категории заявки лежат строкой через запятую — их читает человек.
+ * Неизвестные значения выбрасываем молча: список категорий с тех пор
+ * мог поменяться, а заявку из-за этого терять нельзя.
+ */
+private fun parseCategories(raw: String): List<Category> =
+    raw.split(",")
+        .mapNotNull { name -> Category.entries.find { it.name.equals(name.trim(), ignoreCase = true) } }
 
 private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
     val name = listOf(this[Users.firstName], this[Users.lastName])
@@ -357,7 +575,9 @@ private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
         status = this[Orders.status],
         createdAt = ISO.format(this[Orders.createdAt]),
         closedAt = this[Orders.closedAt]?.let(ISO::format),
-        customer = if (name.isNotBlank()) "$name · ${maskPhone(this[Users.phone])}" else maskPhone(this[Users.phone]),
+        // Контакт показываем маскированным и предпочитаем почту: она теперь
+        // ключ входа, а телефон человек может и не оставить.
+        customer = contactLabel(name, this[Users.email], this[Users.phone]),
         userId = this[Users.id],
         merchant = this[Merchants.name],
         merchantId = this[Merchants.id],
@@ -381,3 +601,27 @@ private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
  */
 private fun maskPhone(phone: String): String =
     if (phone.length < 8) "***" else phone.take(6) + "***" + phone.takeLast(2)
+
+/**
+ * Подпись покупателя в списке заказов: имя плюс скрытый контакт.
+ *
+ * Почта идёт первой — после переезда с Telegram именно она ключ входа,
+ * а телефон необязателен и у части аккаунтов его просто нет.
+ */
+private fun contactLabel(name: String, email: String?, phone: String?): String {
+    val contact = email?.let(::maskEmail) ?: phone?.let(::maskPhone) ?: "без контакта"
+    return if (name.isNotBlank()) "$name · $contact" else contact
+}
+
+/**
+ * Экранирование спецсимволов LIKE.
+ *
+ * Инъекции здесь нет — Exposed передаёт значение параметром, — но `%`
+ * в поисковой строке превращает запрос в полный скан по трём таблицам,
+ * а `_` молча совпадает с чем угодно. Обратный слэш идёт первым, иначе
+ * экранируются уже добавленные им же символы.
+ */
+private fun escapeLike(value: String): String = value
+    .replace("\\", "\\\\")
+    .replace("%", "\\%")
+    .replace("_", "\\_")

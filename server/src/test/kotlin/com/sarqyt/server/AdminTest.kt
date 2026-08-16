@@ -55,6 +55,10 @@ class AdminTest {
                 "JWT_SECRET" -> "x".repeat(40)
                 "ADMIN_PASSWORD" -> PASSWORD
                 "ADMIN_PATH" -> SLUG
+                // Включённая админка означает публичный сервер: с неё
+                // требуются непустой CORS_HOSTS и осознанный демо-режим.
+                "CORS_HOSTS" -> "sarqytapp.com"
+                "ALLOW_DEMO_MODE" -> "true"
                 else -> null
             }
         }
@@ -124,6 +128,23 @@ class AdminTest {
     @Test
     fun `правильно настроенная панель проходит проверку`() {
         config().validate()
+    }
+
+    @Test
+    fun `панель не поднимается с пустым CORS_HOSTS`() {
+        // Включённая админка — признак публичного сервера. Раньше пустой
+        // CORS_HOSTS проверялся только в «боевом режиме», которого при
+        // обеих симуляциях не было, и API отвечал любому сайту.
+        val e = assertFailsWith<IllegalArgumentException> { config("CORS_HOSTS" to "").validate() }
+        assertTrue(e.message!!.contains("CORS_HOSTS"))
+    }
+
+    @Test
+    fun `публичный сервер в демо-режиме требует явного разрешения`() {
+        // Заказ с кодом выдачи создаётся без денег, код входа уходит в лог:
+        // это состояние выбирают, а не наследуют из незаполненного .env.
+        val e = assertFailsWith<IllegalArgumentException> { config("ALLOW_DEMO_MODE" to "false").validate() }
+        assertTrue(e.message!!.contains("ALLOW_DEMO_MODE"))
     }
 
     // ── Секретный адрес ──────────────────────────────────────

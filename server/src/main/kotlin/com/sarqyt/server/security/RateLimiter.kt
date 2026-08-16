@@ -60,15 +60,46 @@ class RateLimiter(
 }
 
 /**
- * IP клиента. За nginx всегда приходит X-Forwarded-For; берём первый адрес
- * в цепочке — его подставляет наш собственный прокси.
+ * IP клиента.
  *
- * Заголовку можно верить ровно потому, что снаружи 8080 не слушает
- * (deploy/docker-compose.prod.yml), а хостовый nginx перезаписывает
- * X-Forwarded-For значением $remote_addr, а не дописывает к присланному
- * клиентом. С `$proxy_add_x_forwarded_for` первый адрес подделывался бы
- * одним заголовком, и лимиты обходились бы тривиально.
+ * X-Forwarded-For читается, только если запрос пришёл от нашего же прокси:
+ * хостового nginx (loopback) или контейнера витрины (внутренняя сеть докера).
+ * От постороннего адреса заголовок игнорируется целиком.
+ *
+ * Раньше заголовку верили всегда. Это работало, потому что снаружи 8080
+ * не слушает, а хостовый nginx перезаписывает X-Forwarded-For значением
+ * $remote_addr, а не дописывает к присланному. Но вся защита лимитов
+ * и блок-листа держалась на трёх строках nginx в двух файлах: замена
+ * `$remote_addr` на `$proxy_add_x_forwarded_for` — правка, которую делают
+ * «чтобы видеть реальные IP за Cloudflare», — мгновенно делала и лимиты,
+ * и баны обходимыми одним заголовком.
  */
-fun ApplicationCall.clientIp(): String =
-    request.header("X-Forwarded-For")?.split(',')?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
-        ?: request.origin.remoteHost
+fun ApplicationCall.clientIp(): String {
+    val direct = request.origin.remoteHost
+    if (!isTrustedProxy(direct)) return direct
+    return request.header("X-Forwarded-For")
+        ?.split(',')?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+        ?: direct
+}
+
+/**
+ * Свой ли это прокси.
+ *
+ * Loopback — хостовый nginx, приватные диапазоны — сеть докера, откуда
+ * ходит контейнер витрины. Наружу порт не опубликован, поэтому никто,
+ * кроме них, сюда подключиться не может; проверка нужна как страховка
+ * на случай, если однажды опубликуют.
+ */
+internal fun isTrustedProxy(address: String): Boolean {
+    val ip = address.substringBefore('%')            // fe80::1%lo0
+    if (ip == "localhost" || ip == "::1" || ip == "0:0:0:0:0:0:0:1") return true
+    if (ip.startsWith("127.")) return true
+    // IPv4-mapped IPv6: ::ffff:172.18.0.5
+    val v4 = ip.substringAfterLast(':')
+    if (ip.startsWith("10.") || v4.startsWith("10.")) return true
+    if (ip.startsWith("192.168.") || v4.startsWith("192.168.")) return true
+    // 172.16.0.0/12 — это 172.16…172.31, а не весь 172.
+    val second = (if (v4.startsWith("172.")) v4 else ip).removePrefix("172.")
+        .substringBefore('.').toIntOrNull()
+    return (ip.startsWith("172.") || v4.startsWith("172.")) && second != null && second in 16..31
+}

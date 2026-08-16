@@ -210,7 +210,7 @@ fun seedIfEmpty(config: Config) = transaction {
             it[address] = m.address
             it[rating] = m.rating
             it[imageUrl] = m.image
-            it[loginCodeHash] = hmacSha256(config.jwtSecret, loginCode)
+            it[loginCodeHash] = hmacSha256(config.codeHmacKey, loginCode)
             it[createdAt] = now
         }
 

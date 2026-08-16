@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
+import com.sarqyt.model.ListingKind
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,7 +94,7 @@ fun DetailBottomSheet(
                 verticalAlignment = Alignment.Top
             ) {
                 Text(
-                    text = listing.name,
+                    text = listing.headline,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 24.sp,
                     color = onSurface,
@@ -121,7 +122,13 @@ fun DetailBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(Icons.Default.LocationOn, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
-                Text(listing.address, color = muted, fontSize = 14.sp)
+                // Заголовок у позиции занят её названием, поэтому заведение
+                // подставляется к адресу: иначе непонятно, к кому идти.
+                Text(
+                    if (listing.kind == ListingKind.ITEM) "${listing.name}, ${listing.address}" else listing.address,
+                    color = muted,
+                    fontSize = 14.sp,
+                )
             }
 
             // Surprise bag box
@@ -146,7 +153,12 @@ fun DetailBottomSheet(
                     Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(24.dp))
                 }
                 Column {
-                    Text("Пакет-Сюрприз", fontWeight = FontWeight.Bold, color = if (isDark) Color(0xFFFCD34D) else Color(0xFF78350F), fontSize = 14.sp)
+                    Text(
+                        if (listing.kind == ListingKind.ITEM) listing.title else "Пакет-Сюрприз",
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) Color(0xFFFCD34D) else Color(0xFF78350F),
+                        fontSize = 14.sp,
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(listing.description, color = if (isDark) Color(0xFFFBBF24).copy(alpha = 0.7f) else Color(0xFF92400E).copy(alpha = 0.8f), fontSize = 12.sp, lineHeight = 18.sp)
                 }

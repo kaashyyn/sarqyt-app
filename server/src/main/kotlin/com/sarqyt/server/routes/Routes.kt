@@ -14,8 +14,15 @@ import com.sarqyt.api.MerchantStateResponse
 import com.sarqyt.api.OkResponse
 import com.sarqyt.api.OnboardingRequest
 import com.sarqyt.api.OrdersResponse
+import com.sarqyt.api.PartnerApplicationRequest
+import com.sarqyt.api.PartnerAuthResponse
+import com.sarqyt.api.PartnerCodeRequest
+import com.sarqyt.api.PartnerCodeResponse
+import com.sarqyt.api.PartnerVerifyRequest
 import com.sarqyt.api.PaymentIntent
 import com.sarqyt.api.PaymentStatusResponse
+import com.sarqyt.api.PickupByQrRequest
+import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
@@ -28,6 +35,8 @@ import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
+import com.sarqyt.server.service.PartnerService
+import com.sarqyt.server.service.normalizeEmail
 import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.constantTimeEquals
@@ -42,6 +51,7 @@ import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import kotlinx.serialization.json.Json
 import java.time.Duration
+import java.time.Instant
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -65,22 +75,24 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitorin
     // register() отдаёт лимитер админке: из панели его можно сбросить по IP,
     // когда в лимит упёрся не перебор, а живой человек.
     val byIp = monitor.register(RateLimiter(20, Duration.ofMinutes(10), "Слишком много запросов, попробуйте позже"))
-    val byPhone = monitor.register(RateLimiter(5, Duration.ofMinutes(10), "Слишком много запросов на этот номер"))
+    val byEmail = monitor.register(RateLimiter(5, Duration.ofMinutes(10), "Слишком много запросов на этот адрес"))
     val verifyByIp = monitor.register(RateLimiter(30, Duration.ofMinutes(10), "Слишком много попыток, попробуйте позже"))
 
     post(Api.Auth.REQUEST_CODE) {
         val body = call.receive<RequestCodeRequest>()
         byIp.check(call.clientIp())
-        byPhone.check(body.phone.filter(Char::isDigit))
-        val devCode = auth.requestCode(body.phone)
+        // Ключ лимита — нормализованный адрес, иначе `Ivan@` и `ivan@`
+        // считаются разными и лимит обходится сменой регистра.
+        byEmail.check(normalizeEmail(body.email))
+        val devCode = auth.requestCode(body.email)
         call.respond(RequestCodeResponse(ok = true, devCode = devCode))
     }
 
     post(Api.Auth.VERIFY) {
         val body = call.receive<VerifyRequest>()
         verifyByIp.check(call.clientIp())
-        val (profile, isNew) = auth.verify(body.phone, body.code)
-        val userId = auth.userIdByPhone(profile.phone)
+        val (profile, isNew) = auth.verify(body.email, body.code)
+        val userId = auth.userIdByEmail(profile.email)
             ?: throw ApiException(500, ErrorCode.INTERNAL, "Не удалось создать пользователя")
         verifyByIp.reset(call.clientIp())
         call.respond(AuthResponse(token = auth.issueToken(userId), user = profile, isNew = isNew))
@@ -111,6 +123,7 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitorin
                 gender = body.gender,
                 age = body.age,
                 city = body.city,
+                phone = body.phone,
             )
             call.respond(MeResponse(profile))
         }
@@ -157,7 +170,14 @@ fun Route.catalogRoutes(catalog: CatalogService) {
 
 // ── Заказы и оплата ──────────────────────────────────────────
 
-fun Route.orderRoutes(orders: OrderService, config: Config) {
+fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring) {
+
+    // Лимит по субъекту токена, а не по IP: за одним мобильным NAT сидит
+    // полгорода. За токеном тоже не «доверенный»: токен выдаётся любому,
+    // кто прошёл вход, а каждый заказ резервирует чужой бокс.
+    val orderByUser = monitor.register(
+        RateLimiter(10, Duration.ofMinutes(10), "Слишком много попыток оформить заказ, попробуйте позже"),
+    )
 
     authenticate("user") {
         get(Api.Orders.ROOT) {
@@ -171,7 +191,9 @@ fun Route.orderRoutes(orders: OrderService, config: Config) {
          */
         post(Api.Orders.ROOT) {
             val body = call.receive<CreateOrderRequest>()
-            val intent = orders.initPayment(subject(), body.listingId.toLong())
+            val userId = subject()
+            orderByUser.check(userId)
+            val intent = orders.initPayment(userId, body.listingId.toLong())
 
             if (config.paymentsSimulated) {
                 val order = orders.confirmPayment(intent.paymentId, kaspiId = "sim-${intent.paymentId}")
@@ -184,6 +206,19 @@ fun Route.orderRoutes(orders: OrderService, config: Config) {
         patch(Api.Orders.ROOT + "/{id}/cancel") {
             val id = call.parameters["id"].orEmpty()
             call.respond(orders.cancel(subject(), id))
+        }
+
+        /**
+         * Выдача по QR заведения. Лимит тот же, что на заказы: подбор
+         * чужого токена ничего не даёт (закрывается только свой заказ),
+         * но перебирать его по сети всё равно незачем.
+         */
+        post(Api.Orders.PICKUP_QR) {
+            val body = call.receive<PickupByQrRequest>()
+            val userId = subject()
+            orderByUser.check(userId)
+            val (order, merchantName) = orders.pickupByQr(userId, body.token)
+            call.respond(PickupByQrResponse(order, merchantName))
         }
 
         get(Api.Payments.status("{id}")) {
@@ -214,7 +249,20 @@ fun Route.orderRoutes(orders: OrderService, config: Config) {
         }
 
         val raw = call.receiveText()
-        val expected = hmacSha256(config.kaspiWebhookSecret, raw)
+
+        // Метка времени в подписи. Без неё пара «тело + подпись» валидна
+        // вечно: перехваченный однажды вебхук повторяется в любой момент,
+        // и повтор FAILED гасит чужой платёж, заново начатый пользователем.
+        val timestamp = call.request.headers[WEBHOOK_TIMESTAMP_HEADER]?.trim()?.toLongOrNull()
+            ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Нет метки времени вебхука")
+        val age = Duration.between(Instant.ofEpochSecond(timestamp), Instant.now()).abs()
+        if (age > WEBHOOK_MAX_SKEW) {
+            throw ApiException(401, ErrorCode.UNAUTHORIZED, "Метка времени вебхука вне допустимого окна")
+        }
+
+        // Метка времени входит в подписываемое значение: иначе её меняют,
+        // не трогая подписи, и повтор снова проходит проверку.
+        val expected = hmacSha256(config.kaspiWebhookSecret, "$timestamp.$raw")
         val provided = call.request.headers["X-Kaspi-Signature"]?.trim()?.lowercase()
         if (!constantTimeEquals(provided, expected)) {
             throw ApiException(401, ErrorCode.UNAUTHORIZED, "Некорректная подпись вебхука")
@@ -231,6 +279,15 @@ fun Route.orderRoutes(orders: OrderService, config: Config) {
 
 private val webhookJson = Json { ignoreUnknownKeys = true }
 
+/** Заголовок с меткой времени. Точное имя согласуется с Kaspi при подключении. */
+private const val WEBHOOK_TIMESTAMP_HEADER = "X-Kaspi-Timestamp"
+
+/** Больше пяти минут расхождения — это не сеть тормозит, это повтор. */
+private val WEBHOOK_MAX_SKEW: Duration = Duration.ofMinutes(5)
+
+/** Общий ключ лимитера входа по коду заведения: один счётчик на все адреса. */
+private const val MERCHANT_LOGIN_KEY = "merchant-login"
+
 @kotlinx.serialization.Serializable
 data class KaspiWebhook(
     val paymentId: String,
@@ -239,6 +296,52 @@ data class KaspiWebhook(
     /** Сумма от провайдера. Сверяется с суммой заказа. */
     val amount: Int? = null,
 )
+
+// ── Вход партнёра по телефону ────────────────────────────────
+
+/**
+ * Владелец входит в кабинет по своему номеру: код приходит в Telegram.
+ *
+ * Лимиты те же, что у покупателей, и по той же причине: перебор кода
+ * даёт заказы, телефоны покупателей и суммы выплат.
+ */
+fun Route.partnerRoutes(partners: PartnerService, monitor: Monitoring) {
+    val byIp = monitor.register(RateLimiter(20, Duration.ofMinutes(10), "Слишком много запросов, попробуйте позже"))
+    val byEmail = monitor.register(RateLimiter(5, Duration.ofMinutes(10), "Слишком много запросов на этот адрес"))
+    val verifyByIp = monitor.register(RateLimiter(30, Duration.ofMinutes(10), "Слишком много попыток, попробуйте позже"))
+
+    /**
+     * Заявка на подключение с публичной формы.
+     *
+     * Маршрута не существовало вовсе: сайт слал сюда POST, получал 404,
+     * и заполненные анкеты заведений просто терялись. Лимит жёсткий —
+     * форма открыта всем, а заявок от одного человека бывает одна.
+     */
+    val applyByIp = monitor.register(
+        RateLimiter(5, Duration.ofHours(1), "Заявка уже отправлена, мы свяжемся с вами"),
+    )
+
+    post(Api.Partner.APPLY) {
+        val body = call.receive<PartnerApplicationRequest>()
+        applyByIp.check(call.clientIp())
+        call.respond(partners.apply(body, call.clientIp()))
+    }
+
+    post(Api.Partner.REQUEST_CODE) {
+        val body = call.receive<PartnerCodeRequest>()
+        byIp.check(call.clientIp())
+        byEmail.check(normalizeEmail(body.email))
+        call.respond(PartnerCodeResponse(ok = true, devCode = partners.requestCode(body.email)))
+    }
+
+    post(Api.Partner.VERIFY) {
+        val body = call.receive<PartnerVerifyRequest>()
+        verifyByIp.check(call.clientIp())
+        val response = partners.verify(body.email, body.code)
+        verifyByIp.reset(call.clientIp())
+        call.respond(response)
+    }
+}
 
 // ── Кабинет заведения ────────────────────────────────────────
 
@@ -253,11 +356,24 @@ fun Route.merchantRoutes(merchants: MerchantService, auth: AuthService, monitor:
         RateLimiter(10, Duration.ofMinutes(10), "Слишком много попыток входа, попробуйте позже"),
     )
 
+    /**
+     * Общий лимит на все попытки входа по коду, с любых адресов.
+     *
+     * Лимит по IP масштабируется числом адресов, а не стойкостью кода:
+     * с ботнета перебор идёт ровно так же. Честного трафика здесь единицы
+     * в сутки — планшет в зале входит раз в смену.
+     */
+    val loginGlobal = monitor.register(
+        RateLimiter(60, Duration.ofHours(1), "Слишком много попыток входа, попробуйте позже"),
+    )
+
     post(Api.Merchant.LOGIN) {
         val body = call.receive<MerchantLoginRequest>()
         loginByIp.check(call.clientIp())
+        loginGlobal.check(MERCHANT_LOGIN_KEY)
         val merchant = merchants.loginByCode(body.code)
         loginByIp.reset(call.clientIp())
+        loginGlobal.reset(MERCHANT_LOGIN_KEY)
         call.respond(
             MerchantAuthResponse(
                 token = auth.issueToken(merchant.id, subjectType = "merchant"),
@@ -297,6 +413,9 @@ fun Route.merchantRoutes(merchants: MerchantService, auth: AuthService, monitor:
                     date = body.date,
                     from = body.from,
                     to = body.to,
+                    kind = body.kind,
+                    title = body.title,
+                    photoUrl = body.photoUrl,
                 ),
             )
         }
@@ -320,6 +439,14 @@ fun Route.merchantRoutes(merchants: MerchantService, auth: AuthService, monitor:
 
         get(Api.Merchant.PAYOUTS) {
             call.respond(merchants.payouts(subject()))
+        }
+
+        get(Api.Merchant.PICKUP_QR) {
+            call.respond(merchants.pickupQr(subject()))
+        }
+
+        post(Api.Merchant.PICKUP_QR_ROTATE) {
+            call.respond(merchants.pickupQr(subject(), rotate = true))
         }
     }
 }

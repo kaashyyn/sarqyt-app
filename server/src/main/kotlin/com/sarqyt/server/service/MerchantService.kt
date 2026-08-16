@@ -3,12 +3,16 @@ package com.sarqyt.server.service
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
+import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
+import com.sarqyt.model.ListingKind
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
 import com.sarqyt.server.security.hmacSha256
+import com.sarqyt.server.security.qrSvg
+import com.sarqyt.server.security.randomToken
 import com.sarqyt.server.db.KZ_ZONE
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
@@ -37,7 +41,7 @@ class MerchantService(private val config: Config) {
      * или его отсутствие занимает одинаковое время, и по базе коды не утекают.
      */
     fun loginByCode(code: String): MerchantDto = transaction {
-        val hash = hmacSha256(config.jwtSecret, code.trim().uppercase())
+        val hash = hmacSha256(config.codeHmacKey, code.trim().uppercase())
         Merchants.selectAll()
             .where { (Merchants.loginCodeHash eq hash) and (Merchants.active eq true) }
             .limit(1)
@@ -58,6 +62,12 @@ class MerchantService(private val config: Config) {
             .map { it.toListing() }
     }
 
+    /**
+     * Публикация товара: сюрприз-бокса или конкретной позиции.
+     *
+     * Разница только в описании — цена, окно и остаток считаются одинаково,
+     * и заказ по позиции ничем не отличается от заказа по боксу.
+     */
     fun createListing(
         merchantId: String,
         description: String,
@@ -67,12 +77,27 @@ class MerchantService(private val config: Config) {
         date: String,
         from: String,
         to: String,
+        kind: ListingKind = ListingKind.SURPRISE_BOX,
+        title: String = "",
+        photoUrl: String = "",
     ): Listing = transaction {
         if (price <= 0 || oldPrice < price) {
             throw ApiException(400, ErrorCode.VALIDATION, "Цена должна быть больше нуля и меньше старой")
         }
         if (bags !in 1..99) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Количество боксов — от 1 до 99")
+            throw ApiException(400, ErrorCode.VALIDATION, "Количество — от 1 до 99")
+        }
+
+        val cleanTitle = title.trim().take(120)
+        if (kind == ListingKind.ITEM && cleanTitle.length < 2) {
+            throw ApiException(400, ErrorCode.VALIDATION, "У позиции должно быть название")
+        }
+
+        // Ссылку на фото проверяем по схеме: в карточку она попадает как есть,
+        // и javascript: оттуда в вебе отработает ровно так, как выглядит.
+        val cleanPhoto = photoUrl.trim().take(500)
+        if (cleanPhoto.isNotEmpty() && !cleanPhoto.startsWith("https://") && !cleanPhoto.startsWith("http://")) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
         }
 
         val day = runCatching { LocalDate.parse(date) }.getOrElse {
@@ -92,6 +117,11 @@ class MerchantService(private val config: Config) {
 
         val id = Listings.insertAndGetId {
             it[Listings.merchantId] = merchantId
+            it[Listings.kind] = kind
+            // Название хранится только у позиции: у бокса оно бы всплыло
+            // в карточке заголовком, которого заведение не писало.
+            it[Listings.title] = if (kind == ListingKind.ITEM) cleanTitle else ""
+            it[Listings.photoUrl] = cleanPhoto
             it[Listings.description] = description.trim().take(500)
             it[Listings.price] = price
             it[Listings.oldPrice] = oldPrice
@@ -181,11 +211,52 @@ class MerchantService(private val config: Config) {
             throw ApiException(404, ErrorCode.ORDER_NOT_FOUND, "Код не найден")
         }
 
-        Orders.update({ Orders.id eq row[Orders.id] }) {
+        // Условие по статусу внутри UPDATE: между выборкой выше и этой
+        // строкой покупатель мог нажать «отменить» со своего телефона,
+        // и тогда он получал и бокс, и возврат денег.
+        val picked = Orders.update({
+            (Orders.id eq row[Orders.id]) and (Orders.status eq OrderStatus.ACTIVE)
+        }) {
             it[status] = OrderStatus.PICKED_UP
             it[closedAt] = Instant.now()
         }
+        if (picked == 0) {
+            throw ApiException(
+                409,
+                ErrorCode.ORDER_ALREADY_CLOSED,
+                "Заказ только что закрыли — покупатель отменил его или его выдали с другого устройства",
+            )
+        }
         row.toMerchantOrder().copy(status = OrderStatus.PICKED_UP)
+    }
+
+    /**
+     * QR выдачи заведения: тот, что печатают и держат у кассы.
+     *
+     * Токен создаётся при первом обращении, а не при заведении партнёра:
+     * заведения существовали до этой возможности, и раздавать им токены
+     * миграцией — значит выдать код тем, кто им никогда не воспользуется.
+     *
+     * @param rotate перевыпустить: старая наклейка сразу перестаёт работать
+     */
+    fun pickupQr(merchantId: String, rotate: Boolean = false): MerchantPickupQrResponse = transaction {
+        // Сначала строка, и только потом колонка: `map { it[token] }.firstOrNull()`
+        // отдаёт null и когда заведения нет, и когда токен ещё не выдан, —
+        // а это первое обращение любого заведения.
+        val row = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
+            ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
+        val current = row[Merchants.pickupQrToken]
+
+        val token = if (rotate || current.isNullOrBlank()) {
+            val fresh = randomToken(12)
+            Merchants.update({ Merchants.id eq merchantId }) { it[pickupQrToken] = fresh }
+            fresh
+        } else {
+            current
+        }
+
+        val url = "${config.publicSiteUrl}/q/$token"
+        MerchantPickupQrResponse(token = token, url = url, svg = qrSvg(url))
     }
 
     /** Неявка: бокс на витрину не возвращается, деньги остаются заведению. */
@@ -198,14 +269,15 @@ class MerchantService(private val config: Config) {
             .firstOrNull()
             ?: throw ApiException(404, ErrorCode.ORDER_NOT_FOUND, "Заказ не найден")
 
-        if (row[Orders.status] != OrderStatus.ACTIVE) {
-            throw ApiException(409, ErrorCode.ORDER_ALREADY_CLOSED, "Заказ уже закрыт")
-        }
-
-        Orders.update({ Orders.id eq orderId }) {
+        // Как и в confirmPickup: статус проверяется самой СУБД внутри UPDATE.
+        val marked = Orders.update({
+            (Orders.id eq orderId) and (Orders.status eq OrderStatus.ACTIVE)
+        }) {
             it[status] = OrderStatus.NO_SHOW
             it[closedAt] = Instant.now()
         }
+        if (marked == 0) throw ApiException(409, ErrorCode.ORDER_ALREADY_CLOSED, "Заказ уже закрыт")
+
         row.toMerchantOrder().copy(status = OrderStatus.NO_SHOW)
     }
 
@@ -214,8 +286,7 @@ class MerchantService(private val config: Config) {
      * — такая же выручка, еда была собрана и списана.
      */
     fun payouts(merchantId: String): PayoutsResponse = transaction {
-        val commissionPct = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1)
-            .firstOrNull()?.get(Merchants.commissionPct)
+        Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
             ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
 
         val closed = Orders
@@ -224,14 +295,17 @@ class MerchantService(private val config: Config) {
                 (Listings.merchantId eq merchantId) and
                     (Orders.status inList listOf(OrderStatus.PICKED_UP, OrderStatus.NO_SHOW))
             }
-            .map { it[Orders.pricePaid] }
+            .map { it[Orders.pricePaid] to it[Orders.serviceFee] }
 
-        val gross = closed.sum()
-        val commission = gross * commissionPct / 100
+        // gross — сколько заплатили покупатели, commission — сервисный сбор
+        // Sarqyt App внутри этой суммы. Заведению уходит разница, то есть
+        // ровно цена боксов: из его выручки не удерживается ничего.
+        val gross = closed.sumOf { it.first }
+        val fees = closed.sumOf { it.second }
         PayoutsResponse(
             gross = gross,
-            commission = commission,
-            net = gross - commission,
+            commission = fees,
+            net = gross - fees,
             closedOrders = closed.size,
         )
     }
@@ -243,14 +317,17 @@ private fun ResultRow.toMerchantDto() = MerchantDto(
     category = this[Merchants.category],
     city = this[Merchants.city],
     address = this[Merchants.address],
-    commissionPct = this[Merchants.commissionPct],
+    serviceFee = this[Merchants.serviceFee],
 )
 
 private fun ResultRow.toMerchantOrder(): MerchantOrderDto {
+    // Имя человек указывает сам и указывает не всегда. Раньше вместо него
+    // подставлялся телефон, но он больше не обязателен — за ним стоит почта,
+    // по которой человек и заходил.
     val name = listOf(this[Users.firstName], this[Users.lastName])
         .filter { it.isNotBlank() }
         .joinToString(" ")
-        .ifBlank { this[Users.phone] }
+        .ifBlank { this[Users.phone] ?: this[Users.email] ?: "Покупатель" }
 
     return MerchantOrderDto(
         id = this[Orders.id],

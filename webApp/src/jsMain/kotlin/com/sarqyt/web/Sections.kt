@@ -19,6 +19,11 @@ import org.jetbrains.compose.web.dom.Section
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 import com.sarqyt.model.Category
+import com.sarqyt.web.i18n.cityTitle
+import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
+import com.sarqyt.web.i18n.word
 import com.sarqyt.model.Listing
 import org.w3c.dom.HTMLElement
 import kotlin.math.roundToInt
@@ -48,17 +53,17 @@ fun RailHeader(
                 property("gap", "16px")
             }
         }) {
-            if (showAllLink) A("#all", { classes(S.linkAll) }) { Text("Все") }
+            if (showAllLink) A("#all", { classes(S.linkAll) }) { Text(t("Все", "Барлығы", "All")) }
             Div({ classes(S.railNav) }) {
                 Button({
                     classes(S.navBtn)
-                    attr("aria-label", "Назад")
+                    attr("aria-label", t("Назад", "Артқа", "Back"))
                     if (atStart) attr("disabled", "")
                     onClick { rail?.scrollByPage(-1) }
                 }) { Icon(Ic.chevronLeft()) }
                 Button({
                     classes(S.navBtn)
-                    attr("aria-label", "Вперёд")
+                    attr("aria-label", t("Вперёд", "Алға", "Forward"))
                     if (atEnd) attr("disabled", "")
                     onClick { rail?.scrollByPage(1) }
                 }) { Icon(Ic.chevronRight()) }
@@ -114,7 +119,7 @@ fun Rail(
  */
 @Composable
 fun LoadErrorBanner(state: AppState) {
-    val message = state.loadError ?: return
+    if (!state.loadFailed) return
     Div({
         classes(S.emptyBox)
         style {
@@ -123,18 +128,37 @@ fun LoadErrorBanner(state: AppState) {
         }
     }) {
         Div({ style { property("font-weight", "800"); property("margin-bottom", "6px") } }) {
-            Text("Каталог сейчас недоступен")
+            Text(t("Каталог сейчас недоступен", "Каталог қазір қолжетімсіз", "The catalogue is unavailable"))
         }
-        Text(message)
+        Text(
+            t(
+                "Не удалось загрузить предложения. Сервер недоступен.",
+                "Ұсыныстарды жүктеу мүмкін болмады. Сервер қолжетімсіз.",
+                "Could not load the offers. The server is unreachable.",
+            ),
+        )
         Div({ style { property("margin-top", "10px"); property("font-size", "13px") } }) {
-            Text("Витрина работает от бэкенда Sarqyt App. Приложение можно скачать и сейчас.")
+            Text(
+                t(
+                    "Витрина работает от бэкенда Sarqyt App. Приложение можно скачать и сейчас.",
+                    "Витрина Sarqyt App серверінен жұмыс істейді. Қосымшаны қазір де жүктеп алуға болады.",
+                    "The storefront runs on the Sarqyt App backend. The app is available to download meanwhile.",
+                ),
+            )
         }
     }
 }
 
 @Composable
 fun CategoryRail(state: AppState) {
-    Rail("Что спасаем сегодня?", "Сюрприз-боксы из заведений рядом — со скидкой до 70%") {
+    Rail(
+        t("Что спасаем сегодня?", "Бүгін нені құтқарамыз?", "What are we saving today?"),
+        t(
+            "Сюрприз-боксы из заведений рядом — со скидкой до 70%",
+            "Жақын жердегі мекемелердің сюрприз-бокстары — 70%-ға дейін жеңілдікпен",
+            "Surprise boxes from venues nearby — up to 70% off",
+        ),
+    ) {
         CATEGORY_STYLE.forEach { (category, style) ->
             Button({
                 classes(S.cat)
@@ -146,7 +170,7 @@ fun CategoryRail(state: AppState) {
                 Span({ classes(S.catTile); style { property("background", style.bg) } }) {
                     Icon(style.icon(46), S.catIcon)
                 }
-                Span({ classes(S.catName) }) { Text(category.displayName) }
+                Span({ classes(S.catName) }) { Text(category.title()) }
             }
         }
     }
@@ -164,40 +188,40 @@ fun BannerCarousel() {
     LaunchedEffect(playing, index) {
         if (playing) {
             delay(6000)
-            index = (index + 1) % BANNERS.size
+            index = (index + 1) % banners().size
         }
     }
 
     Section({ classes(S.banners) }) {
         Div({ classes(S.bannerTrack) }) {
             // Показываем два баннера подряд — как в discovery Wolt.
-            listOf(index, (index + 1) % BANNERS.size).forEach { i ->
-                BannerCard(BANNERS[i])
+            listOf(index, (index + 1) % banners().size).forEach { i ->
+                BannerCard(banners()[i])
             }
         }
         Div({ classes(S.bannerCtrl) }) {
             Button({
                 classes(S.iconBtn, S.iconBtnSm)
-                attr("aria-label", "Предыдущий баннер")
-                onClick { index = (index - 1 + BANNERS.size) % BANNERS.size }
+                attr("aria-label", t("Предыдущий баннер", "Алдыңғы баннер", "Previous banner"))
+                onClick { index = (index - 1 + banners().size) % banners().size }
             }) { Icon(Ic.chevronLeft(15)) }
 
             Span({ style { property("display", "flex"); property("gap", "7px"); property("align-items", "center") } }) {
-                BANNERS.indices.forEach { i ->
+                banners().indices.forEach { i ->
                     Span({ if (i == index) classes(S.dot, S.dotOn) else classes(S.dot) })
                 }
             }
 
             Button({
                 classes(S.iconBtn, S.iconBtnSm)
-                attr("aria-label", if (playing) "Пауза" else "Продолжить")
+                attr("aria-label", if (playing) t("Пауза", "Кідірту", "Pause") else t("Продолжить", "Жалғастыру", "Resume"))
                 onClick { playing = !playing }
             }) { Icon(if (playing) Ic.pause() else Ic.play()) }
 
             Button({
                 classes(S.iconBtn, S.iconBtnSm)
-                attr("aria-label", "Следующий баннер")
-                onClick { index = (index + 1) % BANNERS.size }
+                attr("aria-label", t("Следующий баннер", "Келесі баннер", "Next banner"))
+                onClick { index = (index + 1) % banners().size }
             }) { Icon(Ic.chevronRight(15)) }
         }
     }
@@ -211,7 +235,7 @@ private fun BannerCard(b: Banner) {
         H3({ classes(S.bannerTitle) }) { Text(b.title) }
         P({ classes(S.bannerText) }) { Text(b.text) }
         Span({ classes(S.bannerPromo) }) {
-            Text("Промокод")
+            Text(t("Промокод", "Промокод", "Promo code"))
             Span({ style { property("font-family", Tok.fontDisplay); property("letter-spacing", ".06em") } }) { Text(b.promo) }
         }
     }
@@ -229,13 +253,29 @@ fun VenueRows(state: AppState) {
     )
     val bakery = setOf(Category.BAKERY, Category.DESSERT, Category.COFFEE)
 
-    RowSection(state, "Ужин неподалёку", "Забрать сегодня вечером") { list ->
+    RowSection(
+        state,
+        t("Ужин неподалёку", "Жақын жердегі кешкі ас", "Dinner nearby"),
+        t("Забрать сегодня вечером", "Бүгін кешке алып кетіңіз", "Pick up this evening"),
+    ) { list ->
         list.filter { it.category in dinner }
     }
-    RowSection(state, "Успей забрать", "Осталось меньше трёх боксов") { list ->
+    RowSection(
+        state,
+        t("Успей забрать", "Үлгеріп алыңыз", "Almost gone"),
+        t("Осталось меньше трёх боксов", "Үш бокстан аз қалды", "Fewer than three boxes left"),
+    ) { list ->
         list.sortedBy { it.bagsLeft }.take(8)
     }
-    RowSection(state, "Пекарни и десерты", "Выпечка, которую испекли сегодня утром") { list ->
+    RowSection(
+        state,
+        t("Пекарни и десерты", "Наубайханалар мен десерттер", "Bakeries & desserts"),
+        t(
+            "Выпечка, которую испекли сегодня утром",
+            "Бүгін таңертең пісірілген нан-тоқаш",
+            "Baked this morning",
+        ),
+    ) { list ->
         list.filter { it.category in bakery }
     }
 }
@@ -251,7 +291,15 @@ private fun RowSection(
     Div({ classes(S.section) }) {
         Rail(title, subtitle, showAllLink = true) {
             if (venues.isEmpty()) {
-                Div({ classes(S.emptyBox) }) { Text("В этом городе пока нет предложений в этой подборке") }
+                Div({ classes(S.emptyBox) }) {
+                    Text(
+                        t(
+                            "В этом городе пока нет предложений в этой подборке",
+                            "Бұл қалада мұндай ұсыныстар әзірге жоқ",
+                            "Nothing in this selection in your city yet",
+                        ),
+                    )
+                }
             } else {
                 venues.forEach { VenueCard(it, state) }
             }
@@ -272,16 +320,25 @@ fun AllVenues(state: AppState) {
         Div({ classes(S.railHead) }) {
             Div {
                 H2({ classes(S.h2) }) {
-                    Text("Все предложения ")
+                    Text(t("Все предложения ", "Барлық ұсыныстар ", "All offers "))
                     Span({ style { property("color", Tok.textMuted); property("font-weight", "700") } }) {
-                        Text("· ${state.currentCityName}")
+                        Text("· ${cityTitle(state.city)}")
                     }
                 }
                 P({ classes(S.sub) }) {
                     Text(
-                        if (list.isEmpty()) "Ничего не нашлось"
-                        else "${list.size} ${plural(list.size, "заведение", "заведения", "заведений")} " +
-                            "${plural(list.size, "ждёт", "ждут", "ждут")}, когда их еду спасут",
+                        if (list.isEmpty()) {
+                            t("Ничего не нашлось", "Ештеңе табылмады", "Nothing found")
+                        } else {
+                            t(
+                                "${count(list.size, "бокс", "бокса", "боксов", "бокс", "box", "boxes")} " +
+                                    "${word(list.size, "ждёт", "ждут", "ждут", "күтіп тұр", "is waiting", "are waiting")}, " +
+                                    "когда их спасут",
+                                "${count(list.size, "бокс", "бокса", "боксов", "бокс", "box", "boxes")} құтқаруды күтіп тұр",
+                                "${count(list.size, "бокс", "бокса", "боксов", "бокс", "box", "boxes")} " +
+                                    "${word(list.size, "ждёт", "ждут", "ждут", "күтіп тұр", "is", "are")} waiting to be saved",
+                            )
+                        },
                     )
                 }
             }
@@ -294,7 +351,7 @@ fun AllVenues(state: AppState) {
                     onClick { state.category = c }
                 }) {
                     Icon(c.style().icon(16))
-                    Text(c.displayName)
+                    Text(c.title())
                 }
             }
         }
@@ -303,7 +360,13 @@ fun AllVenues(state: AppState) {
             if (list.isEmpty()) {
                 Div({ classes(S.emptyBox) }) {
                     Div({ classes(S.emptyMark) }) { Icon(Ic.emptyResult()) }
-                    Text("Ничего не нашли по запросу «${state.query}». Попробуйте другой район или категорию.")
+                    Text(
+                        t(
+                            "Ничего не нашли по запросу «${state.query}». Попробуйте другой район или категорию.",
+                            "«${state.query}» бойынша ештеңе табылмады. Басқа аудан немесе санатты байқап көріңіз.",
+                            "Nothing matched “${state.query}”. Try another area or category.",
+                        ),
+                    )
                 }
             } else {
                 list.forEach { VenueCard(it, state, fullWidth = true) }
@@ -331,10 +394,24 @@ fun ImpactStrip(state: AppState) {
     val cities = state.cities.count { it.activeListings > 0 }
 
     Section({ classes(S.impact) }) {
-        Counter(merchants, plural(merchants, "заведение-партнёр", "заведения-партнёра", "заведений-партнёров"))
-        Counter(boxes, "боксов ждут прямо сейчас")
-        Counter(state.listings.size, plural(state.listings.size, "предложение", "предложения", "предложений"))
-        Counter(cities, plural(cities, "город", "города", "городов"))
+        Counter(
+            merchants,
+            word(
+                merchants,
+                "заведение-партнёр", "заведения-партнёра", "заведений-партнёров",
+                "серіктес мекеме", "partner venue", "partner venues",
+            ),
+        )
+        Counter(boxes, t("боксов ждут прямо сейчас", "бокс дәл қазір күтіп тұр", "boxes waiting right now"))
+        Counter(
+            state.listings.size,
+            word(
+                state.listings.size,
+                "предложение", "предложения", "предложений",
+                "ұсыныс", "offer", "offers",
+            ),
+        )
+        Counter(cities, word(cities, "город", "города", "городов", "қала", "city", "cities"))
     }
 }
 
@@ -357,5 +434,152 @@ private fun Counter(target: Int, label: String) {
     Div {
         Div({ classes(S.impactNum) }) { Text(value.grouped()) }
         Div({ classes(S.impactLabel) }) { Text(label) }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Поиск
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Выдача поиска.
+ *
+ * Заменяет собой баннеры и подборки, а не дописывается под ними: раньше
+ * поиск молча фильтровал только нижнюю сетку, и человек, набравший запрос,
+ * видел ровно ту же страницу — карусели, акции, «Ужин неподалёку». Понять,
+ * что поиск вообще сработал, можно было, только докрутив до конца.
+ */
+@Composable
+fun SearchResults(state: AppState) {
+    val found = state.searchResults()
+    val categories = state.searchCategories()
+
+    // Сменился запрос — прошлая выдача по другим городам больше не про него.
+    LaunchedEffect(state.query) { state.resetElsewhere() }
+
+    Section({ classes(S.section); style { property("margin-top", "26px") } }) {
+        Div({ classes(S.railHead) }) {
+            Div {
+                H2({ classes(S.h2) }) {
+                    Text(t("Поиск: ", "Іздеу: ", "Search: "))
+                    Span({ style { property("color", Tok.accent) } }) { Text("«${state.query.trim()}»") }
+                }
+                P({ classes(S.sub) }) {
+                    Text(
+                        if (found.isEmpty()) {
+                            t(
+                                "В городе ${cityTitle(state.city)} ничего не нашлось",
+                                "${cityTitle(state.city)} қаласында ештеңе табылмады",
+                                "Nothing found in ${cityTitle(state.city)}",
+                            )
+                        } else {
+                            t(
+                                "${count(found.size, "предложение", "предложения", "предложений", "ұсыныс", "offer", "offers")} " +
+                                    "в городе ${cityTitle(state.city)}",
+                                "${cityTitle(state.city)} қаласында " +
+                                    count(found.size, "предложение", "предложения", "предложений", "ұсыныс", "offer", "offers"),
+                                "${count(found.size, "предложение", "предложения", "предложений", "ұсыныс", "offer", "offers")} " +
+                                    "in ${cityTitle(state.city)}",
+                            )
+                        },
+                    )
+                }
+            }
+            Button({
+                classes(S.filter)
+                onClick { state.query = "" }
+            }) {
+                Icon(Ic.close(14))
+                Text(t("Сбросить", "Тазалау", "Clear"))
+            }
+        }
+
+        // Категории показываем только когда есть из чего выбирать:
+        // одна кнопка «Все» рядом с двумя результатами — это шум.
+        if (categories.size > 2) {
+            Div({ classes(S.filters) }) {
+                categories.forEach { c ->
+                    Button({
+                        if (c == state.category) classes(S.filter, S.filterOn) else classes(S.filter)
+                        onClick { state.category = c }
+                    }) {
+                        Icon(c.style().icon(16))
+                        Text(c.title())
+                    }
+                }
+            }
+        }
+
+        if (found.isEmpty()) {
+            NothingFound(state)
+        } else {
+            Div({ classes(S.grid) }) {
+                found.forEach { VenueCard(it, state, fullWidth = true) }
+            }
+        }
+
+        // Найденное в других городах — отдельным блоком, чтобы не путать
+        // с тем, что можно забрать сегодня рядом.
+        if (state.elsewhere.isNotEmpty()) {
+            Div({ style { property("margin-top", "44px") } }) {
+                H2({ classes(S.h2) }) { Text(t("В других городах", "Басқа қалаларда", "In other cities")) }
+                P({ classes(S.sub) }) {
+                    val n = state.elsewhere.size
+                    val offers = count(n, "предложение", "предложения", "предложений", "ұсыныс", "offer", "offers")
+                    Text(
+                        t(
+                            "$offers — переключите город, чтобы забрать",
+                            "$offers — алу үшін қаланы ауыстырыңыз",
+                            "$offers — switch city to pick them up",
+                        ),
+                    )
+                }
+                Div({ classes(S.grid); style { property("margin-top", "18px") } }) {
+                    state.elsewhere.forEach { VenueCard(it, state, fullWidth = true, elsewhere = true) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NothingFound(state: AppState) {
+    Div({ classes(S.emptyBox) }) {
+        Div({ classes(S.emptyMark) }) { Icon(Ic.emptyResult()) }
+
+        P({ classes(S.sub); style { property("margin", "0 auto"); property("max-width", "46ch") } }) {
+            Text(
+                t(
+                    "Возможно, это заведение ещё не выставило боксы на сегодня — " +
+                        "их публикуют ближе к вечеру. Попробуйте другое слово или загляните позже.",
+                    "Бәлкім, бұл мекеме бүгінге бокс әлі қоймаған — оларды кешке жақын жариялайды. " +
+                        "Басқа сөзді байқап көріңіз немесе кейінірек кіріңіз.",
+                    "This venue may not have published today’s boxes yet — they usually appear in the evening. " +
+                        "Try another word or come back later.",
+                ),
+            )
+        }
+
+        if (!state.searchedElsewhere) {
+            Button({
+                classes(S.filter)
+                style { property("margin-top", "18px") }
+                if (state.searchingElsewhere) attr("disabled", "")
+                onClick { state.searchElsewhere() }
+            }) {
+                Icon(Ic.search(15))
+                Text(
+                    if (state.searchingElsewhere) {
+                        t("Ищем…", "Іздеп жатырмыз…", "Searching…")
+                    } else {
+                        t("Искать во всех городах", "Барлық қалалардан іздеу", "Search all cities")
+                    },
+                )
+            }
+        } else if (state.elsewhere.isEmpty()) {
+            P({ classes(S.sub); style { property("margin-top", "14px") } }) {
+                Text(t("В других городах тоже ничего.", "Басқа қалаларда да ештеңе жоқ.", "Nothing in other cities either."))
+            }
+        }
     }
 }

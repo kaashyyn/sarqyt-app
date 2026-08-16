@@ -6,6 +6,12 @@ import kotlinx.serialization.Serializable
 data class UserProfile(
     val firstName: String = "",
     val lastName: String = "",
+    /** Ключ входа: код приходит сюда. */
+    val email: String = "",
+    /**
+     * Телефон для связи. Кодом не подтверждается — заведение звонит по нему,
+     * если с заказом что-то не так, а выдачу опознаёт код и QR.
+     */
     val phone: String = "",
     val gender: Gender? = null,
     val age: Int? = null

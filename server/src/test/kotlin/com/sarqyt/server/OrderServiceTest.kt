@@ -5,6 +5,7 @@ import com.sarqyt.model.Category
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
+import com.sarqyt.server.db.Payments
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
@@ -13,6 +14,7 @@ import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.insertAndGetId
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import java.time.Instant
@@ -139,7 +141,7 @@ class OrderServiceTest {
     fun `отменённый заказ не учитывается в накопленной экономии`() {
         val order = buy()
         val (moneyBefore, co2Before) = orders.savings(userId)
-        assertEquals(2000, moneyBefore, "3000 − 1000")
+        assertEquals(1650, moneyBefore, "3000 − (1000 + 350 сервисного сбора)")
         assertTrue(co2Before > 0f)
 
         orders.cancel(userId, order.id)
@@ -157,9 +159,9 @@ class OrderServiceTest {
 
         assertEquals(1, bagsLeft(), "еда собрана и списана — бокс не возвращается")
         val payouts = merchants.payouts(shopId)
-        assertEquals(1000, payouts.gross)
-        assertEquals(250, payouts.commission, "комиссия 25%")
-        assertEquals(750, payouts.net)
+        assertEquals(1350, payouts.gross, "покупатель заплатил цену бокса и сервисный сбор")
+        assertEquals(350, payouts.commission, "сервисный сбор Sarqyt App")
+        assertEquals(1000, payouts.net, "заведению уходит полная цена бокса")
 
         val (money, _) = orders.savings(userId)
         assertEquals(0, money, "покупателю неявка экономию не засчитывает")
@@ -231,8 +233,212 @@ class OrderServiceTest {
         // Шесть цифр вместо четырёх: четырёхзначный код подбирался и мог
         // совпасть с чужим активным заказом того же заведения.
         assertEquals(6, order.pickupCode.length)
-        assertEquals(1000, order.pricePaid)
-        assertEquals(2000, order.savedMoney)
+        assertEquals(1350, order.pricePaid, "цена бокса плюс сервисный сбор 350 ₸")
+        assertEquals(1650, order.savedMoney)
         assertEquals(OrderStatus.ACTIVE, order.status)
+    }
+
+    // ── Регрессы аудита ──────────────────────────────────────
+
+    @Test
+    fun `неоплаченный резерв возвращается на витрину по таймауту`() {
+        // Раньше бокс держался вечно: вернуть его мог только вебхук Kaspi,
+        // а он не приходит, если человек закрыл окно оплаты. Один
+        // покупатель обнулял склад заведения запросом на каждый бокс.
+        val intent = orders.initPayment(userId, listingId)
+        assertEquals(1, bagsLeft())
+
+        assertEquals(0, orders.releaseStalePayments(), "свежий платёж трогать нельзя")
+
+        transaction {
+            Payments.update({ Payments.id eq intent.paymentId }) {
+                it[createdAt] = Instant.now().minus(20, ChronoUnit.MINUTES)
+            }
+        }
+        assertEquals(1, orders.releaseStalePayments())
+        assertEquals(2, bagsLeft(), "бокс должен вернуться на витрину")
+
+        val status = transaction {
+            Payments.selectAll().where { Payments.id eq intent.paymentId }.first()[Payments.status]
+        }
+        assertEquals(PaymentStatus.FAILED, status)
+    }
+
+    @Test
+    fun `подтверждённый платёж таймаутом не трогается`() {
+        val order = buy()
+        transaction {
+            Payments.update({ Payments.orderId eq order.id }) {
+                it[createdAt] = Instant.now().minus(20, ChronoUnit.MINUTES)
+            }
+        }
+        assertEquals(0, orders.releaseStalePayments(), "оплаченный бокс возвращать нельзя")
+        assertEquals(1, bagsLeft())
+    }
+
+    @Test
+    fun `больше трёх незакрытых платежей на человека не заводится`() {
+        // Потолок против исчерпания склада: без него хватало по запросу
+        // на бокс, чтобы витрина заведения опустела.
+        val big = transaction {
+            Listings.insertAndGetId {
+                it[Listings.merchantId] = shopId
+                it[description] = "Много боксов"
+                it[price] = 900
+                it[oldPrice] = 2000
+                it[bagsTotal] = 20
+                it[bagsLeft] = 20
+                it[pickupFrom] = Instant.now()
+                it[pickupTo] = Instant.now().plus(2, ChronoUnit.HOURS)
+                it[createdAt] = Instant.now()
+            }.value
+        }
+        repeat(3) { orders.initPayment(userId, big) }
+
+        val e = assertFailsWith<ApiException> { orders.initPayment(userId, big) }
+        assertEquals(com.sarqyt.api.ErrorCode.TOO_MANY_REQUESTS, e.code)
+
+        val left = transaction {
+            Listings.selectAll().where { Listings.id eq big }.first()[Listings.bagsLeft]
+        }
+        assertEquals(17, left, "отбитая попытка не должна резервировать бокс")
+    }
+
+    @Test
+    fun `выданный заказ больше нельзя отменить`() {
+        // Гонка «выдача против отмены»: раньше статус проверялся отдельным
+        // SELECT, а UPDATE шёл по одному id — проходили оба, и человек
+        // получал и бокс, и возврат денег.
+        val order = buy()
+        merchants.confirmPickup(shopId, order.pickupCode)
+
+        val e = assertFailsWith<ApiException> { orders.cancel(userId, order.id) }
+        assertEquals(com.sarqyt.api.ErrorCode.ORDER_ALREADY_CLOSED, e.code)
+        assertEquals(1, bagsLeft(), "выданный бокс не возвращается на витрину")
+    }
+
+    @Test
+    fun `отменённый заказ нельзя выдать`() {
+        val order = buy()
+        orders.cancel(userId, order.id)
+
+        // Заказ находится, но закрыт: кассир должен увидеть внятное
+        // «код уже использован», а не «код не найден».
+        val e = assertFailsWith<ApiException> { merchants.confirmPickup(shopId, order.pickupCode) }
+        assertEquals(com.sarqyt.api.ErrorCode.ORDER_ALREADY_CLOSED, e.code)
+    }
+
+    // ── Выдача по QR заведения ───────────────────────────────
+
+    @Test
+    fun `гость закрывает свой заказ, отсканировав QR заведения`() {
+        val order = buy()
+        val qr = merchants.pickupQr(shopId)
+
+        val (closed, name) = orders.pickupByQr(userId, qr.token)
+
+        assertEquals(order.id, closed.id)
+        assertEquals(OrderStatus.PICKED_UP, closed.status)
+        assertEquals("Тестовая пекарня", name)
+        assertEquals(1, bagsLeft(), "выданный бокс не возвращается на витрину")
+    }
+
+    @Test
+    fun `по QR заведения нельзя закрыть чужой заказ`() {
+        buy()
+        val qr = merchants.pickupQr(shopId)
+
+        // Токен с наклейки видит кто угодно, кто зашёл в кафе. Он не должен
+        // давать ничего, кроме собственного заказа сканирующего.
+        transaction {
+            Users.insert {
+                it[id] = "user-2"
+                it[phone] = "+77007654321"
+                it[createdAt] = Instant.now()
+            }
+        }
+
+        val e = assertFailsWith<ApiException> { orders.pickupByQr("user-2", qr.token) }
+        assertEquals(com.sarqyt.api.ErrorCode.ORDER_NOT_FOUND, e.code)
+    }
+
+    @Test
+    fun `перевыпуск QR гасит старый токен`() {
+        buy()
+        val old = merchants.pickupQr(shopId)
+        val fresh = merchants.pickupQr(shopId, rotate = true)
+
+        assertTrue(old.token != fresh.token)
+        val e = assertFailsWith<ApiException> { orders.pickupByQr(userId, old.token) }
+        assertEquals(com.sarqyt.api.ErrorCode.ORDER_NOT_FOUND, e.code)
+
+        val (closed, _) = orders.pickupByQr(userId, fresh.token)
+        assertEquals(OrderStatus.PICKED_UP, closed.status)
+    }
+
+    @Test
+    fun `выданный по QR заказ не выдаётся второй раз`() {
+        val order = buy()
+        val qr = merchants.pickupQr(shopId)
+        orders.pickupByQr(userId, qr.token)
+
+        // Второе сканирование той же наклейки: активных заказов больше нет.
+        val e = assertFailsWith<ApiException> { orders.pickupByQr(userId, qr.token) }
+        assertEquals(com.sarqyt.api.ErrorCode.ORDER_NOT_FOUND, e.code)
+
+        val byCode = assertFailsWith<ApiException> { merchants.confirmPickup(shopId, order.pickupCode) }
+        assertEquals(com.sarqyt.api.ErrorCode.ORDER_ALREADY_CLOSED, byCode.code)
+    }
+
+    // ── Два типа товара ──────────────────────────────────────
+
+    @Test
+    fun `позиция публикуется с названием, а бокс без него`() {
+        val item = merchants.createListing(
+            merchantId = shopId,
+            description = "миндальный крем",
+            price = 700,
+            oldPrice = 1400,
+            bags = 3,
+            date = java.time.LocalDate.now(com.sarqyt.server.db.KZ_ZONE).toString(),
+            from = "23:00",
+            to = "23:59",
+            kind = com.sarqyt.model.ListingKind.ITEM,
+            title = "Круассан с миндалём",
+        )
+        assertEquals("Круассан с миндалём", item.title)
+        assertEquals("Круассан с миндалём", item.headline, "у позиции заголовок карточки — её название")
+
+        val box = merchants.createListing(
+            merchantId = shopId,
+            description = "Сюрприз-бокс",
+            price = 700,
+            oldPrice = 2100,
+            bags = 3,
+            date = java.time.LocalDate.now(com.sarqyt.server.db.KZ_ZONE).toString(),
+            from = "23:00",
+            to = "23:59",
+            title = "Название, которого у бокса быть не должно",
+        )
+        assertEquals("", box.title, "название бокса заранее не существует и не сохраняется")
+        assertEquals("Тестовая пекарня", box.headline)
+    }
+
+    @Test
+    fun `позиция без названия не публикуется`() {
+        val e = assertFailsWith<ApiException> {
+            merchants.createListing(
+                merchantId = shopId,
+                description = "что-то вкусное",
+                price = 700,
+                oldPrice = 1400,
+                bags = 3,
+                date = java.time.LocalDate.now(com.sarqyt.server.db.KZ_ZONE).toString(),
+                from = "23:00",
+                to = "23:59",
+                kind = com.sarqyt.model.ListingKind.ITEM,
+            )
+        }
+        assertEquals(com.sarqyt.api.ErrorCode.VALIDATION, e.code)
     }
 }

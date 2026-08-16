@@ -1,6 +1,7 @@
 package com.sarqyt.web
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,11 +13,28 @@ import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.Listing
 import com.sarqyt.api.isValidAdminSlug
+import com.sarqyt.web.account.ACS
+import com.sarqyt.web.account.AccountDialogs
+import com.sarqyt.web.account.AccountStore
+import com.sarqyt.web.account.OS
+import com.sarqyt.web.account.OrdersPage
+import com.sarqyt.web.account.PickupPage
+import com.sarqyt.web.cart.CS
+import com.sarqyt.web.cart.CartPage
+import com.sarqyt.web.cart.CartStore
 import com.sarqyt.web.admin.AS
 import com.sarqyt.web.admin.AdminGate
 import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.partner.PS
-import com.sarqyt.web.partner.PartnerApp
+import com.sarqyt.web.partner.PSS
+import com.sarqyt.web.partner.PartnerSite
+import com.sarqyt.web.map.MS
+import com.sarqyt.web.map.VenueMapSection
+import com.sarqyt.web.ui.Ambience
+import com.sarqyt.web.i18n.L
+import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
+import com.sarqyt.web.ui.FS
 import kotlinx.browser.document
 import kotlinx.browser.localStorage
 import kotlinx.browser.window
@@ -39,11 +57,17 @@ private const val SEP = "\u001F"
  * на сайте и в приложении одни и те же заведения и одинаковые остатки.
  */
 class AppState(private val api: WebApi, private val scope: CoroutineScope) {
+
+    /** Аккаунт покупателя: вход, заказы, накопленная экономия. */
+    val account = AccountStore(api, scope)
+
+    /** Корзина: боксы, отложенные до оформления. */
+    val cart = CartStore(api, scope)
+
     var city by mutableStateOf(localStorage["sq.city"] ?: City.DEFAULT.id)
         private set
     var category by mutableStateOf(Category.ALL)
     var query by mutableStateOf("")
-    var cart by mutableStateOf(0)
     var theme by mutableStateOf(localStorage["sq.theme"] ?: "dark")
         private set
 
@@ -53,7 +77,7 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var loading by mutableStateOf(true)
         private set
-    var loadError by mutableStateOf<String?>(null)
+    var loadFailed by mutableStateOf(false)
         private set
 
     val favourites = mutableStateListOf<String>().also { list ->
@@ -76,11 +100,11 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
     fun reload() {
         scope.launch {
             loading = true
-            loadError = null
+            loadFailed = false
             runCatching { api.listings(city, Category.ALL) }
                 .onSuccess { listings = it }
                 .onFailure {
-                    loadError = "Не удалось загрузить предложения. Сервер недоступен."
+                    loadFailed = true
                     listings = emptyList()
                 }
             loading = false
@@ -92,6 +116,10 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
         city = id
         category = Category.ALL
         localStorage["sq.city"] = id
+        // Найденное «в других городах» относилось к прежнему городу: после
+        // переключения эти же боксы приедут в основную выдачу, и показывать
+        // их вторым списком значит дублировать.
+        resetElsewhere()
         reload()
     }
 
@@ -117,44 +145,177 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
         get() = listOf(Category.ALL) + Category.REAL.filter { c -> listings.any { it.category == c } }
 
     /** Выдача для нижней сетки: категория + поисковый запрос. */
-    fun filtered(): List<Listing> {
-        val q = query.trim().lowercase()
-        return listings.filter { v ->
-            (category == Category.ALL || v.category == category) &&
-                (
-                    q.isEmpty() ||
-                        v.name.lowercase().contains(q) ||
-                        v.address.lowercase().contains(q) ||
-                        v.description.lowercase().contains(q)
-                    )
+    fun filtered(): List<Listing> =
+        listings.filter { v ->
+            (category == Category.ALL || v.category == category) && matches(v, query)
         }
+
+    // ── Поиск ────────────────────────────────────────────────
+
+    val isSearching: Boolean get() = query.isBlank().not()
+
+    /** Найденное в других городах — грузится только по явной просьбе. */
+    var elsewhere by mutableStateOf<List<Listing>>(emptyList())
+        private set
+    var searchingElsewhere by mutableStateOf(false)
+        private set
+    var searchedElsewhere by mutableStateOf(false)
+        private set
+
+    /**
+     * Результаты поиска по текущему городу, отсортированные по тому,
+     * насколько попадание осмысленное.
+     *
+     * Совпадение в названии важнее совпадения в описании: человек, который
+     * набрал «неделька», ищет конкретное кафе, а не все боксы, где это
+     * слово попало в состав. При равном весе выше идут те, у кого больше
+     * осталось — их точно ещё можно забрать.
+     */
+    fun searchResults(): List<Listing> =
+        listings.filter { matches(it, query) && (category == Category.ALL || it.category == category) }
+            .sortedWith(compareByDescending<Listing> { score(it, query) }.thenByDescending { it.bagsLeft })
+
+    /** Категории, встречающиеся в текущей выдаче поиска. */
+    fun searchCategories(): List<Category> {
+        val found = listings.filter { matches(it, query) }
+        return listOf(Category.ALL) + Category.REAL.filter { c -> found.any { it.category == c } }
+    }
+
+    fun searchElsewhere() {
+        if (searchingElsewhere) return
+        scope.launch {
+            searchingElsewhere = true
+            // Пустой город — сервер отдаёт каталог целиком; фильтруем уже здесь.
+            runCatching { api.listings(city = "", category = Category.ALL) }
+                .onSuccess { all -> elsewhere = all.filter { it.city != city && matches(it, query) } }
+                .onFailure { elsewhere = emptyList() }
+            searchedElsewhere = true
+            searchingElsewhere = false
+        }
+    }
+
+    fun resetElsewhere() {
+        elsewhere = emptyList()
+        searchedElsewhere = false
     }
 }
 
-fun categoryName(category: Category): String = category.displayName
+// ── Совпадение и вес ─────────────────────────────────────────
+
+/** «Ё» и регистр не должны мешать: «Неделька» ищется и как «неделька». */
+private fun norm(value: String): String = value.lowercase().replace('ё', 'е').trim()
+
+/**
+ * Ищем по всем словам запроса сразу: «кафе абая» должно находить кафе
+ * на Абая, а не всё, где встретилось слово «кафе». Каждое слово должно
+ * найтись хоть в одном поле — названии, адресе, описании или категории.
+ */
+private fun matches(listing: Listing, rawQuery: String): Boolean {
+    val words = norm(rawQuery).split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return true
+    // Категорию ищем и по русскому названию из модели, и по названию на
+    // текущем языке: «bakery» должно находить выпечку, когда включён English.
+    val haystack = norm(
+        listing.name + " " + listing.address + " " + listing.description + " " +
+            listing.category.displayName + " " + listing.category.title(),
+    )
+    return words.all { haystack.contains(it) }
+}
+
+private fun score(listing: Listing, rawQuery: String): Int {
+    val q = norm(rawQuery)
+    if (q.isBlank()) return 0
+    val name = norm(listing.name)
+    return when {
+        name.startsWith(q) -> 100
+        name.contains(q) -> 80
+        norm(listing.category.title()).contains(q) -> 60
+        norm(listing.category.displayName).contains(q) -> 60
+        norm(listing.address).contains(q) -> 40
+        else -> 20
+    }
+}
 
 fun main() {
-    // Кабинет заведения живёт на /partner, админка — на секретном сегменте
-    // из ADMIN_PATH. Nginx уже отдаёт index.html на любой путь (try_files),
-    // так что отдельной настройки не нужно ни тому, ни другой.
+    // Партнёрская часть живёт на своём поддомене (partner.sarqytapp.com),
+    // админка — на секретном сегменте из ADMIN_PATH. Бандл один: nginx
+    // отдаёт тот же index.html обоим хостам, а маршрут выбирается здесь.
+    //
+    // Путь /partner на витрине оставлен рабочим: он раздан партнёрам
+    // в переписке и напечатан на памятках у касс.
     val path = window.location.pathname.trimEnd('/')
-    val isPartner = path.endsWith("/partner")
+    val isPartner = path.endsWith("/partner") || window.location.hostname.startsWith("partner.")
 
     // Адрес панели в бандле не лежит: проверяем только форму последнего
     // сегмента, а «панель ли это на самом деле» знает один сервер.
     val lastSegment = path.substringAfterLast('/')
-    val maybeAdmin = !isPartner && isValidAdminSlug(lastSegment)
+    // `/q/<токен>` исключён явно: сейчас токен состоит из заглавных букв
+    // и под форму слага не подходит, но зависеть от этого совпадения —
+    // значит однажды увести гостя с кассы на экран входа в админку.
+    val isPickup = path.trim('/').split('/').contains("q")
+    val maybeAdmin = !isPartner && !isPickup && isValidAdminSlug(lastSegment)
 
     renderComposable(rootElementId = "root") {
         Style(S)
+        Style(FS)
         Style(PS)
+        Style(PSS)
+        Style(ACS)
+        Style(OS)
+        Style(CS)
         Style(AS)
+        Style(MS)
 
         when {
-            isPartner -> PartnerApp()
+            isPartner -> PartnerSite()
             maybeAdmin -> AdminGate(lastSegment) { Storefront() }
             else -> Storefront()
         }
+    }
+}
+
+/**
+ * Маршруты витрины.
+ *
+ * Роутер простейший: адресов всего два, а история браузера нужна — из
+ * корзины возвращаются кнопкой «назад» чаще, чем ссылкой.
+ */
+object Nav {
+    private val base = WebConfig.BASE_PATH.trimEnd('/')
+
+    var path by mutableStateOf(window.location.pathname)
+        private set
+
+    val onCart: Boolean get() = path.trimEnd('/').endsWith("/cart")
+    val onOrders: Boolean get() = path.trimEnd('/').endsWith("/orders")
+
+    /**
+     * Токен из QR заведения: адрес `/q/<токен>`, напечатанный на наклейке
+     * у кассы. Короткий сегмент намеренно — его набирают руками, когда
+     * камера не читает код.
+     */
+    val pickupToken: String?
+        get() {
+            val parts = path.trim('/').split('/')
+            val i = parts.indexOf("q")
+            return parts.getOrNull(i + 1)?.takeIf { i >= 0 && it.isNotBlank() }
+        }
+
+    init {
+        window.addEventListener("popstate", { path = window.location.pathname })
+    }
+
+    fun goCart() = go("$base/cart")
+
+    fun goOrders() = go("$base/orders")
+
+    fun goHome() = go(WebConfig.BASE_PATH)
+
+    private fun go(target: String) {
+        if (window.location.pathname == target) return
+        window.history.pushState(null, "", target)
+        path = target
+        window.scrollTo(0.0, 0.0)
     }
 }
 
@@ -163,24 +324,78 @@ fun main() {
 private fun Storefront() {
     val scope = rememberCoroutineScope()
     val state = remember {
+        // Один клиент на витрину, аккаунт и корзину: токен покупателя нужен
+        // всем троим, а два экземпляра означали бы, что часть запросов
+        // уходит без него.
         AppState(WebApi(), scope).also {
             it.applyTheme()
+            L.apply()
             it.start()
         }
     }
 
-    Header(state)
-
-    Main({ classes(S.shell); style { property("padding-top", "34px") } }) {
-        LoadErrorBanner(state)
-        CategoryRail(state)
-        BannerCarousel()
-        VenueRows(state)
-        AllVenues(state)
-        ImpactStrip(state)
+    // Заголовок вкладки — тоже интерфейс: он попадает в историю браузера,
+    // в закладки и в выдачу поисковиков.
+    LaunchedEffect(L.current, Nav.path) {
+        document.title = when {
+            Nav.onCart -> t("Корзина · Sarqyt App", "Себет · Sarqyt App", "Cart · Sarqyt App")
+            Nav.onOrders -> t("Мои заказы · Sarqyt App", "Менің тапсырыстарым · Sarqyt App", "My orders · Sarqyt App")
+            else -> t(
+                "Sarqyt App — спаси еду рядом с тобой",
+                "Sarqyt App — жаныңдағы тағамды құтқар",
+                "Sarqyt App — save good food near you",
+            )
+        }
     }
 
-    Footer()
+    // Тот же живой фон, что и на партнёрском сайте: пятна света
+    // и орнамент. Это один продукт, и переход между его половинами
+    // не должен выглядеть как переход на чужой сайт.
+    Div({ classes(PSS.page) }) {
+        Ambience()
+
+        Div({ classes(PSS.content) }) {
+            Header(state)
+
+            val pickupToken = Nav.pickupToken
+
+            if (pickupToken != null) {
+                PickupPage(
+                    state.account,
+                    token = pickupToken,
+                    onBack = { Nav.goHome() },
+                    onLogin = { state.account.openLogin() },
+                )
+            } else if (Nav.onCart) {
+                CartPage(state.cart, state.account) { Nav.goHome() }
+            } else if (Nav.onOrders) {
+                OrdersPage(state.account, onBack = { Nav.goHome() }, onLogin = { state.account.openLogin() })
+            } else {
+                Main({ classes(S.shell); style { property("padding-top", "34px") } }) {
+                    LoadErrorBanner(state)
+
+                    // В режиме поиска витрина уступает место выдаче: подборки и
+                    // баннеры к запросу отношения не имеют.
+                    if (state.isSearching) {
+                        SearchResults(state)
+                    } else {
+                        CategoryRail(state)
+                        BannerCarousel()
+                        VenueRows(state)
+                        VenueMapSection(state)
+                        AllVenues(state)
+                        ImpactStrip(state)
+                    }
+                }
+
+                Footer()
+            }
+        }
+    }
+
+    // Диалоги — последними в дереве: они перекрывают страницу целиком
+    // и не должны зависеть от контекста наложения шапки или сетки.
+    AccountDialogs(state.account, state.city)
 }
 
 /** Точка-разделитель между мета-полями карточки. */

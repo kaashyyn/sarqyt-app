@@ -2,13 +2,21 @@ package com.sarqyt.web.partner
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import com.sarqyt.web.ui.looksLikeEmail
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.CreateListingRequest
+import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
+import com.sarqyt.api.MerchantPickupQrResponse
+import com.sarqyt.api.MerchantUserDto
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
+import com.sarqyt.model.ListingKind
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.apiErrorText
+import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.net.WebApiException
 import kotlinx.browser.sessionStorage
@@ -38,9 +46,20 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     var payouts by mutableStateOf<PayoutsResponse?>(null)
         private set
 
+    var user by mutableStateOf<MerchantUserDto?>(null)
+        private set
+
     var loading by mutableStateOf(false)
         private set
     var loginError by mutableStateOf<String?>(null)
+        private set
+
+    /** Номер, на который ушёл код (10 цифр без +7). null — код ещё не запрашивали. */
+    var codeSentTo by mutableStateOf<String?>(null)
+        private set
+
+    /** Код из ответа сервера — только когда он запущен в режиме разработки. */
+    var devCode by mutableStateOf<String?>(null)
         private set
     /** Последнее действие — показывается тостом. */
     var toast by mutableStateOf<String?>(null)
@@ -71,14 +90,57 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                     merchant = auth.merchant
                     refresh()
                 }
-                .onFailure { e ->
-                    loginError = when (e) {
-                        is WebApiException -> e.message
-                        else -> "Сервер недоступен. Проверьте, что бэкенд запущен."
-                    }
-                }
+                .onFailure { e -> loginError = e.loginMessage() }
             loading = false
         }
+    }
+
+    /**
+     * Запрос кода на телефон. Номер хранится отдельно от поля ввода:
+     * после отправки экран показывает, куда именно ушёл код, а повторная
+     * отправка не зависит от того, что человек успел стереть в поле.
+     */
+    fun requestCode(rawEmail: String) {
+        val address = rawEmail.trim().lowercase()
+        if (!looksLikeEmail(address)) return
+        scope.launch {
+            loading = true
+            loginError = null
+            runCatching { api.partnerRequestCode(address) }
+                .onSuccess {
+                    codeSentTo = address
+                    devCode = it.devCode
+                }
+                .onFailure { loginError = it.loginMessage() }
+            loading = false
+        }
+    }
+
+    fun verifyCode(code: String) {
+        val address = codeSentTo ?: return
+        scope.launch {
+            loading = true
+            loginError = null
+            runCatching { api.partnerVerify(address, code) }
+                .onSuccess { auth ->
+                    api.setToken(auth.token)
+                    sessionStorage[K_TOKEN] = auth.token
+                    merchant = auth.merchant
+                    user = auth.user
+                    codeSentTo = null
+                    devCode = null
+                    refresh()
+                }
+                .onFailure { loginError = it.loginMessage() }
+            loading = false
+        }
+    }
+
+    /** Вернуться к вводу номера. */
+    fun resetLogin() {
+        codeSentTo = null
+        devCode = null
+        loginError = null
     }
 
     fun logout() {
@@ -88,9 +150,12 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         api.setToken(null)
         sessionStorage.removeItem(K_TOKEN)
         merchant = null
+        user = null
         listings = emptyList()
         orders = emptyList()
         payouts = null
+        pickupQr = null
+        resetLogin()
     }
 
     // ── Данные ───────────────────────────────────────────────
@@ -124,13 +189,34 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         date: String,
         from: String,
         to: String,
+        kind: ListingKind = ListingKind.SURPRISE_BOX,
+        title: String = "",
+        photoUrl: String = "",
     ) {
         scope.launch {
             runCatching {
-                api.createListing(CreateListingRequest(description, price, oldPrice, bags, date, from, to))
+                api.createListing(
+                    CreateListingRequest(
+                        description = description,
+                        price = price,
+                        oldPrice = oldPrice,
+                        bags = bags,
+                        date = date,
+                        from = from,
+                        to = to,
+                        kind = kind,
+                        title = title,
+                        photoUrl = photoUrl,
+                    ),
+                )
             }
                 .onSuccess {
-                    toast = "Бокс опубликован — $bags шт. на ${humanDate(date)}, $from–$to"
+                    val what = if (kind == ListingKind.ITEM) title else t("Бокс", "Бокс", "Box")
+                    toast = t(
+                        "$what опубликован — $bags шт. на ${humanDate(date)}, $from–$to",
+                        "$what жарияланды — ${humanDate(date)} күні $bags дана, $from–$to",
+                        "$what published — $bags for ${humanDate(date)}, $from–$to",
+                    )
                     refresh(silent = true)
                 }
                 .onFailure { toast = it.userMessage() }
@@ -143,9 +229,17 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                 .onSuccess {
                     val active = activeOrdersFor(listingId).size
                     toast = if (active == 0) {
-                        "Бокс снят с публикации"
+                        t("Бокс снят с публикации", "Бокс жарияланымнан алынды", "Box withdrawn")
                     } else {
-                        "Бокс снят, но $active оплаченных ${plural(active, "заказ", "заказа", "заказов")} надо выдать"
+                        run {
+                            val n = count(active, "оплаченный заказ", "оплаченных заказа", "оплаченных заказов",
+                                "төленген тапсырыс", "paid order", "paid orders")
+                            t(
+                                "Бокс снят, но $n надо выдать",
+                                "Бокс алынды, бірақ $n беру қажет",
+                                "Box withdrawn, but $n still need handing over",
+                            )
+                        }
                     }
                     refresh(silent = true)
                 }
@@ -170,7 +264,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         scope.launch {
             runCatching { api.confirmPickup(code) }
                 .onSuccess { order ->
-                    toast = "Выдано: ${order.id} · ${order.customer}"
+                    toast = t("Выдано: ${order.id} · ${order.customer}", "Берілді: ${order.id} · ${order.customer}", "Handed over: ${order.id} · ${order.customer}")
                     onResult(PickupResult.Ok(order))
                     refresh(silent = true)
                 }
@@ -182,8 +276,43 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         scope.launch {
             runCatching { api.markNoShow(orderId) }
                 .onSuccess {
-                    toast = "Отмечено: не забрали"
+                    toast = t("Отмечено: не забрали", "Белгіленді: алынбады", "Marked as not collected")
                     refresh(silent = true)
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    // ── QR выдачи ────────────────────────────────────────────
+
+    /** QR заведения: гость сканирует его и подтверждает получение сам. */
+    var pickupQr by mutableStateOf<MerchantPickupQrResponse?>(null)
+        private set
+
+    /**
+     * Грузится по требованию, а не вместе с состоянием кабинета: код нужен
+     * один раз — распечатать, — а тянуть картинку в каждом опросе заказов
+     * незачем.
+     */
+    fun loadPickupQr() {
+        if (pickupQr != null) return
+        scope.launch {
+            runCatching { api.pickupQr() }
+                .onSuccess { pickupQr = it }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    fun rotatePickupQr() {
+        scope.launch {
+            runCatching { api.rotatePickupQr() }
+                .onSuccess {
+                    pickupQr = it
+                    toast = t(
+                        "QR перевыпущен — распечатайте новый, старый больше не работает",
+                        "QR қайта шығарылды — жаңасын басып шығарыңыз, ескісі жұмыс істемейді",
+                        "QR reissued — print the new one, the old sticker no longer works",
+                    )
                 }
                 .onFailure { toast = it.userMessage() }
         }
@@ -210,13 +339,29 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         list.filter { it.status == OrderStatus.PICKED_UP || it.status == OrderStatus.NO_SHOW }
             .sumOf { it.pricePaid }
 
-    fun payout(list: List<MerchantOrderDto>): Int {
-        val g = gross(list)
-        return g - g * (merchant?.commissionPct ?: 25) / 100
-    }
+    /** Сервисный сбор Sarqyt App: его платит покупатель сверх цены бокса. */
+    val serviceFee: Int get() = merchant?.serviceFee ?: DEFAULT_SERVICE_FEE
+
+    /**
+     * Сколько из этих заказов уйдёт заведению. Покупатель платит цену
+     * бокса и сбор, заведению достаётся цена — то есть оплаченное
+     * минус сбор.
+     */
+    fun payout(list: List<MerchantOrderDto>): Int =
+        list.filter { it.status == OrderStatus.PICKED_UP || it.status == OrderStatus.NO_SHOW }
+            .sumOf { (it.pricePaid - serviceFee).coerceAtLeast(0) }
 }
 
 private fun Throwable.userMessage(): String = when (this) {
-    is WebApiException -> message
-    else -> "Нет связи с сервером"
+    is WebApiException -> apiErrorText(code, message)
+    else -> t("Нет связи с сервером", "Сервермен байланыс жоқ", "No connection to the server")
+}
+
+private fun Throwable.loginMessage(): String = when (this) {
+    is WebApiException -> apiErrorText(code, message)
+    else -> t(
+        "Сервер недоступен. Проверьте связь и попробуйте ещё раз.",
+        "Сервер қолжетімсіз. Байланысты тексеріп, қайталап көріңіз.",
+        "The server is unavailable. Check your connection and try again.",
+    )
 }

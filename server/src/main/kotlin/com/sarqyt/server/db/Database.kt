@@ -63,7 +63,7 @@ private fun migrateLoginCodes(config: Config) = transaction {
 
     legacy.forEach { (merchantId, code) ->
         Merchants.update({ Merchants.id eq merchantId }) {
-            it[loginCodeHash] = hmacSha256(config.jwtSecret, code.trim().uppercase())
+            it[loginCodeHash] = hmacSha256(config.codeHmacKey, code.trim().uppercase())
             it[loginCode] = null
         }
     }

@@ -37,6 +37,10 @@ services:
       # Код входа в ответе API — только для локальной разработки.
       # На сервере оставить false: иначе войти под любым номером сможет каждый.
       SMS_CODE_IN_RESPONSE: ${SMS_CODE_IN_RESPONSE:-false}
+      # Доставка кода входа в Telegram (gatewayapi.telegram.org).
+      # Пусто — код печатается в лог контейнера, как раньше.
+      TELEGRAM_GATEWAY_TOKEN: ${TELEGRAM_GATEWAY_TOKEN:-}
+      TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
       JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-secret-change-me}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       SEED_ON_START: ${SEED_ON_START:-false}

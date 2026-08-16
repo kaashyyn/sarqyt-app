@@ -6,6 +6,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.sarqyt.web.account.AccountControl
+import com.sarqyt.web.i18n.L
+import com.sarqyt.web.i18n.Lang
+import com.sarqyt.web.i18n.cityTitle
+import com.sarqyt.web.i18n.citySubtitle
+import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.t
 import kotlinx.browser.document
 import org.jetbrains.compose.web.attributes.InputType
 import org.jetbrains.compose.web.dom.A
@@ -16,28 +23,31 @@ import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 import org.w3c.dom.HTMLElement
 import org.w3c.dom.events.Event
-
-private val LANGS = listOf("RU", "KZ", "EN")
+import org.w3c.dom.events.KeyboardEvent
 
 const val PLAY_URL = "https://play.google.com/store/apps/details?id=com.sarqytapp"
 
 @Composable
-fun Logo(withSubtitle: Boolean = true, gradientId: String = "sqLogo") {
+fun Logo(withSubtitle: Boolean = true) {
     Div({ classes(S.brandBlock) }) {
         Span({ classes(S.logo) }) {
             Span({ classes(S.logoMark) }) {
-                DisposableEffect(gradientId) {
-                    scopeElement.innerHTML = Ic.logoMark(gradientId)
+                DisposableEffect(Unit) {
+                    scopeElement.innerHTML = Ic.logoMark()
                     onDispose { }
                 }
             }
-            Span({ classes(S.logoWord) }) {
-                Text("sarqyt app")
+            // Знак слева — это «s» названия, поэтому слово начинается с «arqyt».
+            // Для глаз этого достаточно, а вслух получилось бы «аркыт», поэтому
+            // само начертание скрыто от скринридера, а рядом лежит полное имя.
+            Span({ classes(S.logoWord); attr("aria-hidden", "true") }) {
+                Text("arqyt App")
                 Span({ classes(S.logoDot) })
             }
+            Span({ classes(S.srOnly) }) { Text("Sarqyt App") }
         }
         if (withSubtitle) {
-            Span({ classes(S.logoSub) }) { Text("спаси еду · Qazaqstan") }
+            Span({ classes(S.logoSub) }) { Text(t("спаси еду · Qazaqstan", "тағамды құтқар · Qazaqstan", "save food · Qazaqstan")) }
         }
     }
 }
@@ -45,19 +55,30 @@ fun Logo(withSubtitle: Boolean = true, gradientId: String = "sqLogo") {
 @Composable
 fun Header(state: AppState) {
     var cityOpen by remember { mutableStateOf(false) }
-    var lang by remember { mutableStateOf(LANGS.first()) }
+    var langOpen by remember { mutableStateOf(false) }
 
-    // Клик вне меню и Escape закрывают выпадашку.
+    // Клик вне меню и Escape закрывают выпадашки. Escape раньше только
+    // обещался в комментарии — обработчика на него не было.
     DisposableEffect(Unit) {
-        val close: (Event) -> Unit = { cityOpen = false }
+        val close: (Event) -> Unit = { cityOpen = false; langOpen = false }
+        val onKey: (Event) -> Unit = { e ->
+            if ((e as? KeyboardEvent)?.key == "Escape") {
+                cityOpen = false
+                langOpen = false
+            }
+        }
         document.addEventListener("click", close)
-        onDispose { document.removeEventListener("click", close) }
+        document.addEventListener("keydown", onKey)
+        onDispose {
+            document.removeEventListener("click", close)
+            document.removeEventListener("keydown", onKey)
+        }
     }
 
     org.jetbrains.compose.web.dom.Header({ classes(S.header) }) {
         Div({ classes(S.shell, S.headerIn) }) {
 
-            A("#", { attr("aria-label", "Sarqyt App — на главную") }) { Logo() }
+            A("#", { attr("aria-label", t("Sarqyt App — на главную", "Sarqyt App — басты бетке", "Sarqyt App — home")) }) { Logo() }
 
             // ── Город ────────────────────────────────────────
             Div({
@@ -67,14 +88,16 @@ fun Header(state: AppState) {
                 Button({
                     classes(S.pill)
                     attr("aria-expanded", cityOpen.toString())
-                    onClick { cityOpen = !cityOpen }
+                    // Соседнюю выпадашку закрываем: две раскрытые сразу
+                    // перекрывают друг друга.
+                    onClick { cityOpen = !cityOpen; langOpen = false }
                 }) {
                     Icon(Ic.pin())
-                    Text(state.currentCityName)
+                    Text(cityTitle(state.city))
                     Icon(Ic.chevronDown(), S.chev)
                 }
                 Div({ if (cityOpen) classes(S.menu, S.menuOpen) else classes(S.menu) }) {
-                    Div({ classes(S.menuTitle) }) { Text("Выберите город") }
+                    Div({ classes(S.menuTitle) }) { Text(t("Выберите город", "Қаланы таңдаңыз", "Choose a city")) }
                     // Города и счётчики активных предложений приходят с сервера.
                     state.cities.forEach { c ->
                         Button({
@@ -85,13 +108,17 @@ fun Header(state: AppState) {
                                 if (c.id == state.city) classes(S.cityMark, S.cityMarkOn) else classes(S.cityMark)
                             }) { Text(c.name.take(2)) }
                             Span {
-                                Div({ style { property("font-weight", "600"); property("font-size", "14px") } }) { Text(c.name) }
+                                Div({ style { property("font-weight", "600"); property("font-size", "14px") } }) { Text(cityTitle(c.id)) }
                                 Div({ style { property("font-size", "12px"); property("color", Tok.textMuted) } }) {
                                     Text(
                                         if (c.activeListings > 0) {
-                                            "${c.activeListings} ${plural(c.activeListings, "предложение", "предложения", "предложений")}"
+                                            count(
+                                                c.activeListings,
+                                                "предложение", "предложения", "предложений",
+                                                "ұсыныс", "offer", "offers",
+                                            )
                                         } else {
-                                            c.subtitle
+                                            citySubtitle(c.id)
                                         },
                                     )
                                 }
@@ -106,37 +133,92 @@ fun Header(state: AppState) {
                 Icon(Ic.search(), S.searchIcon)
                 Input(InputType.Search) {
                     classes(S.searchInput)
-                    attr("placeholder", "Поиск в Sarqyt App…")
-                    attr("aria-label", "Поиск заведений")
+                    attr("placeholder", t("Заведение, блюдо или улица", "Мекеме, тағам немесе көше", "Venue, dish or street"))
+                    attr("aria-label", t("Поиск заведений", "Мекемелерді іздеу", "Search venues"))
+                    attr("autocomplete", "off")
                     value(state.query)
                     onInput { state.query = it.value }
+                    // Escape очищает поиск — первое, что пробует человек,
+                    // чтобы вернуться к обычной витрине.
+                    onKeyDown { if (it.key == "Escape") state.query = "" }
+                }
+                if (state.query.isNotEmpty()) {
+                    Button({
+                        classes(S.searchClear)
+                        attr("aria-label", t("Очистить поиск", "Іздеуді тазалау", "Clear search"))
+                        onClick { state.query = "" }
+                    }) { Icon(Ic.close(15)) }
                 }
             }
 
             // ── Тема / язык / корзина ────────────────────────
             Button({
                 classes(S.iconBtn, S.hideMd)
-                attr("title", "Сменить тему")
-                attr("aria-label", "Сменить тему")
+                attr("title", t("Сменить тему", "Тақырыпты ауыстыру", "Switch theme"))
+                attr("aria-label", t("Сменить тему", "Тақырыпты ауыстыру", "Switch theme"))
                 onClick { state.toggleTheme() }
             }) {
                 Icon(if (state.theme == "dark") Ic.moon() else Ic.sun())
             }
 
-            Button({
-                classes(S.pill, S.hideMd)
-                onClick { lang = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.size] }
+            // ── Язык ─────────────────────────────────────────
+            //
+            // Без `hideMd`, в отличие от соседей: с телефона кнопка просто
+            // пропадала, и переключить язык было нечем — а именно с телефона
+            // сайт и открывают.
+            //
+            // Список, а не перещёлкивание по кругу: языка три, и вслепую до
+            // нужного пришлось бы жать дважды. Стрелка при этом означает то
+            // же, что у города, — за ней действительно есть меню.
+            Div({
+                classes(S.dropdown)
+                onClick { it.stopPropagation() }
             }) {
-                Text(lang)
-                Icon(Ic.chevronDown())
+                Button({
+                    classes(S.pill, S.langBtn)
+                    attr("aria-expanded", langOpen.toString())
+                    attr("aria-label", t("Сменить язык", "Тілді ауыстыру", "Change language"))
+                    onClick { langOpen = !langOpen; cityOpen = false }
+                }) {
+                    Text(L.current.label)
+                    Icon(Ic.chevronDown(), S.chev)
+                }
+                Div({ if (langOpen) classes(S.menu, S.menuRight, S.menuOpen) else classes(S.menu, S.menuRight) }) {
+                    Div({ classes(S.menuTitle) }) { Text(t("Язык", "Тіл", "Language")) }
+                    Lang.entries.forEach { lang ->
+                        Button({
+                            if (lang == L.current) classes(S.menuItem, S.menuItemActive) else classes(S.menuItem)
+                            onClick { L.set(lang); langOpen = false }
+                        }) {
+                            Span({
+                                if (lang == L.current) classes(S.cityMark, S.cityMarkOn) else classes(S.cityMark)
+                            }) { Text(lang.label) }
+                            Span({ style { property("font-weight", "600"); property("font-size", "14px") } }) {
+                                Text(lang.autonym)
+                            }
+                        }
+                    }
+                }
             }
 
             Div({ classes(S.cartWrap) }) {
-                Button({ classes(S.iconBtn); attr("aria-label", "Корзина") }) { Icon(Ic.bag()) }
-                Span({ classes(S.cartBadge) }) { Text(state.cart.toString()) }
+                Button({
+                    classes(S.iconBtn)
+                    attr("aria-label", t("Корзина", "Себет", "Cart"))
+                    onClick { Nav.goCart() }
+                }) { Icon(Ic.bag()) }
+                // Значок показываем, только когда в корзине что-то есть:
+                // ноль в кружке — это сообщение ни о чём.
+                if (state.cart.count > 0) {
+                    Span({ classes(S.cartBadge) }) { Text(state.cart.count.toString()) }
+                }
             }
 
-            A(PLAY_URL, { classes(S.btnPrimary) }) { Text("Открыть приложение") }
+            // Вход и профиль покупателя. Стоит перед ссылкой на приложение:
+            // сначала «войти сюда», потом «или установите приложение».
+            AccountControl(state.account) { Nav.goOrders() }
+
+            A(PLAY_URL, { classes(S.btnPrimary) }) { Text(t("Открыть приложение", "Қосымшаны ашу", "Open the app")) }
         }
     }
 }

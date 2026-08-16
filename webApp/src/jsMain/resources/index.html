@@ -9,6 +9,11 @@
     <title>Sarqyt App — спаси еду рядом с тобой</title>
     <meta name="description" content="Sarqyt App — сюрприз-боксы из кафе, пекарен и ресторанов Казахстана со скидкой до 70%. Забери вкусную еду, которая иначе оказалась бы в мусорке.">
     <meta name="theme-color" content="#07100D">
+    <!-- Знак бренда во вкладке и закладках. SVG, а не .ico: один файл
+         остаётся резким и в 16px во вкладке, и в 180px на плитке. -->
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="apple-touch-icon" href="favicon.svg">
+    <link rel="mask-icon" href="favicon.svg" color="#5F9774">
     <meta property="og:title" content="Sarqyt App — спаси еду рядом с тобой">
     <meta property="og:description" content="Сюрприз-боксы из кафе и пекарен со скидкой до 70%.">
     <meta property="og:type" content="website">
@@ -20,6 +25,34 @@
         html[data-theme="dark"] body { background: #07100D; }
         html[data-theme="light"] body { background: #F6F9F7; }
         body { margin: 0; }
+
+        /* Бегунок ползунка на партнёрском сайте.
+           Здесь, а не в стилях Compose: вендорные псевдоэлементы вставляются
+           через insertRule и роняют исключением тот браузер, который их не
+           знает, — а вместе с ним и всю отрисовку страницы. В <style>
+           непонятое правило просто игнорируется. */
+        .sq-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 26px; height: 26px;
+            border-radius: 50%;
+            background: linear-gradient(140deg, #6EE7B7, #10B981);
+            border: 3px solid var(--sq-bg, #07100D);
+            box-shadow: 0 6px 16px -6px rgba(16, 185, 129, .9);
+            cursor: pointer;
+        }
+        /* У input[type=search] Chrome рисует свой крестик — рядом с нашим
+           получалось два. Псевдоэлемент вендорный, поэтому он здесь, а не
+           в стилях Compose: insertRule роняет им браузер, который его не знает. */
+        input[type="search"]::-webkit-search-cancel-button,
+        input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+
+        .sq-slider::-moz-range-thumb {
+            width: 20px; height: 20px;
+            border-radius: 50%;
+            background: #34D399;
+            border: 3px solid var(--sq-bg, #07100D);
+            cursor: pointer;
+        }
     </style>
 </head>
 <body>

@@ -8,6 +8,9 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.web.i18n.L
+import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
 import com.sarqyt.web.partner.PS
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.attributes.InputType
@@ -20,12 +23,17 @@ import org.jetbrains.compose.web.dom.Section
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 
-private val FILTERS = listOf<Pair<String, OrderStatus?>>(
-    "Все" to null,
-    OrderStatus.ACTIVE.label to OrderStatus.ACTIVE,
-    OrderStatus.PICKED_UP.label to OrderStatus.PICKED_UP,
-    OrderStatus.NO_SHOW.label to OrderStatus.NO_SHOW,
-    OrderStatus.CANCELLED.label to OrderStatus.CANCELLED,
+/**
+ * Фильтры по статусу. Список собирается на каждую отрисовку, а не лежит
+ * в top-level `val`: у константы подписи застыли бы на языке, который был
+ * выбран в момент загрузки скрипта.
+ */
+private val FILTER_STATUSES = listOf(
+    null,
+    OrderStatus.ACTIVE,
+    OrderStatus.PICKED_UP,
+    OrderStatus.NO_SHOW,
+    OrderStatus.CANCELLED,
 )
 
 /**
@@ -41,46 +49,67 @@ private val FILTERS = listOf<Pair<String, OrderStatus?>>(
 @Composable
 fun AdminOrdersScreen(store: AdminStore) {
     Section {
-        H1({ classes(PS.h1) }) { Text("Заказы") }
+        H1({ classes(PS.h1) }) { Text(t("Заказы", "Тапсырыстар", "Orders")) }
         P({ classes(PS.sub) }) {
-            Text("Поиск по номеру заказа, коду выдачи, заведению и телефону покупателя.")
+            Text(
+                t(
+                    "Поиск по номеру заказа, коду выдачи, заведению и телефону покупателя.",
+                    "Тапсырыс нөмірі, беру коды, мекеме және сатып алушының телефоны бойынша іздеу.",
+                    "Search by order number, pickup code, venue and customer phone.",
+                ),
+            )
         }
 
         Div({ classes(AS.toolbar) }) {
             Input(InputType.Search) {
                 classes(AS.search)
-                attr("placeholder", "SQ-… , 4821, «Каф…», +7700…")
-                attr("aria-label", "Поиск по заказам")
+                attr("placeholder", t("SQ-… , 4821, «Каф…», +7700…", "SQ-… , 4821, «Каф…», +7700…", "SQ-… , 4821, “Caf…”, +7700…"))
+                attr("aria-label", t("Поиск по заказам", "Тапсырыстардан іздеу", "Search orders"))
                 value(store.orderQuery)
                 onInput { store.setOrderQuery(it.value) }
             }
             Button({
                 classes(PS.btn, PS.btnGhost)
                 onClick { store.loadOrders() }
-            }) { Text("Обновить") }
+            }) { Text(t("Обновить", "Жаңарту", "Refresh")) }
         }
 
         Div({ classes(PS.chips) }) {
-            FILTERS.forEach { (title, status) ->
+            FILTER_STATUSES.forEach { status ->
                 Button({
                     if (status == store.orderStatus) classes(PS.chip, PS.chipOn) else classes(PS.chip)
                     style { property("height", "40px"); property("font-size", "13.5px") }
                     onClick { store.setOrderStatus(status) }
-                }) { Text(title) }
+                }) { Text(status?.title() ?: t("Все", "Барлығы", "All")) }
             }
         }
 
         P({ classes(PS.sub); style { property("margin-top", "14px") } }) {
             val shown = store.orders.size
             Text(
-                if (shown < store.ordersTotal) "Показано $shown из ${store.ordersTotal} — уточните поиск"
-                else "Найдено: ${store.ordersTotal}",
+                if (shown < store.ordersTotal) t(
+                    "Показано $shown из ${store.ordersTotal} — уточните поиск",
+                    "${store.ordersTotal} ішінен $shown көрсетілді — іздеуді нақтылаңыз",
+                    "Showing $shown of ${store.ordersTotal} — narrow the search",
+                ) else t(
+                    "Найдено: ${store.ordersTotal}",
+                    "Табылды: ${store.ordersTotal}",
+                    "Found: ${store.ordersTotal}",
+                ),
             )
         }
 
         Div({ classes(AS.rows); style { property("margin-top", "10px") } }) {
             if (store.orders.isEmpty()) {
-                Div({ classes(PS.emptyState) }) { Text("Заказов по этому фильтру нет.") }
+                Div({ classes(PS.emptyState) }) {
+                    Text(
+                        t(
+                            "Заказов по этому фильтру нет.",
+                            "Бұл сүзгі бойынша тапсырыс жоқ.",
+                            "No orders match this filter.",
+                        ),
+                    )
+                }
             } else {
                 store.orders.forEach { OrderCard(store, it) }
             }
@@ -97,7 +126,7 @@ private fun OrderCard(store: AdminStore, order: AdminOrderDto) {
             Div({ classes(PS.rowTitle) }) {
                 Text(order.id)
                 Span({ classes(AS.mono); style { property("margin-left", "10px"); property("opacity", ".7") } }) {
-                    Text("код ${order.pickupCode}")
+                    Text(t("код ${order.pickupCode}", "коды ${order.pickupCode}", "code ${order.pickupCode}"))
                 }
             }
             Div({ classes(PS.rowSub) }) {
@@ -109,12 +138,20 @@ private fun OrderCard(store: AdminStore, order: AdminOrderDto) {
                 // с ожиданием: у нормального заказа это всегда SUCCESS,
                 // и повторять это в каждой строке — только шум.
                 if (order.paymentStatus != null && order.paymentStatus != PaymentStatus.SUCCESS) {
-                    Span({ classes(AS.warn) }) { Text(" · платёж: ${order.paymentStatus}") }
+                    Span({ classes(AS.warn) }) {
+                        Text(
+                            " · " + t(
+                                "платёж: ${order.paymentStatus}",
+                                "төлем: ${order.paymentStatus}",
+                                "payment: ${order.paymentStatus}",
+                            ),
+                        )
+                    }
                 }
             }
         }
 
-        Span({ classes(PS.tag, statusClass(order.status)) }) { Text(order.status.label) }
+        Span({ classes(PS.tag, statusClass(order.status)) }) { Text(order.status.title()) }
         Span({ style { property("font-weight", "800") } }) { Text(order.pricePaid.tenge()) }
 
         if (order.status == OrderStatus.ACTIVE) {
@@ -125,18 +162,18 @@ private fun OrderCard(store: AdminStore, order: AdminOrderDto) {
                         confirming = false
                         store.cancelOrder(order.id)
                     }
-                }) { Text("Точно отменить") }
+                }) { Text(t("Точно отменить", "Иә, жою", "Yes, cancel it")) }
                 Button({
                     classes(PS.btn, PS.btnGhost)
                     onClick { confirming = false }
-                }) { Text("Нет") }
+                }) { Text(t("Нет", "Жоқ", "No")) }
             } else {
                 // Отмена возвращает бокс на витрину и помечает платёж
                 // к возврату — действие с деньгами, поэтому в два касания.
                 Button({
                     classes(PS.btn)
                     onClick { confirming = true }
-                }) { Text("Отменить") }
+                }) { Text(t("Отменить", "Жою", "Cancel")) }
             }
         }
     }
@@ -154,7 +191,14 @@ private fun statusClass(status: OrderStatus): String = when (status) {
  * Сервер отдаёт UTC, а смотрят панель из Астаны и из отпуска: перевод
  * в часовой пояс браузера делает сам движок, ему виднее.
  */
-internal fun humanTime(iso: String): String = runCatching {
-    js("new Date(iso).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})")
+internal fun humanTime(iso: String): String = formatTime(iso, L.current.code)
+
+/**
+ * Локаль приходит параметром, а не берётся внутри из [L]: вставка `js(...)`
+ * видит только имена аргументов функции, у локальных значений компилятор
+ * имена не гарантирует.
+ */
+private fun formatTime(iso: String, locale: String): String = runCatching {
+    js("new Date(iso).toLocaleString(locale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})")
         as String
 }.getOrDefault(iso)

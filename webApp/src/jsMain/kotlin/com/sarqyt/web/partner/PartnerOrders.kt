@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
@@ -16,12 +18,13 @@ import org.jetbrains.compose.web.dom.Section
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 
-private val FILTERS = listOf<Pair<String, OrderStatus?>>(
-    "Все" to null,
-    OrderStatus.ACTIVE.label to OrderStatus.ACTIVE,
-    OrderStatus.PICKED_UP.label to OrderStatus.PICKED_UP,
-    OrderStatus.NO_SHOW.label to OrderStatus.NO_SHOW,
-    OrderStatus.CANCELLED.label to OrderStatus.CANCELLED,
+/** Фильтры собираются при отрисовке — их подписи зависят от языка. */
+private fun filters(): List<Pair<String, OrderStatus?>> = listOf(
+    t("Все", "Барлығы", "All") to null,
+    OrderStatus.ACTIVE.title() to OrderStatus.ACTIVE,
+    OrderStatus.PICKED_UP.title() to OrderStatus.PICKED_UP,
+    OrderStatus.NO_SHOW.title() to OrderStatus.NO_SHOW,
+    OrderStatus.CANCELLED.title() to OrderStatus.CANCELLED,
 )
 
 @Composable
@@ -30,11 +33,11 @@ fun OrdersScreen(store: PartnerStore) {
     val list = store.orders.filter { filter == null || it.status == filter }
 
     Section {
-        H1({ classes(PS.h1) }) { Text("Заказы") }
-        P({ classes(PS.sub) }) { Text("Вся история по вашему заведению") }
+        H1({ classes(PS.h1) }) { Text(t("Заказы", "Тапсырыстар", "Orders")) }
+        P({ classes(PS.sub) }) { Text(t("Вся история по вашему заведению", "Мекемеңіз бойынша толық тарих", "Full history for your venue")) }
 
         Div({ classes(PS.chips); style { property("margin-top", "20px") } }) {
-            FILTERS.forEach { (title, status) ->
+            filters().forEach { (title, status) ->
                 Button({
                     if (status == filter) classes(PS.chip, PS.chipOn) else classes(PS.chip)
                     style { property("height", "40px"); property("font-size", "13.5px") }
@@ -48,7 +51,9 @@ fun OrdersScreen(store: PartnerStore) {
 
         Div({ classes(PS.list, PS.sectionGap) }) {
             if (list.isEmpty()) {
-                Div({ classes(PS.emptyState) }) { Text("В этой выборке заказов нет.") }
+                Div({ classes(PS.emptyState) }) {
+                    Text(t("В этой выборке заказов нет.", "Бұл сүзгіде тапсырыс жоқ.", "No orders in this filter."))
+                }
             } else {
                 list.forEach { OrderRow(store, it) }
             }
@@ -67,37 +72,62 @@ fun PayoutsScreen(store: PartnerStore) {
     }
     // Суммы считает сервер — клиенту нельзя доверять расчёт денег.
     val summary = store.payouts
-    val commissionPct = store.merchant?.commissionPct ?: 25
+    val fee = store.serviceFee
     val gross = summary?.gross ?: 0
     val commission = summary?.commission ?: 0
 
     Section {
-        H1({ classes(PS.h1) }) { Text("Выплаты") }
-        P({ classes(PS.sub) }) { Text("Раз в неделю, по понедельникам, на счёт заведения") }
+        H1({ classes(PS.h1) }) { Text(t("Выплаты", "Төлемдер", "Payouts")) }
+        P({ classes(PS.sub) }) {
+            Text(
+                t(
+                    "Раз в неделю, по понедельникам, на счёт заведения",
+                    "Аптасына бір рет, дүйсенбіде, мекеме шотына",
+                    "Weekly, on Mondays, to your venue’s account",
+                ),
+            )
+        }
 
         Div({ classes(PS.sectionGap, PS.stats) }) {
-            StatCard(gross.tenge(), "продано всего")
-            StatCard("−${commission.tenge()}", "комиссия Sarqyt App $commissionPct%")
-            StatCard((summary?.net ?: 0).tenge(), "к перечислению")
-            StatCard((summary?.closedOrders ?: closed.size).toString(), "закрытых боксов")
+            StatCard(gross.tenge(), t("оплачено покупателями", "сатып алушылар төледі", "paid by buyers"))
+            StatCard(
+                "−${commission.tenge()}",
+                t(
+                    "сервисный сбор, ${fee.tenge()} с бокса",
+                    "сервистік алым, бокске ${fee.tenge()}",
+                    "service fee, ${fee.tenge()} per box",
+                ),
+            )
+            StatCard((summary?.net ?: 0).tenge(), t("к перечислению", "аударуға", "to be transferred"))
+            StatCard((summary?.closedOrders ?: closed.size).toString(), t("закрытых боксов", "жабылған бокс", "closed boxes"))
         }
 
         Div({ classes(PS.card, PS.sectionGap) }) {
-            H2({ classes(PS.h2) }) { Text("Как считается") }
+            H2({ classes(PS.h2) }) { Text(t("Как считается", "Қалай есептеледі", "How it adds up")) }
             P({ classes(PS.sub) }) {
                 Text(
-                    "В сумму попадают выданные боксы и неявки — если гость оплатил и не пришёл, " +
-                        "деньги остаются у заведения: еда была собрана и всё равно списана. " +
-                        "Отменённые заказы возвращаются гостю и в выплату не входят.",
+                    t(
+                        "В сумму попадают выданные боксы и неявки — если гость оплатил и не пришёл, " +
+                            "деньги остаются у заведения: еда была собрана и всё равно списана. " +
+                            "Отменённые заказы возвращаются гостю и в выплату не входят.",
+                        "Сомаға берілген бокстар мен келмеген жағдайлар кіреді — қонақ төлеп келмесе, " +
+                            "ақша мекемеде қалады: тағам жиналған және бәрібір есептен шығарылған. " +
+                            "Жойылған тапсырыстар қонаққа қайтарылады және төлемге кірмейді.",
+                        "The total includes boxes handed over and no-shows — if a guest paid and never came, " +
+                            "the money stays with the venue: the food was packed and written off anyway. " +
+                            "Cancelled orders are refunded to the guest and are not part of the payout.",
+                    ),
                 )
             }
         }
 
         Div({ classes(PS.sectionGap) }) {
-            H2({ classes(PS.h2) }) { Text("Закрытые боксы") }
+            H2({ classes(PS.h2) }) { Text(t("Закрытые боксы", "Жабылған бокстар", "Closed boxes")) }
             Div({ classes(PS.list); style { property("margin-top", "14px") } }) {
                 if (closed.isEmpty()) {
-                    Div({ classes(PS.emptyState) }) { Text("Пока ни одного закрытого бокса.") }
+                    Div({ classes(PS.emptyState) }) {
+                        Text(t("Пока ни одного закрытого бокса.", "Әзірге жабылған бокс жоқ.", "No closed boxes yet."))
+                    }
                 } else {
                     closed.forEach { o ->
                         Div({ classes(PS.row) }) {
@@ -108,10 +138,10 @@ fun PayoutsScreen(store: PartnerStore) {
                                 }
                             }
                             Span({ classes(PS.tag, if (o.status == OrderStatus.PICKED_UP) PS.tagDone else PS.tagActive) }) {
-                                Text(o.status.label)
+                                Text(o.status.title())
                             }
                             Span({ style { property("font-weight", "800") } }) {
-                                Text((o.pricePaid - o.pricePaid * commissionPct / 100).tenge())
+                                Text((o.pricePaid - fee).coerceAtLeast(0).tenge())
                             }
                         }
                     }

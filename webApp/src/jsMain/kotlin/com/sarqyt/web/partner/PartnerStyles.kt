@@ -228,6 +228,26 @@ object PS : StyleSheet() {
         property("transition", "opacity .18s ${Tok.ease}")
     }
 
+    /**
+     * QR выдачи. Белая подложка обязательна в любой теме: тёмный фон под
+     * кодом сканируется хуже, а этот код ещё и печатают.
+     */
+    val qrBox by style {
+        property("margin-top", "18px")
+        property("width", "min(260px, 70vw)")
+        property("padding", "14px")
+        property("background", "#fff")
+        property("border-radius", "18px")
+        property("border", "1px solid ${Tok.line}")
+    }
+
+    val qrLink by style {
+        property("margin-top", "10px")
+        property("font-size", "12px")
+        property("color", Tok.textMuted)
+        property("word-break", "break-all")
+    }
+
     val note by style {
         property("margin", "14px 0 0")
         property("font-size", "13px")

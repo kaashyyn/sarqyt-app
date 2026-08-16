@@ -38,6 +38,9 @@ dependencies {
 
     implementation(libs.logback.classic)
 
+    // Кодировщик QR: сервер рисует код выдачи заведения в SVG (см. QrSvg.kt).
+    implementation(libs.zxing.core)
+
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.test.host)
 }

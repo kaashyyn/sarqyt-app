@@ -1,14 +1,11 @@
 package com.sarqyt.web
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.sarqyt.model.Listing
-import kotlinx.coroutines.delay
-import org.jetbrains.compose.web.dom.A
+import com.sarqyt.model.ListingKind
+import com.sarqyt.web.i18n.cityTitle
+import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
 import org.jetbrains.compose.web.dom.Article
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
@@ -24,19 +21,20 @@ import org.jetbrains.compose.web.dom.Text
  * @param fullWidth в сетке карточка тянется по колонке, в ленте — фиксированная
  */
 @Composable
-fun VenueCard(v: Listing, state: AppState, fullWidth: Boolean = false) {
+fun VenueCard(
+    v: Listing,
+    state: AppState,
+    fullWidth: Boolean = false,
+    /**
+     * Карточка из другого города — в выдаче поиска. Класть такое в корзину
+     * нельзя: бокс забирают самовывозом, и человек, оформивший его из
+     * Алматы, поедет за ним в Астану. Вместо кнопки «Забрать» предлагаем
+     * переключить город.
+     */
+    elsewhere: Boolean = false,
+) {
     val key = v.id.toString()
     val fav = state.isFavourite(key)
-    var added by remember { mutableStateOf(false) }
-
-    // Состояние «В корзине» держится полторы секунды и возвращается обратно.
-    LaunchedEffect(added) {
-        if (added) {
-            delay(1400)
-            added = false
-        }
-    }
-
     Article({
         classes(S.card)
         if (fullWidth) style { property("width", "auto"); property("flex", "initial") }
@@ -50,7 +48,13 @@ fun VenueCard(v: Listing, state: AppState, fullWidth: Boolean = false) {
 
             Span({ classes(S.chip, S.chipOff) }) { Text("−${v.discountPercent}%") }
             Span({ if (v.bagsLeft <= 2) classes(S.chip, S.chipLast) else classes(S.chip, S.chipLeft) }) {
-                Text(if (v.bagsLeft <= 2) "Последние ${v.bagsLeft}" else "Осталось ${v.bagsLeft}")
+                Text(
+                    if (v.bagsLeft <= 2) {
+                        t("Последние ${v.bagsLeft}", "Соңғы ${v.bagsLeft}", "Last ${v.bagsLeft}")
+                    } else {
+                        t("Осталось ${v.bagsLeft}", "${v.bagsLeft} қалды", "${v.bagsLeft} left")
+                    },
+                )
             }
             Span({ classes(S.chip, S.chipTime) }) {
                 Icon(Ic.clock())
@@ -58,14 +62,14 @@ fun VenueCard(v: Listing, state: AppState, fullWidth: Boolean = false) {
             }
             Button({
                 if (fav) classes(S.fav, S.favOn) else classes(S.fav)
-                attr("aria-label", "В избранное")
+                attr("aria-label", t("В избранное", "Таңдаулыға", "Add to favourites"))
                 attr("aria-pressed", fav.toString())
                 onClick { state.toggleFavourite(key) }
             }) { Icon(Ic.heart()) }
         }
 
         Div({ classes(S.cardBody) }) {
-            H3({ classes(S.cardTitle) }) { Text(v.name) }
+            H3({ classes(S.cardTitle) }) { Text(v.headline) }
 
             Div({ classes(S.cardMeta) }) {
                 Span({ classes(S.rating) }) {
@@ -73,35 +77,76 @@ fun VenueCard(v: Listing, state: AppState, fullWidth: Boolean = false) {
                     Text(v.rating.toDouble().oneDecimal())
                 }
                 MetaDot()
-                Span { Text(categoryName(v.category)) }
+                Span { Text(v.category.title()) }
             }
 
-            Div({ classes(S.cardMeta) }) { Text(v.address) }
+            Div({ classes(S.cardMeta) }) {
+                if (elsewhere) {
+                    Text(cityName(v.city))
+                    MetaDot()
+                }
+                // У позиции заголовок занят её названием — заведение
+                // переезжает в строку адреса, иначе его негде увидеть.
+                if (v.kind == ListingKind.ITEM) {
+                    Text(v.name)
+                    MetaDot()
+                }
+                Text(v.address)
+            }
 
             Div({ classes(S.cardFoot) }) {
                 Span({ classes(S.price) }) {
                     Span({ classes(S.priceNow) }) { Text(v.price.tenge()) }
                     Span({ classes(S.priceOld) }) { Text(v.oldPrice.tenge()) }
                 }
-                // Оформить заказ можно только в приложении: оплата и резерв
-                // бокса идут через него, а сайт — витрина.
-                A(PLAY_URL, {
-                    classes(S.btnTake)
-                    attr("target", "_blank")
-                    attr("rel", "noopener")
-                    onClick {
-                        state.cart++
-                        added = true
+                // Раньше кнопка вела в Google Play: заказать с сайта было
+                // нельзя, и «Забрать» означало «скачайте приложение».
+                // Теперь бокс кладётся в корзину и оплачивается здесь же.
+                val inCart = state.cart.qtyOf(v.id)
+
+                when {
+                    // Название города со стрелкой, без предлога: «в Астана»
+                    // и «в Қарағанды» правильно не просклонять, а выдумывать
+                    // формы под каждый город — не наша задача.
+                    elsewhere -> Button({
+                        classes(S.btnTake)
+                        attr("aria-label", t("Переключиться на город ${cityName(v.city)}", "${cityName(v.city)} қаласына ауысу", "Switch to ${cityName(v.city)}"))
+                        onClick { state.selectCity(v.city) }
+                    }) {
+                        Text(cityName(v.city))
+                        Icon(Ic.arrowRight(14))
                     }
-                }) {
-                    if (added) {
-                        Icon(Ic.check(14))
-                        Text("В приложении")
-                    } else {
-                        Text("Забрать")
+
+                    v.soldOut -> Button({ classes(S.btnTake); attr("disabled", "") }) { Text(t("Разобрали", "Бітті", "Sold out")) }
+
+                    // Бокс уже в корзине — вместо кнопки счётчик: добавить
+                    // ещё и убрать лишнее можно не уходя с витрины.
+                    inCart > 0 -> Div({ classes(S.stepper) }) {
+                        Button({
+                            classes(S.stepBtn)
+                            attr("aria-label", t("Убрать один", "Біреуін алып тастау", "Remove one"))
+                            onClick { state.cart.setQty(v.id, inCart - 1) }
+                        }) { Text("−") }
+
+                        Span({ classes(S.stepNum) }) { Text(inCart.toString()) }
+
+                        Button({
+                            classes(S.stepBtn)
+                            attr("aria-label", t("Добавить ещё", "Тағы қосу", "Add one more"))
+                            if (inCart >= v.bagsLeft) attr("disabled", "")
+                            onClick { state.cart.add(v) }
+                        }) { Text("+") }
                     }
+
+                    else -> Button({
+                        classes(S.btnTake)
+                        onClick { state.cart.add(v) }
+                    }) { Text(t("Забрать", "Алу", "Take it")) }
                 }
             }
         }
     }
 }
+
+/** Человеческое имя города по идентификатору из каталога. */
+private fun cityName(id: String): String = cityTitle(id)

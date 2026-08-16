@@ -137,10 +137,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     // ── Auth ──────────────────────────────────────────────
 
     /** Шаг 1: запрос SMS-кода. Пароля больше нет — он никуда не уходил. */
-    fun requestCode(phone: String) {
+    fun requestCode(email: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isAuthLoading = true, errorMessage = null) }
-            runCatching { api.requestCode(phone) }
+            runCatching { api.requestCode(email) }
                 .onSuccess { dev ->
                     _uiState.update {
                         it.copy(isAuthLoading = false, codeSent = true, devCode = dev)
@@ -151,10 +151,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     }
 
     /** Шаг 2: проверка кода. Новый пользователь уходит в онбординг. */
-    fun verifyCode(phone: String, code: String) {
+    fun verifyCode(email: String, code: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isAuthLoading = true, errorMessage = null) }
-            runCatching { api.verify(phone, code) }
+            runCatching { api.verify(email, code) }
                 .onSuccess { auth ->
                     token = auth.token
                     _uiState.update {

@@ -52,11 +52,18 @@ class AdminPaths(slug: String) {
     val orders: String = "$root/orders"
     val merchants: String = "$root/merchants"
     val listings: String = "$root/listings"
+    /** Заявки заведений на подключение: их рассматривает человек. */
+    val applications: String = "$root/applications"
+
+    fun approveApplication(id: String) = "$applications/$id/approve"
+    fun rejectApplication(id: String) = "$applications/$id/reject"
 
     fun unban(ip: String) = "$bans/$ip"
     fun cancelOrder(id: String) = "$orders/$id/cancel"
     fun merchantActive(id: String) = "$merchants/$id/active"
     fun merchantCode(id: String) = "$merchants/$id/code"
+    fun merchantOwnerPhone(id: String) = "$merchants/$id/owner-phone"
+    fun merchantOwnerEmail(id: String) = "$merchants/$id/owner-email"
     fun listing(id: Long) = "$listings/$id"
 }
 
@@ -158,9 +165,37 @@ data class BusinessStats(
     val paymentsStuck: Int,
 )
 
-/** Уровни: `info`, `warn`, `crit`. Сортируются по убыванию тяжести. */
+/**
+ * Уровни: `info`, `warn`, `crit`. Сортируются по убыванию тяжести.
+ *
+ * [code] и [value] нужны панели, чтобы написать тревогу на своём языке:
+ * сервер один на всех и не знает, кто смотрит. [title] и [detail] при этом
+ * остаются — они и запасной вариант для незнакомого кода, и то, что видно
+ * в сыром ответе API, когда панель под рукой не открыть.
+ */
 @Serializable
-data class AdminAlert(val level: String, val title: String, val detail: String)
+data class AdminAlert(
+    val level: String,
+    val title: String,
+    val detail: String,
+    val code: String = AlertCode.UNKNOWN,
+    /** Число из тревоги: сколько ошибок, попыток, мегабайт. */
+    val value: Int = 0,
+    /** Второе число — пока только «сколько из скольких» у памяти. */
+    val limit: Int = 0,
+)
+
+object AlertCode {
+    const val DB_DOWN = "DB_DOWN"
+    const val SERVER_ERRORS = "SERVER_ERRORS"
+    const val ADMIN_BRUTEFORCE = "ADMIN_BRUTEFORCE"
+    const val RATE_LIMITED = "RATE_LIMITED"
+    const val PAYMENTS_STUCK = "PAYMENTS_STUCK"
+    const val HEAP_HIGH = "HEAP_HIGH"
+    const val DB_SLOW = "DB_SLOW"
+    const val DEMO_MODE = "DEMO_MODE"
+    const val UNKNOWN = "UNKNOWN"
+}
 
 // ── Безопасность ─────────────────────────────────────────────
 
@@ -268,7 +303,13 @@ data class AdminMerchantDto(
     val address: String,
     val category: Category,
     val active: Boolean,
-    val commissionPct: Int,
+    /**
+     * Телефон владельца: по нему он входит в кабинет кодом из Telegram.
+     * Пусто — вход только по коду заведения.
+     */
+    val ownerPhone: String = "",
+    /** Сервисный сбор с покупателя за бокс, ₸. */
+    val serviceFee: Int,
     val listingsActive: Int,
     val bagsLeft: Int,
     val ordersTotal: Int,
@@ -281,8 +322,84 @@ data class AdminMerchantDto(
 data class MerchantActiveRequest(val active: Boolean)
 
 /**
+ * Привязка телефона владельца. Пустая строка отвязывает: тогда в кабинет
+ * пускает только код заведения.
+ */
+@Serializable
+data class MerchantOwnerPhoneRequest(val phone: String)
+
+/** Привязка почты владельца: по ней приходит код входа в кабинет. */
+@Serializable
+data class MerchantOwnerEmailRequest(val email: String)
+
+/**
  * Новый код входа в кабинет. Показывается ровно один раз: в базе лежит
  * только HMAC, восстановить код потом неоткуда.
  */
 @Serializable
 data class MerchantCodeResponse(val code: String)
+
+// ── Заявки на подключение ────────────────────────────────────
+
+@Serializable
+data class AdminApplicationsResponse(val applications: List<AdminApplicationDto>)
+
+/**
+ * Заявка кафе в том виде, в каком её читает менеджер.
+ *
+ * Телефон маскирован, как и везде в панели: она открыта на телефоне
+ * посреди зала, а полный номер нужен только серверу — это он привяжет
+ * его к заведению при одобрении.
+ */
+@Serializable
+data class AdminApplicationDto(
+    val id: String,
+    val name: String,
+    val categories: List<Category>,
+    val city: String,
+    val address: String,
+    val contactName: String,
+    val phone: String,
+    val bin: String,
+    val comment: String,
+    val status: ApplicationStatus,
+    val createdAt: String,
+    /** Заведение, созданное по этой заявке. Пусто — ещё не одобрена. */
+    val merchantId: String = "",
+)
+
+/**
+ * Одобрение заявки: из неё создаётся заведение.
+ *
+ * Координаты приходят от менеджера, а не из заявки: кафе указывает адрес
+ * словами, а на карте бокс должен стоять там, где он есть. Без точки на
+ * карте заведение не найдут ни в приложении, ни ногами.
+ */
+@Serializable
+data class ApproveApplicationRequest(
+    val lat: Double,
+    val lng: Double,
+    /** Основная категория. Пусто — берётся первая из заявки. */
+    val category: Category? = null,
+    val imageUrl: String = "",
+    val serviceFee: Int = DEFAULT_SERVICE_FEE,
+)
+
+/**
+ * Результат одобрения.
+ *
+ * [loginCode] показывается один раз — это код планшета на кассе. Владельцу
+ * его диктовать не обязательно: телефон из заявки уже привязан, и он
+ * входит на партнёрский сайт по коду, который приходит ему сам.
+ */
+@Serializable
+data class ApproveApplicationResponse(
+    val merchantId: String,
+    val loginCode: String,
+    val ownerPhone: String,
+    /**
+     * Есть ли канал доставки кода владельцу. false — Telegram не подключён,
+     * и код входа придётся продиктовать самим.
+     */
+    val ownerCanSignInHimself: Boolean,
+)

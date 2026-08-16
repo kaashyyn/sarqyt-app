@@ -1,98 +1,250 @@
 package com.sarqyt.ui.screen
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.platform.MapFocus
 import com.sarqyt.platform.PlatformMap
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
 
+/**
+ * Карта заведений.
+ *
+ * Три вещи, которых здесь не было и без которых картой не пользуются:
+ * камера встаёт по самим меткам (а не над Алматы при любом городе),
+ * снизу едет лента карточек, синхронная с метками, и видно, сколько
+ * боксов рядом. Карта без ленты заставляет угадывать, где ткнуть.
+ */
 @Composable
 fun MapScreen(
     listings: List<Listing>,
     onListingClick: (Listing) -> Unit
 ) {
-    var selectedListing by remember { mutableStateOf<Listing?>(null) }
+    // Пустые метки на карте — только повод для недоумения: бокс кончился,
+    // а точка стоит. Показываем то, что действительно можно забрать.
+    val available = remember(listings) { listings.filter { !it.soldOut } }
+    var selected by remember(available) { mutableStateOf<Listing?>(null) }
+
+    // Камера пересчитывается только при смене набора меток: иначе она
+    // дёргала бы карту обратно каждый раз, когда человек её отодвинул.
+    val focus = remember(available) { MapFocus.of(available) }
+    val railState = rememberLazyListState()
+
+    val isDark = LocalDarkTheme.current
+    val surface = if (isDark) DarkCard else SlateCard
+    val onSurface = if (isDark) DarkText else SlateText
+    val muted = if (isDark) DarkTextMuted else SlateTextMuted
+
+    // Метку выбрали на карте — лента должна доехать до неё сама.
+    LaunchedEffect(selected) {
+        val index = available.indexOfFirst { it.id == selected?.id }
+        if (index >= 0) railState.animateScrollToItem(index)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         PlatformMap(
-            listings = listings,
-            onMarkerClick = { selectedListing = it },
+            listings = available,
+            focus = focus,
+            selected = selected,
+            onMarkerClick = { selected = it },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Quick view card for selected listing
-        selectedListing?.let { listing ->
-            QuickViewCard(
-                listing = listing,
-                onOpen = { onListingClick(listing) },
-                onClose = { selectedListing = null },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 104.dp)
+        NearbyCounter(
+            count = available.size,
+            surface = surface,
+            onSurface = onSurface,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+        )
+
+        if (available.isEmpty()) {
+            EmptyHint(
+                surface = surface,
+                onSurface = onSurface,
+                muted = muted,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp)
+            )
+        } else {
+            // Лента внизу: по ней видно все заведения сразу, а не только
+            // то, в чью метку удалось попасть пальцем.
+            LazyRow(
+                state = railState,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(available, key = { it.id }) { listing ->
+                    VenuePin(
+                        listing = listing,
+                        active = listing.id == selected?.id,
+                        surface = surface,
+                        onSurface = onSurface,
+                        muted = muted,
+                        onSelect = { selected = listing },
+                        onOpen = { onListingClick(listing) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Сколько боксов рядом — первое, что хочется знать, открыв карту. */
+@Composable
+private fun NearbyCounter(
+    count: Int,
+    surface: Color,
+    onSurface: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = surface.copy(alpha = 0.94f),
+        shadowElevation = 6.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.LocationOn,
+                contentDescription = null,
+                tint = SarqytGreen,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (count == 0) "Рядом пока пусто" else "$count ${venueWord(count)} рядом",
+                color = onSurface,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
 }
 
 @Composable
-private fun QuickViewCard(
-    listing: Listing,
-    onOpen: () -> Unit,
-    onClose: () -> Unit,
+private fun EmptyHint(
+    surface: Color,
+    onSurface: Color,
+    muted: Color,
     modifier: Modifier = Modifier
 ) {
-    // Экран единственный, где цвета были захардкожены светлыми: в тёмной
-    // теме поверх тёмной карты всплывала белая карточка со светлым текстом.
-    val isDark = LocalDarkTheme.current
-    val surface = if (isDark) DarkCard else SlateCard
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val leftFg = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)
-    val leftBg = if (isDark) Color(0xFF7F1D1D).copy(alpha = 0.35f) else Color(0xFFFEE2E2)
-    val priceFg = if (isDark) SarqytGreen else SarqytGreenDark
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
-        onClick = onOpen
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = surface.copy(alpha = 0.94f),
+        shadowElevation = 8.dp
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(listing.name, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = onSurface)
-                Text(listing.pickupTime, color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-            }
-            Column(horizontalAlignment = Alignment.End) {
+            Text("Сегодня боксов нет", color = onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Заведения выставляют их ближе к вечеру — загляните позже " +
+                    "или выберите другой город.",
+                color = muted,
+                fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+/**
+ * Карточка в ленте. Первый тап выбирает — карта едет к метке; второй
+ * открывает бокс. Иначе случайный тап уводил бы с карты, не показав,
+ * где это место.
+ */
+@Composable
+private fun VenuePin(
+    listing: Listing,
+    active: Boolean,
+    surface: Color,
+    onSurface: Color,
+    muted: Color,
+    onSelect: () -> Unit,
+    onOpen: () -> Unit
+) {
+    Card(
+        modifier = Modifier.width(232.dp).clickable { if (active) onOpen() else onSelect() },
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (active) 14.dp else 6.dp),
+        border = if (active) BorderStroke(2.dp, SarqytGreen) else null
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                listing.name,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+                color = onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                listing.address,
+                color = muted,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Ост: ${listing.bagsLeft}",
-                    color = leftFg,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(leftBg, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                    "${listing.price.formatTenge()} ₸",
+                    color = if (LocalDarkTheme.current) SarqytGreen else SarqytGreenDark,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp
                 )
-                Spacer(Modifier.height(4.dp))
-                Text("${listing.price.formatTenge()} ₸", color = priceFg, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    listing.pickupTime,
+                    color = muted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1
+                )
+            }
+            if (active) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Нажмите ещё раз, чтобы открыть",
+                    color = muted,
+                    fontSize = 11.sp
+                )
             }
         }
     }
 }
 
+/** «1 заведение», «3 заведения», «7 заведений». */
+private fun venueWord(count: Int): String {
+    val tens = count % 100
+    if (tens in 11..14) return "заведений"
+    return when (count % 10) {
+        1 -> "заведение"
+        2, 3, 4 -> "заведения"
+        else -> "заведений"
+    }
+}

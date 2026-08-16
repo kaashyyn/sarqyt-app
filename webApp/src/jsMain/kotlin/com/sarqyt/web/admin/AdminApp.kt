@@ -12,6 +12,8 @@ import com.sarqyt.web.Icon
 import com.sarqyt.web.Logo
 import com.sarqyt.web.S
 import com.sarqyt.web.WebConfig
+import com.sarqyt.web.i18n.L
+import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.partner.PS
 import kotlinx.browser.document
@@ -33,11 +35,25 @@ import org.w3c.dom.set
 /** Как часто панель сама перечитывает обзор. */
 private const val REFRESH_MS = 15_000L
 
-private enum class Tab(val title: String) {
-    OVERVIEW("Обзор"),
-    ORDERS("Заказы"),
-    MERCHANTS("Заведения"),
-    SECURITY("Безопасность"),
+private enum class Tab {
+    OVERVIEW,
+    ORDERS,
+    MERCHANTS,
+    APPLICATIONS,
+    SECURITY,
+}
+
+/**
+ * Название вкладки — функция, а не поле enum: поле вычислилось бы один раз
+ * при загрузке класса и осталось бы на языке, который был выбран тогда.
+ */
+@Composable
+private fun Tab.title(): String = when (this) {
+    Tab.OVERVIEW -> t("Обзор", "Шолу", "Overview")
+    Tab.ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
+    Tab.MERCHANTS -> t("Заведения", "Мекемелер", "Venues")
+    Tab.APPLICATIONS -> t("Заявки", "Өтінімдер", "Applications")
+    Tab.SECURITY -> t("Безопасность", "Қауіпсіздік", "Security")
 }
 
 /**
@@ -65,7 +81,10 @@ fun AdminApp(slug: String) {
         localStorage["sq.theme"] = theme
     }
 
-    LaunchedEffect(Unit) { document.title = "Админка · Sarqyt App" }
+    LaunchedEffect(L.current) {
+        L.apply()
+        document.title = t("Админка", "Әкімші панелі", "Admin") + " · Sarqyt App"
+    }
 
     // Обзор перечитывается сам, пока панель открыта: смысл её в том, чтобы
     // положить телефон рядом и видеть текущее состояние, а не жать F5.
@@ -82,6 +101,7 @@ fun AdminApp(slug: String) {
         when (tab) {
             Tab.ORDERS -> store.loadOrders()
             Tab.MERCHANTS -> store.loadMerchants()
+            Tab.APPLICATIONS -> store.loadApplications()
             else -> Unit
         }
     }
@@ -90,32 +110,47 @@ fun AdminApp(slug: String) {
 
         org.jetbrains.compose.web.dom.Header({ classes(PS.bar) }) {
             Div({ classes(PS.barIn) }) {
-                A(WebConfig.BASE_PATH, { attr("aria-label", "Sarqyt App — на витрину") }) {
-                    Logo(withSubtitle = false, gradientId = "sqAdmin")
+                A(WebConfig.BASE_PATH, {
+                    attr(
+                        "aria-label",
+                        t(
+                            "Sarqyt App — на витрину",
+                            "Sarqyt App — витринаға",
+                            "Sarqyt App — to the storefront",
+                        ),
+                    )
+                }) {
+                    Logo(withSubtitle = false)
                 }
-                Span({ classes(PS.badge) }) { Text("Админка") }
+                Span({ classes(PS.badge) }) { Text(t("Админка", "Әкімші панелі", "Admin")) }
                 Span({ classes(PS.spacer) })
 
                 if (store.authorized) {
                     store.updatedAt?.let { at ->
                         Span({ classes(AS.pulse) }) {
                             Span({ classes(AS.pulseDot) })
-                            Text("обновлено $at")
+                            Text(t("обновлено $at", "$at жаңартылды", "updated $at"))
                         }
                     }
                 }
 
                 Button({
                     classes(S.iconBtn)
-                    attr("aria-label", "Сменить тему")
+                    attr("aria-label", t("Сменить тему", "Тақырыпты ауыстыру", "Switch theme"))
                     onClick { theme = if (theme == "dark") "light" else "dark" }
                 }) { Icon(if (theme == "dark") Ic.moon() else Ic.sun()) }
+
+                Button({
+                    classes(PS.btn, PS.btnGhost)
+                    attr("aria-label", t("Сменить язык", "Тілді ауыстыру", "Change language"))
+                    onClick { L.next() }
+                }) { Text(L.current.label) }
 
                 if (store.authorized) {
                     Button({
                         classes(PS.btn, PS.btnGhost)
                         onClick { store.logout() }
-                    }) { Text("Выйти") }
+                    }) { Text(t("Выйти", "Шығу", "Sign out")) }
                 }
             }
         }
@@ -130,12 +165,27 @@ fun AdminApp(slug: String) {
                 Div({ classes(AS.alert, AS.alertCrit); style { property("margin-top", "18px") } }) {
                     Div({ classes(AS.alertDot) })
                     Div {
-                        Div({ classes(AS.alertTitle) }) { Text("Нет связи с сервером") }
+                        Div({ classes(AS.alertTitle) }) {
+                            Text(t("Нет связи с сервером", "Сервермен байланыс жоқ", "No connection to the server"))
+                        }
                         Div({ classes(AS.alertText) }) {
+                            val at = store.updatedAt
                             Text(
-                                "Показаны последние полученные данные" +
-                                    (store.updatedAt?.let { " (на $it)" } ?: "") +
-                                    ". Панель продолжает пробовать переподключиться.",
+                                if (at != null) t(
+                                    "Показаны последние полученные данные (на $at). " +
+                                        "Панель продолжает пробовать переподключиться.",
+                                    "Соңғы алынған деректер көрсетілген ($at). " +
+                                        "Панель қайта қосылуды жалғастыруда.",
+                                    "Showing the last data received (as of $at). " +
+                                        "The panel keeps trying to reconnect.",
+                                ) else t(
+                                    "Показаны последние полученные данные. " +
+                                        "Панель продолжает пробовать переподключиться.",
+                                    "Соңғы алынған деректер көрсетілген. " +
+                                        "Панель қайта қосылуды жалғастыруда.",
+                                    "Showing the last data received. " +
+                                        "The panel keeps trying to reconnect.",
+                                ),
                             )
                         }
                     }
@@ -143,15 +193,15 @@ fun AdminApp(slug: String) {
             }
 
             Div({ classes(PS.nav) }) {
-                Tab.entries.forEach { t ->
+                Tab.entries.forEach { entry ->
                     Button({
-                        if (t == tab) classes(PS.navBtn, PS.navBtnOn) else classes(PS.navBtn)
-                        onClick { tab = t }
+                        if (entry == tab) classes(PS.navBtn, PS.navBtnOn) else classes(PS.navBtn)
+                        onClick { tab = entry }
                     }) {
-                        Text(t.title)
+                        Text(entry.title())
                         // Счётчик тревог виден с любой вкладки: ради него
                         // панель и открывают.
-                        if (t == Tab.OVERVIEW) {
+                        if (entry == Tab.OVERVIEW) {
                             val serious = store.overview?.alerts?.count { it.level != "info" } ?: 0
                             if (serious > 0) Span({ classes(PS.navCount) }) { Text(serious.toString()) }
                         }
@@ -163,6 +213,7 @@ fun AdminApp(slug: String) {
                 Tab.OVERVIEW -> OverviewScreen(store)
                 Tab.ORDERS -> AdminOrdersScreen(store)
                 Tab.MERCHANTS -> MerchantsScreen(store)
+                Tab.APPLICATIONS -> ApplicationsScreen(store)
                 Tab.SECURITY -> SecurityScreen(store)
             }
         }
@@ -172,7 +223,7 @@ fun AdminApp(slug: String) {
             LaunchedEffect(message) {
                 // Код кабинета показывается один раз — его надо успеть списать,
                 // поэтому такой тост висит дольше обычного.
-                delay(if (message.contains("Код для")) 15_000 else 3_600)
+                delay(if (store.codeToast) 15_000 else 3_600)
                 if (store.toast == message) store.toast = null
             }
         }
@@ -190,17 +241,23 @@ private fun LoginScreen(store: AdminStore) {
             property("margin", "60px auto")
         }
     }) {
-        H1({ classes(PS.h1) }) { Text("Вход в админку") }
+        H1({ classes(PS.h1) }) { Text(t("Вход в админку", "Әкімші панеліне кіру", "Admin sign-in")) }
         P({ classes(PS.sub) }) {
-            Text("Пароль задаётся на сервере в ADMIN_PASSWORD — там же, где секретный адрес этой страницы.")
+            Text(
+                t(
+                    "Пароль задаётся на сервере в ADMIN_PASSWORD — там же, где секретный адрес этой страницы.",
+                    "Құпиясөз серверде ADMIN_PASSWORD-та беріледі — осы беттің құпия мекенжайы да сонда.",
+                    "The password is set on the server in ADMIN_PASSWORD — the same place as this page’s secret path.",
+                ),
+            )
         }
 
         Div({ style { property("margin-top", "24px") } }) {
-            Div({ classes(PS.label) }) { Text("Пароль") }
+            Div({ classes(PS.label) }) { Text(t("Пароль", "Құпиясөз", "Password")) }
             Input(InputType.Password) {
                 classes(PS.field)
                 attr("autocomplete", "current-password")
-                attr("aria-label", "Пароль администратора")
+                attr("aria-label", t("Пароль администратора", "Әкімші құпиясөзі", "Administrator password"))
                 value(password)
                 onInput { password = it.value }
                 onKeyDown { if (it.key == "Enter") store.login(password) }
@@ -220,10 +277,21 @@ private fun LoginScreen(store: AdminStore) {
             }
             if (store.loading || password.isBlank()) attr("disabled", "")
             onClick { store.login(password) }
-        }) { Text(if (store.loading) "Проверяем…" else "Войти") }
+        }) {
+            Text(
+                if (store.loading) t("Проверяем…", "Тексерудеміз…", "Checking…")
+                else t("Войти", "Кіру", "Sign in"),
+            )
+        }
 
         P({ classes(PS.sub); style { property("margin-top", "18px") } }) {
-            Text("Пять неудачных попыток в час с одного адреса — и вход закрывается до конца часа.")
+            Text(
+                t(
+                    "Пять неудачных попыток в час с одного адреса — и вход закрывается до конца часа.",
+                    "Бір мекенжайдан сағатына бес сәтсіз әрекет — кіру сағат соңына дейін жабылады.",
+                    "Five failed attempts an hour from one address and sign-in closes until the hour is out.",
+                ),
+            )
         }
     }
 }

@@ -1,11 +1,15 @@
 package com.sarqyt.server.routes
 
+import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminLoginRequest
 import com.sarqyt.api.AdminMerchantsResponse
+import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantActiveRequest
+import com.sarqyt.api.MerchantOwnerEmailRequest
+import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.OkResponse
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.model.OrderStatus
@@ -160,9 +164,39 @@ fun Route.adminRoutes(
             call.respond(OkResponse())
         }
 
+        patch("${paths.merchants}/{id}/owner-phone") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<MerchantOwnerPhoneRequest>()
+            admin.setMerchantOwnerPhone(id, body.phone)
+            call.respond(OkResponse())
+        }
+
+        patch("${paths.merchants}/{id}/owner-email") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<MerchantOwnerEmailRequest>()
+            admin.setMerchantOwnerEmail(id, body.email)
+            call.respond(OkResponse())
+        }
+
         post("${paths.merchants}/{id}/code") {
             val id = call.parameters["id"].orEmpty()
             call.respond(admin.reissueMerchantCode(id))
+        }
+
+        // ── Заявки на подключение ────────────────────────────
+
+        get(paths.applications) { call.respond(AdminApplicationsResponse(admin.applications())) }
+
+        post("${paths.applications}/{id}/approve") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<ApproveApplicationRequest>()
+            call.respond(admin.approveApplication(id, body))
+        }
+
+        post("${paths.applications}/{id}/reject") {
+            val id = call.parameters["id"].orEmpty()
+            admin.rejectApplication(id)
+            call.respond(OkResponse())
         }
 
         delete("${paths.listings}/{id}") {

@@ -15,11 +15,10 @@ import platform.MapKit.MKAnnotationView
 import platform.MapKit.MKCoordinateRegionMakeWithDistance
 import platform.MapKit.MKMapView
 import platform.MapKit.MKMapViewDelegateProtocol
+import platform.MapKit.MKMarkerAnnotationView
 import platform.MapKit.MKPointAnnotation
+import platform.UIKit.UIColor
 import platform.darwin.NSObject
-
-private const val ALMATY_LAT = 43.2566
-private const val ALMATY_LNG = 76.9430
 
 /**
  * MapKit вместо Google Maps: на iOS он не требует ключа API и уже установлен
@@ -29,6 +28,8 @@ private const val ALMATY_LNG = 76.9430
 @Composable
 actual fun PlatformMap(
     listings: List<Listing>,
+    focus: MapFocus,
+    selected: Listing?,
     onMarkerClick: (Listing) -> Unit,
     modifier: Modifier
 ) {
@@ -36,6 +37,7 @@ actual fun PlatformMap(
     // поэтому храним актуальную ссылку, а не копию первого колбэка.
     val currentOnMarkerClick by rememberUpdatedState(onMarkerClick)
     val currentListings by rememberUpdatedState(listings)
+    val currentSelected by rememberUpdatedState(selected)
 
     val delegate = remember {
         object : NSObject(), MKMapViewDelegateProtocol {
@@ -45,6 +47,21 @@ actual fun PlatformMap(
                 // Снимаем выделение, иначе повторный тап по той же метке не сработает.
                 didSelectAnnotationView.annotation?.let { mapView.deselectAnnotation(it, true) }
             }
+
+            /**
+             * Своя булавка вместо стандартной красной: зелёная — фирменная,
+             * выбранная — синяя, чтобы на десятке одинаковых меток было
+             * видно, о какой из них карточка внизу.
+             */
+            override fun mapView(mapView: MKMapView, viewForAnnotation: MKAnnotationProtocol): MKAnnotationView? {
+                val point = viewForAnnotation as? MKPointAnnotation ?: return null
+                val active = point.title != null && point.title == currentSelected?.name
+                val view = MKMarkerAnnotationView(annotation = point, reuseIdentifier = REUSE_ID)
+                view.markerTintColor = if (active) SELECTED_COLOR else BRAND_COLOR
+                view.displayPriority = 1000f
+                view.canShowCallout = true
+                return view
+            }
         }
     }
 
@@ -52,14 +69,7 @@ actual fun PlatformMap(
         factory = {
             MKMapView().apply {
                 setDelegate(delegate)
-                setRegion(
-                    MKCoordinateRegionMakeWithDistance(
-                        centerCoordinate = CLLocationCoordinate2DMake(ALMATY_LAT, ALMATY_LNG),
-                        latitudinalMeters = 12_000.0,
-                        longitudinalMeters = 12_000.0
-                    ),
-                    animated = false
-                )
+                setShowsCompass(false)
             }
         },
         modifier = modifier,
@@ -75,6 +85,27 @@ actual fun PlatformMap(
                     }
                 )
             }
+
+            // Камера: по выбранной метке, иначе — по всем сразу.
+            val center = selected?.let { CLLocationCoordinate2DMake(it.lat, it.lng) }
+                ?: CLLocationCoordinate2DMake(focus.lat, focus.lng)
+            val span = if (selected != null) SELECTED_SPAN else focus.spanMeters
+            mapView.setRegion(
+                MKCoordinateRegionMakeWithDistance(
+                    centerCoordinate = center,
+                    latitudinalMeters = span,
+                    longitudinalMeters = span,
+                ),
+                animated = true
+            )
         }
     )
 }
+
+private const val REUSE_ID = "sarqyt-venue"
+
+/** Насколько близко подводить выбранное заведение, метров. */
+private const val SELECTED_SPAN = 1_400.0
+
+private val BRAND_COLOR = UIColor.colorWithRed(0.063, green = 0.725, blue = 0.506, alpha = 1.0)
+private val SELECTED_COLOR = UIColor.colorWithRed(0.231, green = 0.510, blue = 0.965, alpha = 1.0)

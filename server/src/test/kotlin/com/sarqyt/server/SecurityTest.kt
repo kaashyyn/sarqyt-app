@@ -6,6 +6,7 @@ import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.security.constantTimeEquals
+import com.sarqyt.server.security.isTrustedProxy
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.numericCode
 import com.sarqyt.server.service.AuthService
@@ -228,13 +229,13 @@ class SecurityTest {
 
     @Test
     fun `код входа не возвращается в ответе по умолчанию`() {
-        assertNull(auth.requestCode("+77001112233"), "код входа не должен уходить вызывающему")
+        assertNull(auth.requestCode("guest@example.com"), "код входа не должен уходить вызывающему")
     }
 
     @Test
     fun `код входа возвращается только при явном разрешении`() {
         val dev = AuthService(config("SMS_CODE_IN_RESPONSE" to "true"))
-        val code = dev.requestCode("+77007778899")
+        val code = dev.requestCode("dev@example.com")
         assertEquals(6, code?.length)
     }
 
@@ -254,10 +255,53 @@ class SecurityTest {
         auth.deleteAccount("user-a")
         assertNull(auth.user("user-a"))
         assertFalse(auth.isSessionAlive("user", "user-a", Instant.now()))
-        val phone = transaction {
-            Users.selectAll().where { Users.id eq "user-a" }.first()[Users.phone]
+        val (email, phone) = transaction {
+            val row = Users.selectAll().where { Users.id eq "user-a" }.first()
+            row[Users.email] to row[Users.phone]
         }
         assertNotEquals("+77001112233", phone)
-        assertTrue(phone.startsWith("deleted:"))
+        assertTrue(phone!!.startsWith("deleted:"))
+        // Адрес затираем тоже: иначе удалённый аккаунт открывается обратно
+        // запросом кода на ту же почту.
+        assertTrue(email!!.startsWith("deleted:"))
+    }
+
+    // ── Доверие к X-Forwarded-For ────────────────────────────
+
+    @Test
+    fun `заголовку от постороннего адреса не верим`() {
+        // Лимиты и блок-лист считаются по IP из X-Forwarded-For. Раньше
+        // заголовку верили всегда: одна правка nginx на
+        // $proxy_add_x_forwarded_for — и любой обходил и лимиты, и баны
+        // одним заголовком.
+        assertTrue(isTrustedProxy("127.0.0.1"), "хостовый nginx")
+        assertTrue(isTrustedProxy("::1"))
+        assertTrue(isTrustedProxy("172.18.0.5"), "сеть докера: контейнер витрины")
+        assertTrue(isTrustedProxy("10.0.0.7"))
+        assertTrue(isTrustedProxy("192.168.1.10"))
+
+        assertFalse(isTrustedProxy("203.0.113.7"), "публичный адрес — не наш прокси")
+        assertFalse(isTrustedProxy("172.32.0.1"), "172.32 вне диапазона 172.16/12")
+        assertFalse(isTrustedProxy("8.8.8.8"))
+    }
+
+    // ── Подпись вебхука ──────────────────────────────────────
+
+    @Test
+    fun `метка времени входит в подписываемое значение`() {
+        // Без метки пара «тело + подпись» валидна вечно, и перехваченный
+        // однажды вебхук повторяется в любой момент.
+        val secret = "kaspi-secret"
+        val body = """{"paymentId":"p-1","status":"SUCCESS"}"""
+        val at = 1_700_000_000L
+
+        val signed = hmacSha256(secret, "$at.$body")
+        assertNotEquals(hmacSha256(secret, body), signed, "подпись без метки не должна совпадать")
+        assertNotEquals(
+            hmacSha256(secret, "${at + 1}.$body"),
+            signed,
+            "смена метки обязана менять подпись — иначе её подменят, не трогая подписи",
+        )
+        assertTrue(constantTimeEquals(hmacSha256(secret, "$at.$body"), signed))
     }
 }

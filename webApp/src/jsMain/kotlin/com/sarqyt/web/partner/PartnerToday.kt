@@ -9,6 +9,9 @@ import com.sarqyt.web.Ic
 import com.sarqyt.web.Icon
 import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.attributes.InputType
 import org.jetbrains.compose.web.dom.Button
@@ -33,31 +36,55 @@ fun TodayScreen(store: PartnerStore, onGoToBoxes: () -> Unit) {
     val waiting = store.waitingPickup
 
     Section {
-        H1({ classes(PS.h1) }) { Text("Смена ${humanDate(todayIso())}") }
+        H1({ classes(PS.h1) }) { Text(t("Смена ${humanDate(todayIso())}", "${humanDate(todayIso())} ауысымы", "${humanDate(todayIso())}’s shift")) }
         P({ classes(PS.sub) }) {
             Text(
-                if (waiting.isEmpty()) "Все заказы закрыты. Можно выставить боксы на завтра."
-                else "${waiting.size} ${plural(waiting.size, "заказ ждёт", "заказа ждут", "заказов ждут")} выдачи",
+                if (waiting.isEmpty()) {
+                    t(
+                        "Все заказы закрыты. Можно выставить боксы на завтра.",
+                        "Барлық тапсырыс жабылды. Ертеңге бокс қоюға болады.",
+                        "All orders are closed. You can publish boxes for tomorrow.",
+                    )
+                } else {
+                    val n = count(waiting.size, "заказ", "заказа", "заказов", "тапсырыс", "order", "orders")
+                    t("$n ждёт выдачи", "$n беруді күтуде", "$n waiting to be collected")
+                },
             )
         }
 
         Div({ classes(PS.sectionGap) }) { PickupBox(store) }
 
+        Div({ classes(PS.sectionGap) }) { PickupQrCard(store) }
+
         Div({ classes(PS.sectionGap, PS.stats) }) {
-            Stat(today.count { it.status == OrderStatus.PICKED_UP }.toString(), "выдано за сегодня")
-            Stat(waiting.size.toString(), "ждут выдачи")
-            Stat(store.gross(today).tenge(), "продано на сумму")
-            Stat(store.payout(today).tenge(), "к выплате вам")
+            Stat(today.count { it.status == OrderStatus.PICKED_UP }.toString(), t("выдано за сегодня", "бүгін берілді", "handed over today"))
+            Stat(waiting.size.toString(), t("ждут выдачи", "беруді күтуде", "waiting for pickup"))
+            Stat(store.gross(today).tenge(), t("продано на сумму", "сатылған сома", "sold for"))
+            Stat(store.payout(today).tenge(), t("к выплате вам", "сізге төленеді", "your payout"))
         }
 
         Div({ classes(PS.sectionGap) }) {
-            H2({ classes(PS.h2) }) { Text("Ждут выдачи") }
-            P({ classes(PS.sub) }) { Text("Отсортированы по времени окна — кто раньше придёт, тот выше") }
+            H2({ classes(PS.h2) }) { Text(t("Ждут выдачи", "Беруді күтуде", "Waiting for pickup")) }
+            P({ classes(PS.sub) }) {
+                Text(
+                    t(
+                        "Отсортированы по времени окна — кто раньше придёт, тот выше",
+                        "Беру уақыты бойынша сұрыпталған — ерте келетіні жоғарыда",
+                        "Sorted by pickup window — whoever comes first is on top",
+                    ),
+                )
+            }
 
             Div({ classes(PS.list); style { property("margin-top", "14px") } }) {
                 if (waiting.isEmpty()) {
                     Div({ classes(PS.emptyState) }) {
-                        Text("Сейчас никто не ждёт выдачи. Как только гость оплатит бокс, заказ появится здесь.")
+                        Text(
+                            t(
+                                "Сейчас никто не ждёт выдачи. Как только гость оплатит бокс, заказ появится здесь.",
+                                "Қазір ешкім күтіп тұрған жоқ. Қонақ боксты төлегенде тапсырыс осында пайда болады.",
+                                "Nobody is waiting right now. As soon as a guest pays for a box the order appears here.",
+                            ),
+                        )
                     }
                 } else {
                     waiting.forEach { OrderRow(store, it) }
@@ -67,7 +94,7 @@ fun TodayScreen(store: PartnerStore, onGoToBoxes: () -> Unit) {
 
         Div({ classes(PS.sectionGap) }) {
             Button({ classes(PS.btn, PS.btnPrimary); onClick { onGoToBoxes() } }) {
-                Text("Выставить бокс")
+                Text(t("Выставить бокс", "Бокс қою", "Publish a box"))
             }
         }
     }
@@ -89,10 +116,16 @@ private fun PickupBox(store: PartnerStore) {
 
     Div({ classes(PS.pickup) }) {
         Div({ classes(PS.label); style { property("color", "rgba(234,251,244,.6)") } }) {
-            Text("Выдача заказа")
+            Text(t("Выдача заказа", "Тапсырысты беру", "Hand over an order"))
         }
         P({ classes(PS.sub); style { property("color", "rgba(234,251,244,.75)") } }) {
-            Text("Отсканируйте QR у гостя или введите 6 цифр с его экрана")
+            Text(
+                t(
+                    "Введите 6 цифр с экрана гостя — или дайте ему отсканировать ваш QR ниже",
+                    "Қонақтың экранындағы 6 санды енгізіңіз — немесе төмендегі QR-ды сканерлетіңіз",
+                    "Type the 6 digits from the guest’s screen — or let them scan your QR below",
+                ),
+            )
         }
 
         Div({ classes(PS.pickupRow) }) {
@@ -101,7 +134,7 @@ private fun PickupBox(store: PartnerStore) {
                 attr("placeholder", "0000")
                 attr("inputmode", "numeric")
                 attr("maxlength", "6")
-                attr("aria-label", "Код выдачи")
+                attr("aria-label", t("Код выдачи", "Беру коды", "Pickup code"))
                 value(code)
                 onInput { ev ->
                     code = ev.value.filter { it.isDigit() }.take(4)
@@ -115,20 +148,103 @@ private fun PickupBox(store: PartnerStore) {
                 onClick { submit() }
             }) {
                 Icon(Ic.check(17))
-                Text("Выдать")
+                Text(t("Выдать", "Беру", "Hand over"))
             }
         }
 
         when (val r = result) {
             is PartnerStore.PickupResult.Ok ->
                 Div({ classes(PS.note, PS.noteOk) }) {
-                    Text("Выдано: ${r.order.id}, ${r.order.customer}. Заказ закрыт.")
+                    Text(
+                        t(
+                            "Выдано: ${r.order.id}, ${r.order.customer}. Заказ закрыт.",
+                            "Берілді: ${r.order.id}, ${r.order.customer}. Тапсырыс жабылды.",
+                            "Handed over: ${r.order.id}, ${r.order.customer}. Order closed.",
+                        ),
+                    )
                 }
 
             is PartnerStore.PickupResult.Failed ->
                 Div({ classes(PS.note, PS.noteErr) }) { Text(r.message) }
 
             null -> Unit
+        }
+    }
+}
+
+/**
+ * QR заведения: его печатают и держат у кассы.
+ *
+ * Второй путь выдачи. Ввод кода требует, чтобы у кассира было под рукой
+ * устройство с открытым кабинетом; наклейке не нужно ничего — гость
+ * наводит камеру и закрывает свой заказ сам.
+ */
+@Composable
+private fun PickupQrCard(store: PartnerStore) {
+    var open by remember { mutableStateOf(false) }
+    val qr = store.pickupQr
+
+    Div({ classes(PS.card) }) {
+        H2({ classes(PS.h2) }) { Text(t("QR для гостей", "Қонақтарға арналған QR", "QR for guests")) }
+        P({ classes(PS.sub) }) {
+            Text(
+                t(
+                    "Распечатайте и положите у кассы. Гость наводит камеру — заказ закрывается сам.",
+                    "Басып шығарып, кассаға қойыңыз. Қонақ камераны бағыттайды — тапсырыс өзі жабылады.",
+                    "Print it and keep it by the till. The guest points a camera and the order closes itself.",
+                ),
+            )
+        }
+
+        if (!open) {
+            Button({
+                classes(PS.btn, PS.btnGhost)
+                style { property("margin-top", "16px") }
+                onClick {
+                    open = true
+                    store.loadPickupQr()
+                }
+            }) { Text(t("Показать QR", "QR көрсету", "Show QR")) }
+            return@Div
+        }
+
+        if (qr == null) {
+            P({ classes(PS.sub); style { property("margin-top", "16px") } }) {
+                Text(t("Загружаем…", "Жүктелуде…", "Loading…"))
+            }
+            return@Div
+        }
+
+        // Картинку отдаёт сервер готовым SVG, поэтому вставляем разметкой:
+        // рисовать QR второй раз в браузере ради того же результата незачем.
+        Div({
+            classes(PS.qrBox)
+            ref { el ->
+                el.innerHTML = qr.svg
+                onDispose { }
+            }
+        })
+
+        Div({ classes(PS.qrLink) }) { Text(qr.url) }
+
+        Div({ classes(PS.pickupRow); style { property("margin-top", "14px") } }) {
+            Button({
+                classes(PS.btn, PS.btnPrimary)
+                onClick { kotlinx.browser.window.print() }
+            }) { Text(t("Распечатать", "Басып шығару", "Print")) }
+
+            Button({
+                classes(PS.btn, PS.btnGhost, PS.btnDanger)
+                attr(
+                    "title",
+                    t(
+                        "Старая наклейка перестанет работать",
+                        "Ескі жапсырма жұмысын тоқтатады",
+                        "The old sticker will stop working",
+                    ),
+                )
+                onClick { store.rotatePickupQr() }
+            }) { Text(t("Перевыпустить", "Қайта шығару", "Reissue")) }
         }
     }
 }
@@ -159,17 +275,17 @@ fun OrderRow(store: PartnerStore, order: MerchantOrderDto, showCode: Boolean = t
                 Button({
                     classes(PS.btn, PS.btnPrimary)
                     onClick { store.confirmPickup(order.pickupCode) {} }
-                }) { Text("Выдать") }
+                }) { Text(t("Выдать", "Беру", "Hand over")) }
                 Button({
                     classes(PS.btn, PS.btnGhost)
-                    attr("title", "Гость не пришёл до конца окна")
+                    attr("title", t("Гость не пришёл до конца окна", "Қонақ уақыт біткенше келмеді", "The guest never came before the window closed"))
                     onClick { store.markNoShow(order.id) }
-                }) { Text("Не пришёл") }
+                }) { Text(t("Не пришёл", "Келмеді", "No-show")) }
             }
 
-            OrderStatus.PICKED_UP -> Span({ classes(PS.tag, PS.tagDone) }) { Text(order.status.label) }
-            OrderStatus.NO_SHOW -> Span({ classes(PS.tag, PS.tagActive) }) { Text(order.status.label) }
-            OrderStatus.CANCELLED -> Span({ classes(PS.tag, PS.tagDead) }) { Text(order.status.label) }
+            OrderStatus.PICKED_UP -> Span({ classes(PS.tag, PS.tagDone) }) { Text(order.status.title()) }
+            OrderStatus.NO_SHOW -> Span({ classes(PS.tag, PS.tagActive) }) { Text(order.status.title()) }
+            OrderStatus.CANCELLED -> Span({ classes(PS.tag, PS.tagDead) }) { Text(order.status.title()) }
         }
     }
 }

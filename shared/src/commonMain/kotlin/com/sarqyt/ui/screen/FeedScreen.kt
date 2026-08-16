@@ -30,6 +30,7 @@ import com.sarqyt.viewmodel.ConnectionStatus
 import com.sarqyt.viewmodel.SarqytUiState
 import com.sarqyt.model.Category
 import com.sarqyt.model.Listing
+import com.sarqyt.model.ListingKind
 import kotlin.math.*
 
 @Composable
@@ -287,7 +288,7 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                         .padding(12.dp)
                 ) {
                     Text(
-                        text = listing.name,
+                        text = listing.headline,
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 22.sp,
@@ -299,7 +300,13 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                     ) {
                         Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
                         Text(
-                            text = "${haversine(43.2566, 76.9430, listing.lat, listing.lng)} км от вас",
+                            // У позиции крупно стоит её название, поэтому
+                            // заведение уходит сюда: без него непонятно, куда идти.
+                            text = if (listing.kind == ListingKind.ITEM) {
+                                "${listing.name} · ${haversine(43.2566, 76.9430, listing.lat, listing.lng)} км"
+                            } else {
+                                "${haversine(43.2566, 76.9430, listing.lat, listing.lng)} км от вас"
+                            },
                             color = Color.White.copy(alpha = 0.8f),
                             fontSize = 12.sp
                         )

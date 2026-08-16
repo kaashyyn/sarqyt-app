@@ -1,5 +1,6 @@
 package com.sarqyt.web.net
 
+import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminPaths
 import com.sarqyt.api.AdminLoginRequest
@@ -8,19 +9,42 @@ import com.sarqyt.api.AdminOrdersResponse
 import com.sarqyt.api.AdminOverview
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
+import com.sarqyt.api.AuthResponse
+import com.sarqyt.api.CreateOrderRequest
+import com.sarqyt.api.MeResponse
+import com.sarqyt.api.PaymentIntent
+import com.sarqyt.api.PaymentStatusResponse
+import com.sarqyt.api.OnboardingRequest
+import com.sarqyt.api.OrdersResponse
+import com.sarqyt.api.RequestCodeRequest
+import com.sarqyt.api.RequestCodeResponse
+import com.sarqyt.api.VerifyRequest
+import com.sarqyt.model.Order
 import com.sarqyt.api.BanRequest
+import com.sarqyt.api.ApproveApplicationRequest
+import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.CitiesResponse
 import com.sarqyt.api.CityDto
 import com.sarqyt.api.CreateListingRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
+import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.MerchantAuthResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantLoginRequest
 import com.sarqyt.api.MerchantOrderDto
+import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.MerchantStateResponse
+import com.sarqyt.api.PartnerApplicationRequest
+import com.sarqyt.api.PartnerApplicationResponse
+import com.sarqyt.api.PartnerAuthResponse
+import com.sarqyt.api.PartnerCodeRequest
+import com.sarqyt.api.PartnerCodeResponse
+import com.sarqyt.api.PartnerVerifyRequest
 import com.sarqyt.api.PayoutsResponse
+import com.sarqyt.api.PickupByQrRequest
+import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.api.SecuritySnapshot
@@ -41,6 +65,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
@@ -48,6 +73,18 @@ import kotlinx.browser.window
 import kotlinx.serialization.json.Json
 
 class WebApiException(val code: String, override val message: String) : Exception(message)
+
+/** Чем закончилась попытка оформить один бокс. */
+sealed interface CheckoutResult {
+    /** Оплата прошла (или симулируется) — заказ уже существует. */
+    data class Done(val order: Order) : CheckoutResult
+
+    /** Нужно уйти в Kaspi и вернуться: платёж ждёт подтверждения. */
+    data class NeedsPayment(val intent: PaymentIntent) : CheckoutResult
+
+    /** Ответ без заказа: платёж ещё в обработке, статус надо опросить. */
+    data class NeedsPolling(val paymentId: String) : CheckoutResult
+}
 
 /**
  * Базовый адрес API для сайта.
@@ -131,6 +168,85 @@ class WebApi(
         return checked(r).body<ListingsResponse>().listings
     }
 
+    suspend fun listing(id: Int): Listing {
+        val r = client.get(url("${Api.Catalog.LISTINGS}/$id"))
+        return checked(r).body()
+    }
+
+    // ── Покупатель ───────────────────────────────────────────
+
+    /**
+     * Оформление заказа.
+     *
+     * Сервер отвечает по-разному в зависимости от того, настоящая ли
+     * оплата: при симуляции заказ создаётся сразу (200 и готовый заказ),
+     * а с боевым Kaspi возвращается 202 и ссылка на оплату. Разбираем
+     * оба ответа здесь, чтобы страница корзины про это не знала.
+     */
+    suspend fun createOrder(listingId: Int): CheckoutResult {
+        val r = client.post(url(Api.Orders.ROOT)) { jsonBody(CreateOrderRequest(listingId)) }
+        val ok = checked(r)
+        return if (ok.status == HttpStatusCode.Accepted) {
+            CheckoutResult.NeedsPayment(ok.body())
+        } else {
+            val status = ok.body<PaymentStatusResponse>()
+            val order = status.order
+            if (order != null) CheckoutResult.Done(order) else CheckoutResult.NeedsPolling(status.paymentId)
+        }
+    }
+
+    suspend fun paymentStatus(paymentId: String): PaymentStatusResponse {
+        val r = client.get(url(Api.Payments.status(paymentId))) { auth() }
+        return checked(r).body()
+    }
+
+    suspend fun requestCode(phone: String): RequestCodeResponse {
+        val r = client.post(url(Api.Auth.REQUEST_CODE)) { jsonBody(RequestCodeRequest(phone)) }
+        return checked(r).body()
+    }
+
+    suspend fun verify(phone: String, code: String): AuthResponse {
+        val r = client.post(url(Api.Auth.VERIFY)) { jsonBody(VerifyRequest(phone, code)) }
+        return checked(r).body()
+    }
+
+    suspend fun onboarding(firstName: String, city: String): MeResponse {
+        val r = client.post(url(Api.Auth.ONBOARDING)) {
+            jsonBody(OnboardingRequest(firstName = firstName, city = city))
+        }
+        return checked(r).body()
+    }
+
+    suspend fun me(): MeResponse {
+        val r = client.get(url(Api.Auth.ME)) { auth() }
+        return checked(r).body()
+    }
+
+    /** Выход со всех устройств: сервер отзывает все токены пользователя. */
+    suspend fun userLogout() {
+        checked(client.post(url(Api.Auth.LOGOUT)) { auth() })
+    }
+
+    /** Удаление аккаунта — требование Google Play, доступно и с сайта. */
+    suspend fun deleteAccount() {
+        checked(client.delete(url(Api.Auth.ME)) { auth() })
+    }
+
+    suspend fun myOrders(): List<Order> {
+        val r = client.get(url(Api.Orders.ROOT)) { auth() }
+        return checked(r).body<OrdersResponse>().orders
+    }
+
+    suspend fun cancelOrder(id: String) {
+        checked(client.patch(url(Api.Orders.cancel(id))) { auth() })
+    }
+
+    /** Подтверждение получения: гость отсканировал QR на кассе. */
+    suspend fun pickupByQr(token: String): PickupByQrResponse {
+        val r = client.post(url(Api.Orders.PICKUP_QR)) { jsonBody(PickupByQrRequest(token)) }
+        return checked(r).body()
+    }
+
     // ── Кабинет заведения ────────────────────────────────────
 
     suspend fun merchantLogin(code: String): MerchantAuthResponse {
@@ -171,6 +287,34 @@ class WebApi(
 
     suspend fun payouts(): PayoutsResponse {
         val r = client.get(url(Api.Merchant.PAYOUTS)) { auth() }
+        return checked(r).body()
+    }
+
+    suspend fun pickupQr(): MerchantPickupQrResponse {
+        val r = client.get(url(Api.Merchant.PICKUP_QR)) { auth() }
+        return checked(r).body()
+    }
+
+    /** Перевыпуск QR: старая наклейка на кассе сразу перестаёт работать. */
+    suspend fun rotatePickupQr(): MerchantPickupQrResponse {
+        val r = client.post(url(Api.Merchant.PICKUP_QR_ROTATE)) { auth() }
+        return checked(r).body()
+    }
+
+    // ── Партнёрский сайт ─────────────────────────────────────
+
+    suspend fun partnerApply(request: PartnerApplicationRequest): PartnerApplicationResponse {
+        val r = client.post(url(Api.Partner.APPLY)) { jsonBody(request) }
+        return checked(r).body()
+    }
+
+    suspend fun partnerRequestCode(phone: String): PartnerCodeResponse {
+        val r = client.post(url(Api.Partner.REQUEST_CODE)) { jsonBody(PartnerCodeRequest(phone)) }
+        return checked(r).body()
+    }
+
+    suspend fun partnerVerify(phone: String, code: String): PartnerAuthResponse {
+        val r = client.post(url(Api.Partner.VERIFY)) { jsonBody(PartnerVerifyRequest(phone, code)) }
         return checked(r).body()
     }
 
@@ -218,6 +362,23 @@ class WebApi(
         checked(client.patch(url(admin.merchantActive(id))) { jsonBody(MerchantActiveRequest(active)) })
     }
 
+    suspend fun adminSetOwnerPhone(id: String, phone: String) {
+        checked(client.patch(url(admin.merchantOwnerPhone(id))) { jsonBody(MerchantOwnerPhoneRequest(phone)) })
+    }
+
+    suspend fun adminApplications(): AdminApplicationsResponse =
+        checked(client.get(url(admin.applications)) { auth() }).body()
+
+    suspend fun adminApproveApplication(
+        id: String,
+        request: ApproveApplicationRequest,
+    ): ApproveApplicationResponse =
+        checked(client.post(url(admin.approveApplication(id))) { jsonBody(request) }).body()
+
+    suspend fun adminRejectApplication(id: String) {
+        checked(client.post(url(admin.rejectApplication(id))) { auth() })
+    }
+
     suspend fun adminReissueCode(id: String): MerchantCodeResponse =
         checked(client.post(url(admin.merchantCode(id))) { auth() }).body()
 
@@ -255,8 +416,22 @@ class WebApi(
         if (response.status.isSuccess()) return response
         val error = runCatching { response.body<ApiError>() }.getOrNull()
         throw WebApiException(
-            code = error?.error ?: ErrorCode.INTERNAL,
-            message = error?.message ?: "Сервер вернул ошибку ${response.status.value}",
+            code = error?.error ?: fallbackCode(response.status),
+            message = error?.message ?: "HTTP ${response.status.value}",
         )
+    }
+
+    /**
+     * Ответ пришёл не от приложения — его отдал nginx своей HTML-страницей,
+     * и разобрать его в [ApiError] нельзя. Раньше здесь стоял [ErrorCode.INTERNAL]
+     * на все случаи, и отказ лимитера человек читал как «что-то пошло не так
+     * на сервере» — то есть жал кнопку снова, упираясь в тот же лимит.
+     * Код ответа знает достаточно, чтобы сказать правду.
+     */
+    private fun fallbackCode(status: HttpStatusCode): String = when (status.value) {
+        429 -> ErrorCode.TOO_MANY_REQUESTS
+        403 -> ErrorCode.FORBIDDEN
+        401 -> ErrorCode.UNAUTHORIZED
+        else -> ErrorCode.INTERNAL
     }
 }

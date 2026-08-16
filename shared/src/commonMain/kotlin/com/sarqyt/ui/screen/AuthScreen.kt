@@ -42,22 +42,22 @@ import com.sarqyt.ui.theme.*
 private const val CODE_LENGTH = 6
 
 /**
- * Вход по номеру телефона и коду из SMS.
+ * Вход по адресу почты и коду из письма.
  *
  * Раньше экран собирал пароль, который никуда не уходил: `onRegister`
  * его не принимал, а вход спрашивал только телефон. Теперь пароля нет —
  * подтверждение идёт кодом через POST /auth/request-code и /auth/verify.
  *
- * @param codeSent сервер принял номер и ждёт код
- * @param devCode код из ответа, когда сервер поднят с SMS_SIMULATED=true
+ * @param codeSent сервер принял адрес и ждёт код
+ * @param devCode код из ответа, когда сервер поднят с SMS_CODE_IN_RESPONSE=true
  */
 @Composable
 fun AuthScreen(
     isLoading: Boolean,
     codeSent: Boolean,
     devCode: String?,
-    onRequestCode: (phone: String) -> Unit,
-    onVerify: (phone: String, code: String) -> Unit,
+    onRequestCode: (email: String) -> Unit,
+    onVerify: (email: String, code: String) -> Unit,
     onChangePhone: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
@@ -72,10 +72,18 @@ fun AuthScreen(
     // Тёмная кнопка из прототипа (slate-900); в тёмной теме — брендовый зелёный
     val ctaBg = if (isDark) SarqytGreen else Color(0xFF0F172A)
 
-    var phone by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
 
-    // Вернулись к вводу номера — старый код больше не актуален.
+    // Адрес считаем годным по той же грубой проверке, что и сервер:
+    // строгий разбор по RFC отвергает живые ящики чаще, чем ловит опечатки.
+    val emailOk = email.length in 5..200 &&
+        email.indexOf('@') > 0 &&
+        email.lastIndexOf('.') > email.indexOf('@') + 1 &&
+        email.last() != '.' &&
+        email.none(Char::isWhitespace)
+
+    // Вернулись к вводу адреса — старый код больше не актуален.
     LaunchedEffect(codeSent) { if (!codeSent) code = "" }
 
     Column(
@@ -119,7 +127,7 @@ fun AuthScreen(
         Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp)) {
 
             if (!codeSent) {
-                // ── Шаг 1: номер телефона ──
+                // ── Шаг 1: адрес почты ──
                 Text(
                     "Вход и регистрация",
                     color = onBg,
@@ -128,48 +136,22 @@ fun AuthScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Отправим код в SMS. Отдельный пароль придумывать не нужно.",
+                    "Отправим код на почту. Отдельный пароль придумывать не нужно.",
                     color = muted,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
                 )
                 Spacer(Modifier.height(24.dp))
 
-                // Код страны — плашкой, а не флагом-эмодзи: флаг рисуется
-                // системным шрифтом и на части устройств вырождается в буквы.
-                FieldLabel("Номер телефона", muted)
+                FieldLabel("Почта", muted)
                 OutlinedTextField(
-                    value = phone,
-                    onValueChange = { input -> phone = input.filter { it.isDigit() }.take(10) },
-                    placeholder = { Text("700 000 00 00", color = subtle) },
-                    leadingIcon = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isDark) DarkBorder else SlateBorder)
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    "KZ",
-                                    color = muted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.5.sp
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text("+7", fontWeight = FontWeight.Bold, color = onBg, fontSize = 14.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Box(Modifier.width(1.dp).height(24.dp).background(border))
-                        }
-                    },
+                    value = email,
+                    // Пробелы режем на вводе, а не при отправке: их приносит
+                    // автоподстановка, и человек их не видит.
+                    onValueChange = { input -> email = input.filterNot(Char::isWhitespace).take(200) },
+                    placeholder = { Text("you@example.com", color = subtle) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    visualTransformation = PhoneVisualTransformation,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(16.dp),
                     colors = authFieldColors(inputBg, border, onBg),
                     modifier = Modifier.fillMaxWidth()
@@ -178,8 +160,8 @@ fun AuthScreen(
                 Spacer(Modifier.height(24.dp))
 
                 Button(
-                    onClick = { if (phone.length == 10) onRequestCode("+7$phone") },
-                    enabled = !isLoading && phone.length == 10,
+                    onClick = { if (emailOk) onRequestCode(email) },
+                    enabled = !isLoading && emailOk,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -206,7 +188,7 @@ fun AuthScreen(
                     }
                 }
             } else {
-                // ── Шаг 2: код из SMS ──
+                // ── Шаг 2: код из письма ──
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
@@ -218,7 +200,7 @@ fun AuthScreen(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Изменить номер",
+                            contentDescription = "Изменить адрес",
                             tint = muted,
                             modifier = Modifier.size(16.dp)
                         )
@@ -226,7 +208,7 @@ fun AuthScreen(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("Введите код", color = onBg, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("Отправили на +7 $phone", color = muted, fontSize = 13.sp)
+                        Text("Отправили письмо на $email", color = muted, fontSize = 13.sp)
                     }
                 }
 
@@ -250,7 +232,7 @@ fun AuthScreen(
                 )
 
                 // Сервер в демонстрационном режиме возвращает код в ответе —
-                // показываем его честно, а не притворяемся, что пришла SMS.
+                // показываем его честно, а не притворяемся, что код доставлен.
                 if (devCode != null) {
                     Spacer(Modifier.height(12.dp))
                     Box(
@@ -261,7 +243,7 @@ fun AuthScreen(
                             .padding(12.dp)
                     ) {
                         Text(
-                            "Локальный режим: SMS не отправляется. Ваш код — $devCode",
+                            "Локальный режим: код никуда не отправляется. Ваш код — $devCode",
                             color = if (isDark) SarqytGreen else SarqytGreenDark,
                             fontSize = 12.5.sp,
                             lineHeight = 17.sp
@@ -272,7 +254,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(24.dp))
 
                 Button(
-                    onClick = { if (code.length == CODE_LENGTH) onVerify("+7$phone", code) },
+                    onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) },
                     enabled = !isLoading && code.length == CODE_LENGTH,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(18.dp),
@@ -310,7 +292,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isLoading) { onRequestCode("+7$phone") }
+                        .clickable(enabled = !isLoading) { onRequestCode(email) }
                         .padding(12.dp)
                 )
             }

@@ -3,6 +3,7 @@ package com.sarqyt.api
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
 import com.sarqyt.model.Listing
+import com.sarqyt.model.ListingKind
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.UserProfile
@@ -36,6 +37,9 @@ object Api {
     object Orders {
         const val ROOT = "$BASE_PATH/orders"
         fun cancel(id: String) = "$ROOT/$id/cancel"
+
+        /** Гость подтверждает получение, отсканировав QR заведения. */
+        const val PICKUP_QR = "$ROOT/pickup-qr"
     }
 
     object Payments {
@@ -55,6 +59,36 @@ object Api {
         const val PICKUP = "$BASE_PATH/merchant/orders/pickup"
         fun noShow(id: String) = "$BASE_PATH/merchant/orders/$id/no-show"
         const val PAYOUTS = "$BASE_PATH/merchant/payouts"
+
+        /** GET — QR заведения для выдачи, POST — перевыпуск при утечке. */
+        const val PICKUP_QR = "$BASE_PATH/merchant/pickup-qr"
+        const val PICKUP_QR_ROTATE = "$PICKUP_QR/rotate"
+    }
+
+    /**
+     * Партнёрский сайт: подключение заведения и всё, чего нет у кабинета
+     * со входом по коду, — меню, акции, статистика, команда
+     * (см. PartnerContract.kt).
+     */
+    object Partner {
+        const val ROOT = "$BASE_PATH/partner"
+
+        /** Заявка на подключение. Единственный путь без авторизации. */
+        const val APPLY = "$ROOT/apply"
+        const val REQUEST_CODE = "$ROOT/auth/request-code"
+        const val VERIFY = "$ROOT/auth/verify"
+
+        const val TEMPLATES = "$ROOT/templates"
+        fun template(id: Long) = "$TEMPLATES/$id"
+        fun publishTemplate(id: Long) = "$TEMPLATES/$id/publish"
+
+        const val PROMOTIONS = "$ROOT/promotions"
+        fun promotion(id: Long) = "$PROMOTIONS/$id"
+
+        const val STATS = "$ROOT/stats"
+
+        const val STAFF = "$ROOT/staff"
+        fun staff(phone: String) = "$STAFF/$phone"
     }
 
     const val HEALTH = "/health"
@@ -90,6 +124,15 @@ object ErrorCode {
     const val PAYMENT_FAILED = "PAYMENT_FAILED"
     const val VALIDATION = "VALIDATION"
     const val INTERNAL = "INTERNAL"
+
+    /**
+     * Код не ушёл к человеку: отказал канал доставки, а не мы.
+     *
+     * Отдельно от [INTERNAL], потому что клиент показывает INTERNAL общей
+     * фразой «что-то пошло не так на сервере» — и человек, у которого просто
+     * кончился баланс шлюза, читал её вместо «попробуйте через минуту».
+     */
+    const val DELIVERY_FAILED = "DELIVERY_FAILED"
     /** IP в блок-листе админки: отличается от 401 — входить бесполезно. */
     const val FORBIDDEN = "FORBIDDEN"
 }
@@ -97,7 +140,7 @@ object ErrorCode {
 // ── Auth ─────────────────────────────────────────────────────
 
 @Serializable
-data class RequestCodeRequest(val phone: String)
+data class RequestCodeRequest(val email: String)
 
 /**
  * [devCode] приходит только когда сервер явно запущен с
@@ -112,7 +155,7 @@ data class RequestCodeRequest(val phone: String)
 data class RequestCodeResponse(val ok: Boolean = true, val devCode: String? = null)
 
 @Serializable
-data class VerifyRequest(val phone: String, val code: String)
+data class VerifyRequest(val email: String, val code: String)
 
 @Serializable
 data class AuthResponse(
@@ -128,7 +171,13 @@ data class OnboardingRequest(
     val lastName: String = "",
     val gender: Gender? = null,
     val age: Int? = null,
-    val city: String? = null
+    val city: String? = null,
+    /**
+     * Телефон для связи. Необязателен и кодом не подтверждается: выдачу
+     * опознаёт код заказа и QR, а номер нужен заведению, только чтобы
+     * позвонить, если с заказом что-то не так.
+     */
+    val phone: String? = null
 )
 
 @Serializable
@@ -206,8 +255,19 @@ data class MerchantDto(
     val category: Category,
     val city: String,
     val address: String,
-    val commissionPct: Int
+    /**
+     * Сервисный сбор Sarqyt App: фиксированная сумма, которую платит
+     * покупатель сверх цены бокса. Заведение получает цену целиком —
+     * из его выручки не удерживается ничего.
+     *
+     * Поле на заведении, а не одно на всю платформу: отдельным партнёрам
+     * условия согласуют индивидуально.
+     */
+    val serviceFee: Int = DEFAULT_SERVICE_FEE
 )
+
+/** Сервисный сбор по умолчанию: 350 ₸ с бокса, платит покупатель. */
+const val DEFAULT_SERVICE_FEE = 350
 
 @Serializable
 data class MerchantAuthResponse(val token: String, val merchant: MerchantDto)
@@ -222,7 +282,41 @@ data class CreateListingRequest(
     val date: String,
     /** HH:mm. */
     val from: String,
-    val to: String
+    val to: String,
+    val kind: ListingKind = ListingKind.SURPRISE_BOX,
+    /** Название позиции. Обязательно при [ListingKind.ITEM], иначе игнорируется. */
+    val title: String = "",
+    /**
+     * Фото позиции, http(s). Пусто — берётся фото заведения: своего
+     * файлового хранилища у нас нет, ссылку партнёр вставляет сам.
+     */
+    val photoUrl: String = ""
+)
+
+/**
+ * QR заведения для выдачи. Гость сканирует его любой камерой и попадает
+ * на [url], где подтверждает получение — своего сканера в приложении не
+ * нужно, а код остаётся запасным путём.
+ *
+ * [svg] отдаётся сервером готовым: кабинет — веб-страница, а тащить в неё
+ * JS-кодировщик QR ради одной картинки не за что.
+ */
+@Serializable
+data class MerchantPickupQrResponse(
+    val token: String,
+    val url: String,
+    val svg: String
+)
+
+/** Подтверждение выдачи гостем по QR заведения. */
+@Serializable
+data class PickupByQrRequest(val token: String)
+
+@Serializable
+data class PickupByQrResponse(
+    val order: Order,
+    /** Название заведения — гостю после сканирования надо увидеть, где он. */
+    val merchantName: String
 )
 
 @Serializable

@@ -29,8 +29,24 @@ data class Config(
     val adminPath: String,
     /** Сессия админки короче кабинетной: панель открывают с телефона. */
     val jwtAdminTtlHours: Long,
-    /** Пока нет договора с SMS-провайдером — код печатается в лог сервера. */
+    /** Пока нет ни договора с SMS-провайдером, ни Telegram — код печатается в лог сервера. */
     val smsSimulated: Boolean,
+    /**
+     * Токен Telegram Gateway API (gatewayapi.telegram.org). Задан — код
+     * входа уходит человеку в Telegram на его номер, и это уже боевая
+     * доставка со всеми требованиями к секретам.
+     */
+    val telegramToken: String,
+    /** Имя отправителя, если у аккаунта Gateway подтверждён свой канал. */
+    val telegramSender: String,
+    /** Ключ Resend. Пустой — почта не подключена, код останется в логе. */
+    val emailApiKey: String,
+    /**
+     * Отправитель писем: `Sarqyt App <noreply@sarqytapp.com>`. Домен должен
+     * быть подтверждён у провайдера, иначе письма уйдут в спам или не уйдут
+     * вовсе — код входа в спаме равносилен неработающему входу.
+     */
+    val emailFrom: String,
     /**
      * Отдавать ли код входа прямо в ответе API.
      *
@@ -44,6 +60,33 @@ data class Config(
     val kaspiWebhookSecret: String,
     val seedOnStart: Boolean,
     val corsHosts: List<String>,
+    /**
+     * Ключ HMAC для кодов: коды входа, коды кабинетов заведений, пароль админки.
+     *
+     * Отдельно от [jwtSecret] намеренно. Раньше это был один и тот же ключ,
+     * и ротация JWT_SECRET — то, что делают в спешке после утечки токенов —
+     * мгновенно ломала вход во все кабинеты: хэши в `login_code_hash`
+     * посчитаны старым ключом, а пересчитать их не из чего, открытых кодов
+     * в базе нет. По умолчанию равен jwtSecret, чтобы существующие хэши
+     * продолжили работать до явной установки CODE_HMAC_KEY.
+     */
+    val codeHmacKey: String,
+    /**
+     * Осознанное разрешение работать наружу с симуляциями.
+     *
+     * Без него публичный сервер с PAYMENTS_SIMULATED=true не поднимется:
+     * такой сервер раздаёт заказы с кодами выдачи, не взяв денег, — это
+     * состояние должно быть выбрано человеком, а не унаследовано из
+     * дефолтов, о которых все забыли.
+     */
+    val allowDemoMode: Boolean,
+    /**
+     * Публичный адрес сайта, без хвостового слэша. В него зашивается QR
+     * выдачи, который заведение печатает и клеит на кассу: домен нельзя
+     * вывести из запроса, потому что запрос приходит из кабинета, а
+     * сканировать код будет чужой телефон.
+     */
+    val publicSiteUrl: String,
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -54,7 +97,35 @@ data class Config(
      * секрета вебхука. Одного включённого боевого канала достаточно, чтобы
      * требовать настоящие секреты.
      */
-    val isProduction: Boolean get() = !smsSimulated || !paymentsSimulated
+    val isProduction: Boolean get() = !codeDeliverySimulated || !paymentsSimulated
+
+    /**
+     * Сервер выставлен наружу.
+     *
+     * Признак — заданный список CORS-хостов или включённая админка: ни того,
+     * ни другого не настраивают на ноутбуке. Нужен отдельно от [isProduction],
+     * потому что тот считается по боевым каналам: сервер с обеими симуляциями
+     * не считался боевым, и на нём молча отключалась вся проверка ниже —
+     * требование настоящего ключа подписи, непустого CORS и выключенного
+     * посева демо-данными.
+     */
+    val isPublicDeployment: Boolean get() = corsHosts.isNotEmpty() || adminEnabled
+
+    /** Хоть один канал работает понарошку. */
+    val isDemoMode: Boolean get() = paymentsSimulated || codeDeliverySimulated
+
+    /** Подключён Telegram Gateway — коды входа уходят через него. */
+    val telegramEnabled: Boolean get() = telegramToken.isNotBlank()
+
+    /** Подключена почта — основной канал доставки кода после Telegram. */
+    val emailEnabled: Boolean get() = emailApiKey.isNotBlank() && emailFrom.isNotBlank()
+
+    /**
+     * Настоящая доставка кода — это либо SMS-провайдер, либо Telegram.
+     * `SMS_SIMULATED` остаётся про SMS, но выключать его руками ради
+     * Telegram не нужно: канал считается боевым по факту наличия токена.
+     */
+    val codeDeliverySimulated: Boolean get() = smsSimulated && !telegramEnabled && !emailEnabled
 
     companion object {
         fun fromEnv(env: (String) -> String? = System::getenv): Config {
@@ -83,6 +154,10 @@ data class Config(
                 adminPath = str("ADMIN_PATH", "").lowercase(),
                 jwtAdminTtlHours = str("JWT_ADMIN_TTL_HOURS", "8").toLong(),
                 smsSimulated = bool("SMS_SIMULATED", true),
+                telegramToken = str("TELEGRAM_GATEWAY_TOKEN", ""),
+                telegramSender = str("TELEGRAM_SENDER_USERNAME", ""),
+                emailApiKey = str("EMAIL_API_KEY", ""),
+                emailFrom = str("EMAIL_FROM", ""),
                 smsCodeInResponse = bool("SMS_CODE_IN_RESPONSE", false),
                 paymentsSimulated = bool("PAYMENTS_SIMULATED", true),
                 kaspiWebhookSecret = str("KASPI_WEBHOOK_SECRET", ""),
@@ -90,6 +165,9 @@ data class Config(
                 // а вместе с ними — кодами входа в кабинет.
                 seedOnStart = bool("SEED_ON_START", false),
                 corsHosts = parseCorsHosts(str("CORS_HOSTS", "")),
+                codeHmacKey = str("CODE_HMAC_KEY", secret),
+                allowDemoMode = bool("ALLOW_DEMO_MODE", false),
+                publicSiteUrl = str("PUBLIC_SITE_URL", "https://sarqytapp.com").trimEnd('/'),
             )
         }
 
@@ -139,8 +217,9 @@ data class Config(
             "KASPI_WEBHOOK_SECRET пуст, а оплата боевая: вебхук без проверки подписи — " +
                 "открытая дыра для фейковых оплат."
         }
-        require(!(smsCodeInResponse && !smsSimulated)) {
-            "SMS_CODE_IN_RESPONSE=true при боевых SMS: код входа уходил бы всем, кто его запросил."
+        require(!(smsCodeInResponse && !codeDeliverySimulated)) {
+            "SMS_CODE_IN_RESPONSE=true при боевой доставке кода (SMS или Telegram): " +
+                "код входа уходил бы всем, кто его запросил."
         }
         require(!(isProduction && smsCodeInResponse)) {
             "SMS_CODE_IN_RESPONSE=true в боевом режиме — это выдача чужого аккаунта по номеру телефона."
@@ -174,6 +253,47 @@ data class Config(
         require(!(isProduction && seedOnStart)) {
             "SEED_ON_START=true в боевом режиме: витрина наполнится демо-заведениями, " +
                 "а их коды входа в кабинет лежат в открытом репозитории."
+        }
+
+        // ── Публичный сервер ─────────────────────────────────
+        // Эти проверки раньше висели на isProduction и не работали на
+        // сервере с обеими симуляциями — то есть ровно там, где боевые
+        // требования и нужны: сервер стоял в интернете с полной базой
+        // телефонов и без единой из них.
+        require(!(isPublicDeployment && jwtSecret == DEV_SECRET)) {
+            "Сервер выставлен наружу (задан CORS_HOSTS или включена админка), а JWT_SECRET — " +
+                "отладочный ключ из открытого репозитория. Сгенерируй: openssl rand -base64 36"
+        }
+        require(!(isPublicDeployment && jwtSecret.length < MIN_SECRET_LENGTH)) {
+            "JWT_SECRET короче $MIN_SECRET_LENGTH символов на публичном сервере — " +
+                "такой подбирается офлайн по любому выданному токену."
+        }
+        require(!(isPublicDeployment && seedOnStart)) {
+            "SEED_ON_START=true на публичном сервере: витрина наполнится демо-заведениями, " +
+                "а их коды входа в кабинет лежат в открытом репозитории."
+        }
+        require(!(isPublicDeployment && smsCodeInResponse)) {
+            "SMS_CODE_IN_RESPONSE=true на публичном сервере — это выдача чужого аккаунта " +
+                "по одному номеру телефона."
+        }
+        require(!(adminEnabled && corsHosts.isEmpty())) {
+            "Админ-панель включена, а CORS_HOSTS пуст: API отвечал бы любому сайту в браузере. " +
+                "Укажи домены явно, например CORS_HOSTS=https://sarqytapp.com"
+        }
+        // Демо-режим наружу — только осознанно. Такой сервер отдаёт коды
+        // выдачи, не взяв денег, и пишет коды входа в лог контейнера;
+        // унаследовать это состояние из дефолтов нельзя. Проверка идёт
+        // последней: сначала должны сработать более конкретные — про
+        // ключ подписи, секрет вебхука и формат адреса панели.
+        require(!(isPublicDeployment && isDemoMode && !allowDemoMode)) {
+            buildString {
+                append("Сервер выставлен наружу, но работает понарошку: ")
+                if (paymentsSimulated) append("оплата симулируется (заказ с кодом выдачи создаётся без денег)")
+                if (paymentsSimulated && codeDeliverySimulated) append(", ")
+                if (codeDeliverySimulated) append("код входа пишется в лог контейнера, а не пользователю")
+                append(". Подключи Kaspi и TELEGRAM_GATEWAY_TOKEN — либо, если это осознанно ")
+                append("(витрина до запуска), поставь ALLOW_DEMO_MODE=true в .env.")
+            }
         }
     }
 }

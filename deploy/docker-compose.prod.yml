@@ -36,10 +36,20 @@ services:
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       SMS_SIMULATED: ${SMS_SIMULATED:?задай явно в .env}
+      # Боевой канал доставки кода входа. Задан — SMS_SIMULATED
+      # перестаёт что-либо значить: код уходит человеку в Telegram.
+      TELEGRAM_GATEWAY_TOKEN: ${TELEGRAM_GATEWAY_TOKEN:-}
+      TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
       # Не наследуем локальный дефолт: на сервере код входа наружу не отдаём.
       SMS_CODE_IN_RESPONSE: "false"
       PAYMENTS_SIMULATED: ${PAYMENTS_SIMULATED:?задай явно в .env}
       SEED_ON_START: ${SEED_ON_START:-false}
+      # Осознанное разрешение работать наружу с симуляциями. По умолчанию
+      # false: публичный сервер, раздающий заказы без оплаты, не должен
+      # получаться сам собой из незаполненного .env.
+      ALLOW_DEMO_MODE: ${ALLOW_DEMO_MODE:-false}
+      # Пусто — берётся JWT_SECRET (см. env.example).
+      CODE_HMAC_KEY: ${CODE_HMAC_KEY:-}
       # Пустые по умолчанию: без пароля и секретного адреса
       # админ-панели на сервере просто нет, и это нормальное
       # состояние до её настройки.

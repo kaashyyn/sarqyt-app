@@ -7,10 +7,11 @@ import com.sarqyt.model.Gender
 import com.sarqyt.model.UserProfile
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
-import com.sarqyt.server.db.AuthCodes
+import com.sarqyt.server.db.LoginCodes
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.PushTokens
+import com.sarqyt.server.db.ServerState
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.security.constantTimeEquals
 import com.sarqyt.server.security.hmacSha256
@@ -24,7 +25,9 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.upsert
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Date
@@ -44,13 +47,35 @@ private const val RESEND_COOLDOWN_SECONDS = 60L
  */
 private const val CODE_LENGTH = 6
 
-class AuthService(private val config: Config) {
+class AuthService(
+    private val config: Config,
+    /** null — почта не подключена, код остаётся в логе сервера. */
+    private val email: EmailGateway? = EmailGateway.fromConfig(config),
+) {
 
     private val algorithm: Algorithm = Algorithm.HMAC256(config.jwtSecret)
 
-    /** Момент отзыва админских сессий: субъект один, строки в базе нет. */
+    /**
+     * Момент отзыва админских сессий.
+     *
+     * Кэш в памяти поверх строки в [ServerState]: проверка идёт на каждый
+     * запрос к панели, а писателей всего один. Раньше значение жило
+     * только в памяти, и перезапуск контейнера воскрешал отозванные
+     * токены до конца их срока — то есть «выйти со всех устройств»
+     * отменялось ближайшим деплоем.
+     */
     @Volatile
-    private var adminSessionsRevokedAt: Instant? = null
+    private var adminSessionsRevokedAt: Instant? = loadAdminRevokedAt()
+
+    private fun loadAdminRevokedAt(): Instant? = runCatching {
+        transaction {
+            ServerState.selectAll()
+                .where { ServerState.key eq ServerState.ADMIN_REVOKED_AT }
+                .limit(1)
+                .map { Instant.parse(it[ServerState.value]) }
+                .firstOrNull()
+        }
+    }.getOrNull()
 
     /**
      * Проверка пароля админки.
@@ -62,91 +87,176 @@ class AuthService(private val config: Config) {
     fun checkAdminPassword(password: String): Boolean {
         if (!config.adminEnabled) return false
         return constantTimeEquals(
-            hmacSha256(config.jwtSecret, "admin:${config.adminPassword}"),
-            hmacSha256(config.jwtSecret, "admin:${password.trim()}"),
+            hmacSha256(config.codeHmacKey, "admin:${config.adminPassword}"),
+            hmacSha256(config.codeHmacKey, "admin:${password.trim()}"),
         )
     }
 
     /**
-     * Отправка кода входа.
+     * Отправка кода входа. Канал — почта: Telegram Gateway требует
+     * предоплаты через Fragment, который в Казахстане недоступен, а письмо
+     * доходит до любого человека и ничего не стоит.
+     *
+     * Код придумываем и проверяем сами, провайдер только доставляет: вход
+     * не зависит от того, ответит ли чужой сервис на шаге проверки.
      *
      * Возвращает код вызывающему **только** если это явно разрешено
-     * (SMS_CODE_IN_RESPONSE). Иначе код уходит в лог сервера: пока нет
-     * договора с SMS-провайдером, его можно достать оттуда, но нельзя
-     * получить, просто спросив API за чужой номер.
+     * (SMS_CODE_IN_RESPONSE). Иначе, когда доставка не подключена, код
+     * уходит в лог сервера: достать его оттуда можно, спросив API за чужой
+     * адрес — нет.
      */
-    fun requestCode(rawPhone: String): String? = transaction {
-        val phone = normalizePhone(rawPhone)
+    fun requestCode(rawEmail: String): String? {
+        val address = normalizeEmail(rawEmail)
         val now = Instant.now()
+        val code = numericCode(CODE_LENGTH)
 
-        val existing = AuthCodes.selectAll().where { AuthCodes.phone eq phone }.limit(1).firstOrNull()
-        if (existing != null) {
-            val issuedAt = existing[AuthCodes.createdAt]
-            val since = ChronoUnit.SECONDS.between(issuedAt, now)
-            // Защита от SMS-бомбинга (BACKEND_TZ.md §5).
-            if (since < RESEND_COOLDOWN_SECONDS) {
+        transaction {
+            val existing = LoginCodes.selectAll()
+                .where { LoginCodes.identity eq address }
+                .limit(1)
+                .firstOrNull()
+            if (existing != null) {
+                val since = ChronoUnit.SECONDS.between(existing[LoginCodes.createdAt], now)
+                // Защита от бомбинга письмами (BACKEND_TZ.md §5): без неё чужой
+                // ящик заваливается кодами с нашего адреса, и домен уезжает
+                // в спам-листы целиком.
+                if (since < RESEND_COOLDOWN_SECONDS) {
+                    throw ApiException(
+                        429,
+                        ErrorCode.TOO_MANY_REQUESTS,
+                        "Новый код можно запросить через ${RESEND_COOLDOWN_SECONDS - since} с",
+                    )
+                }
+            }
+
+            LoginCodes.upsert {
+                it[identity] = address
+                it[codeHash] = hmacSha256(config.codeHmacKey, "$address:$code")
+                it[expiresAt] = now.plus(CODE_TTL_MINUTES, ChronoUnit.MINUTES)
+                it[attempts] = 0
+                it[createdAt] = now
+            }
+        }
+
+        // Сеть — вне транзакции: держать соединение с базой открытым на время
+        // похода в чужой API незачем, их у пула считанные штуки.
+        deliver(address, code)
+
+        return if (config.smsCodeInResponse) code else null
+    }
+
+    /**
+     * Доставка. Неудача стирает выданный код: он всё равно никому не ушёл,
+     * а живой человек не должен ждать минуту кулдауна из-за нашей ошибки.
+     */
+    private fun deliver(address: String, code: String) {
+        val gateway = email
+        if (gateway == null) {
+            // Код печатаем только там, где его и так отдают в ответе API, —
+            // то есть на локальной машине. Раньше он уходил в лог всегда,
+            // и вход под любым адресом был у каждого, кто читает
+            // `docker logs`: логи живут дольше базы и читаются шире.
+            if (config.smsCodeInResponse) {
+                log.warn("Доставка кода не подключена: код входа для {} — {}", maskEmail(address), code)
+            } else {
+                log.warn(
+                    "Доставка кода не подключена: код для {} не отправлен никуда. " +
+                        "Задай EMAIL_API_KEY и EMAIL_FROM — иначе войти не сможет никто.",
+                    maskEmail(address),
+                )
+            }
+            return
+        }
+
+        val ttl = Duration.ofMinutes(CODE_TTL_MINUTES)
+        when (val outcome = gateway.send(address, code, ttl)) {
+            is EmailGateway.Outcome.Sent -> Unit
+
+            is EmailGateway.Outcome.BadAddress -> {
+                forgetCode(address)
+                log.info("Провайдер не принял адрес {}: {}", maskEmail(address), outcome.reason)
                 throw ApiException(
-                    429,
-                    ErrorCode.TOO_MANY_REQUESTS,
-                    "Новый код можно запросить через ${RESEND_COOLDOWN_SECONDS - since} с",
+                    400,
+                    ErrorCode.VALIDATION,
+                    "Проверьте адрес почты — письмо на него не уходит.",
+                )
+            }
+
+            is EmailGateway.Outcome.Failed -> {
+                forgetCode(address)
+                log.error("Код для {} не доставлен: {}", maskEmail(address), outcome.reason)
+                throw ApiException(
+                    503,
+                    ErrorCode.DELIVERY_FAILED,
+                    "Не удалось отправить код. Попробуйте ещё раз через минуту.",
                 )
             }
         }
+    }
 
-        val code = numericCode(CODE_LENGTH)
-        AuthCodes.upsert {
-            it[AuthCodes.phone] = phone
-            it[codeHash] = hmacSha256(config.jwtSecret, "$phone:$code")
-            it[expiresAt] = now.plus(CODE_TTL_MINUTES, ChronoUnit.MINUTES)
-            it[attempts] = 0
-            it[createdAt] = now
-        }
-
-        // TODO: боевая отправка через SMS-провайдера РК, когда будет договор.
-        if (config.smsSimulated) {
-            log.warn("SMS не подключены: код входа для {} — {}", maskPhone(phone), code)
-        }
-        if (config.smsCodeInResponse) code else null
+    private fun forgetCode(address: String) = transaction {
+        LoginCodes.deleteWhere { LoginCodes.identity eq address }
+        Unit
     }
 
     /** Проверка кода. Возвращает пользователя и признак «создан только что». */
-    fun verify(rawPhone: String, code: String): Pair<UserProfile, Boolean> = transaction {
-        val phone = normalizePhone(rawPhone)
-        val row = AuthCodes.selectAll().where { AuthCodes.phone eq phone }.limit(1).firstOrNull()
-            ?: throw ApiException(400, ErrorCode.INVALID_CODE, "Код не запрашивали или он уже использован")
+    fun verify(rawEmail: String, code: String): Pair<UserProfile, Boolean> =
+        verifyInTransaction(normalizeEmail(rawEmail), code)
 
-        if (row[AuthCodes.expiresAt] < Instant.now()) {
-            AuthCodes.deleteWhere { AuthCodes.phone eq phone }
-            throw ApiException(400, ErrorCode.CODE_EXPIRED, "Код истёк, запросите новый")
-        }
-        if (row[AuthCodes.attempts] >= MAX_ATTEMPTS) {
-            AuthCodes.deleteWhere { AuthCodes.phone eq phone }
-            throw ApiException(429, ErrorCode.TOO_MANY_REQUESTS, "Слишком много попыток, запросите новый код")
-        }
-        val expected = hmacSha256(config.jwtSecret, "$phone:${code.trim()}")
-        if (!constantTimeEquals(row[AuthCodes.codeHash], expected)) {
-            AuthCodes.update({ AuthCodes.phone eq phone }) {
-                it[attempts] = AuthCodes.attempts + 1
-            }
-            throw ApiException(400, ErrorCode.INVALID_CODE, "Неверный код")
-        }
+    /**
+     * Проверка кода без заведения аккаунта покупателя — вход владельца
+     * в кабинет заведения идёт через тот же код и ту же почту.
+     */
+    fun consumeCode(rawEmail: String, code: String) {
+        val address = normalizeEmail(rawEmail)
+        transaction { consumeCodeInTransaction(address, code) }
+    }
 
-        AuthCodes.deleteWhere { AuthCodes.phone eq phone }
+    private fun verifyInTransaction(address: String, code: String): Pair<UserProfile, Boolean> = transaction {
+        consumeCodeInTransaction(address, code)
 
-        val existing = Users.selectAll().where { Users.phone eq phone }.limit(1).firstOrNull()
+        val existing = Users.selectAll().where { Users.email eq address }.limit(1).firstOrNull()
         if (existing != null) {
-            Users.update({ Users.phone eq phone }) { it[lastSeenAt] = Instant.now() }
+            Users.update({ Users.email eq address }) { it[lastSeenAt] = Instant.now() }
             existing.toProfile() to false
         } else {
             val id = UUID.randomUUID().toString()
             Users.insert {
                 it[Users.id] = id
-                it[Users.phone] = phone
+                it[Users.email] = address
                 it[createdAt] = Instant.now()
                 it[lastSeenAt] = Instant.now()
             }
-            UserProfile(phone = phone) to true
+            UserProfile(email = address) to true
         }
+    }
+
+    /**
+     * Разбор одной попытки: код либо подошёл и стёрт, либо потрачена
+     * попытка. Возвращает идентификатор сообщения в Telegram, если код
+     * доставлялся через него.
+     */
+    private fun consumeCodeInTransaction(address: String, code: String) {
+        val row = LoginCodes.selectAll().where { LoginCodes.identity eq address }.limit(1).firstOrNull()
+            ?: throw ApiException(400, ErrorCode.INVALID_CODE, "Код не запрашивали или он уже использован")
+
+        if (row[LoginCodes.expiresAt] < Instant.now()) {
+            LoginCodes.deleteWhere { LoginCodes.identity eq address }
+            throw ApiException(400, ErrorCode.CODE_EXPIRED, "Код истёк, запросите новый")
+        }
+        if (row[LoginCodes.attempts] >= MAX_ATTEMPTS) {
+            LoginCodes.deleteWhere { LoginCodes.identity eq address }
+            throw ApiException(429, ErrorCode.TOO_MANY_REQUESTS, "Слишком много попыток, запросите новый код")
+        }
+        val expected = hmacSha256(config.codeHmacKey, "$address:${code.trim()}")
+        if (!constantTimeEquals(row[LoginCodes.codeHash], expected)) {
+            LoginCodes.update({ LoginCodes.identity eq address }) {
+                it[attempts] = LoginCodes.attempts + 1
+            }
+            throw ApiException(400, ErrorCode.INVALID_CODE, "Неверный код")
+        }
+
+        LoginCodes.deleteWhere { LoginCodes.identity eq address }
     }
 
     fun completeOnboarding(
@@ -156,6 +266,7 @@ class AuthService(private val config: Config) {
         gender: Gender?,
         age: Int?,
         city: String?,
+        phone: String?,
     ): UserProfile = transaction {
         Users.update({ Users.id eq userId }) {
             it[Users.firstName] = firstName.take(100)
@@ -163,6 +274,9 @@ class AuthService(private val config: Config) {
             it[Users.gender] = gender
             it[Users.age] = age
             if (city != null) it[Users.city] = city
+            // Телефон необязателен и не подтверждается. Пустую строку не
+            // пишем: колонка уникальна, и второй такой аккаунт не заведётся.
+            if (!phone.isNullOrBlank()) it[Users.phone] = normalizePhone(phone)
         }
         user(userId) ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Сессия недействительна")
     }
@@ -175,8 +289,8 @@ class AuthService(private val config: Config) {
             .firstOrNull()
     }
 
-    fun userIdByPhone(phone: String): String? = transaction {
-        Users.selectAll().where { Users.phone eq normalizePhone(phone) }.limit(1)
+    fun userIdByEmail(address: String): String? = transaction {
+        Users.selectAll().where { Users.email eq normalizeEmail(address) }.limit(1)
             .map { it[Users.id] }
             .firstOrNull()
     }
@@ -241,6 +355,12 @@ class AuthService(private val config: Config) {
         val now = Instant.now()
         if (subjectType == "admin") {
             adminSessionsRevokedAt = now
+            // И в базу: у админки нет своей строки с сессиями, а пережить
+            // перезапуск отзыв обязан — иначе деплой воскрешает утёкший токен.
+            ServerState.upsert {
+                it[key] = ServerState.ADMIN_REVOKED_AT
+                it[value] = now.toString()
+            }
             return@transaction
         }
         if (subjectType == "merchant") {
@@ -261,6 +381,11 @@ class AuthService(private val config: Config) {
     fun deleteAccount(userId: String) = transaction {
         val now = Instant.now()
         val updated = Users.update({ (Users.id eq userId) and Users.deletedAt.isNull() }) {
+            // Обе колонки уникальны, поэтому не обнуляем, а затираем
+            // случайным значением: null у одной строки не мешает, но
+            // затёртый адрес ещё и не даёт войти в удалённый аккаунт,
+            // просто запросив на него код заново.
+            it[email] = "deleted:" + randomToken(10)
             it[phone] = "deleted:" + randomToken(10)
             it[firstName] = ""
             it[lastName] = ""
@@ -277,25 +402,68 @@ class AuthService(private val config: Config) {
     }
 
     /** +7 700 000 00 00, 8700…, 7700… — всё приводим к +7XXXXXXXXXX. */
-    private fun normalizePhone(raw: String): String {
-        val digits = raw.filter(Char::isDigit)
-        val national = when {
-            digits.length == 11 && (digits.startsWith("8") || digits.startsWith("7")) -> digits.drop(1)
-            digits.length == 10 -> digits
-            else -> throw ApiException(400, ErrorCode.VALIDATION, "Некорректный номер телефона")
-        }
-        return "+7$national"
-    }
+    fun normalizePhone(raw: String): String = normalizeKzPhone(raw)
 
     /** В логи не должен попадать номер целиком: логи читает больше людей, чем базу. */
     private fun maskPhone(phone: String): String =
         if (phone.length < 6) "***" else phone.take(4) + "***" + phone.takeLast(2)
 }
 
+/**
+ * Один вид номера на весь сервер: под ним лежат коды входа, пользователи
+ * и привязка телефона владельца к заведению. Разойдись эти правила —
+ * человек с «8 700…» и он же с «+7 700…» стали бы разными людьми.
+ */
+internal fun normalizeKzPhone(raw: String): String {
+    val digits = raw.filter(Char::isDigit)
+    val national = when {
+        digits.length == 11 && (digits.startsWith("8") || digits.startsWith("7")) -> digits.drop(1)
+        digits.length == 10 -> digits
+        else -> throw ApiException(400, ErrorCode.VALIDATION, "Некорректный номер телефона")
+    }
+    return "+7$national"
+}
+
+/**
+ * Приведение адреса к одному виду.
+ *
+ * Регистр гасим целиком, хотя формально локальная часть регистрозависима:
+ * ни один почтовый сервис, которым пользуются люди, этим не пользуется,
+ * а без нормализации `Ivan@` и `ivan@` заводят два разных аккаунта на
+ * один ящик — и человек не понимает, куда делись его заказы.
+ */
+fun normalizeEmail(raw: String): String {
+    val address = raw.trim().lowercase()
+    val at = address.indexOf('@')
+    val dot = address.lastIndexOf('.')
+    // Проверка намеренно грубая: настоящий разбор адреса по RFC отвергает
+    // живые ящики чаще, чем ловит опечатки. Окончательный ответ даёт
+    // провайдер — он же вернёт BadAddress, если письмо некуда слать.
+    val looksLikeAddress = at > 0 &&
+        dot > at + 1 &&
+        dot < address.length - 1 &&
+        address.length <= 200 &&
+        address.none(Char::isWhitespace)
+    if (!looksLikeAddress) {
+        throw ApiException(400, ErrorCode.VALIDATION, "Проверьте адрес почты")
+    }
+    return address
+}
+
+/** В логи адрес целиком не пишем: логи читает больше людей, чем базу. */
+internal fun maskEmail(address: String): String {
+    val at = address.indexOf('@')
+    if (at <= 0) return "***"
+    val name = address.take(at)
+    val visible = if (name.length <= 2) name.take(1) else name.take(2)
+    return "$visible***${address.drop(at)}"
+}
+
 internal fun ResultRow.toProfile(): UserProfile = UserProfile(
     firstName = this[Users.firstName],
     lastName = this[Users.lastName],
-    phone = this[Users.phone],
+    email = this[Users.email].orEmpty(),
+    phone = this[Users.phone].orEmpty(),
     gender = this[Users.gender],
     age = this[Users.age],
 )

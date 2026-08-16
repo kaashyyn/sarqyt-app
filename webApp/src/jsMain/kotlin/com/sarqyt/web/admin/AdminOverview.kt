@@ -2,8 +2,11 @@ package com.sarqyt.web.admin
 
 import androidx.compose.runtime.Composable
 import com.sarqyt.api.AdminAlert
+import com.sarqyt.api.AlertCode
 import com.sarqyt.api.AdminOverview
 import com.sarqyt.api.TrafficMinute
+import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.t
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -19,12 +22,20 @@ fun OverviewScreen(store: AdminStore) {
     val data = store.overview
 
     Section {
-        H1({ classes(PS.h1) }) { Text("Обзор") }
-        P({ classes(PS.sub) }) { Text("Сервер, трафик и деньги за сегодня. Обновляется само каждые 15 секунд.") }
+        H1({ classes(PS.h1) }) { Text(t("Обзор", "Шолу", "Overview")) }
+        P({ classes(PS.sub) }) {
+            Text(
+                t(
+                    "Сервер, трафик и деньги за сегодня. Обновляется само каждые 15 секунд.",
+                    "Сервер, трафик және бүгінгі ақша. Әр 15 секунд сайын өзі жаңарады.",
+                    "Server, traffic and today’s money. Refreshes itself every 15 seconds.",
+                ),
+            )
+        }
 
         if (data == null) {
             Div({ classes(PS.emptyState); style { property("margin-top", "22px") } }) {
-                Text("Загружаем показатели…")
+                Text(t("Загружаем показатели…", "Көрсеткіштер жүктелуде…", "Loading metrics…"))
             }
             return@Section
         }
@@ -42,9 +53,15 @@ private fun Alerts(alerts: List<AdminAlert>) {
         Div({ classes(AS.alert); style { property("margin-top", "20px") } }) {
             Div({ classes(AS.alertDot, AS.ok) })
             Div {
-                Div({ classes(AS.alertTitle) }) { Text("Всё спокойно") }
+                Div({ classes(AS.alertTitle) }) { Text(t("Всё спокойно", "Бәрі тыныш", "All quiet")) }
                 Div({ classes(AS.alertText) }) {
-                    Text("Ошибок сервера нет, база отвечает, подозрительной активности за час не замечено.")
+                    Text(
+                        t(
+                            "Ошибок сервера нет, база отвечает, подозрительной активности за час не замечено.",
+                            "Сервер қатесі жоқ, база жауап беруде, соңғы сағатта күдікті әрекет байқалмады.",
+                            "No server errors, the database responds, no suspicious activity in the last hour.",
+                        ),
+                    )
                 }
             }
         }
@@ -62,8 +79,8 @@ private fun Alerts(alerts: List<AdminAlert>) {
             }) {
                 Div({ classes(AS.alertDot) })
                 Div {
-                    Div({ classes(AS.alertTitle) }) { Text(a.title) }
-                    Div({ classes(AS.alertText) }) { Text(a.detail) }
+                    Div({ classes(AS.alertTitle) }) { Text(alertTitle(a)) }
+                    Div({ classes(AS.alertText) }) { Text(alertDetail(a)) }
                 }
             }
         }
@@ -76,34 +93,56 @@ private fun ServerBlock(data: AdminOverview) {
     val heapPct = if (s.heapMaxMb == 0) 0 else s.heapUsedMb * 100 / s.heapMaxMb
 
     Div({ classes(PS.sectionGap) }) {
-        H2({ classes(PS.h2) }) { Text("Сервер") }
+        H2({ classes(PS.h2) }) { Text(t("Сервер", "Сервер", "Server")) }
         Div({ classes(AS.grid); style { property("margin-top", "12px") } }) {
             Tile(
-                value = if (s.dbOk) "${s.dbLatencyMs} мс" else "нет",
-                label = "база",
-                hint = if (s.dbOk) "ответ на проверочный запрос" else "запрос не прошёл",
+                value = if (s.dbOk) ms(s.dbLatencyMs) else t("нет", "жоқ", "down"),
+                label = t("база", "база", "database"),
+                hint = if (s.dbOk) t(
+                    "ответ на проверочный запрос",
+                    "тексеру сұрауына жауап",
+                    "response to the health query",
+                ) else t("запрос не прошёл", "сұрау өтпеді", "the query did not go through"),
                 accent = if (!s.dbOk) AS.crit else if (s.dbLatencyMs >= 500) AS.warn else AS.ok,
             )
-            Tile(uptime(s.uptimeSeconds), "аптайм", "с последнего перезапуска")
+            Tile(
+                uptime(s.uptimeSeconds),
+                t("аптайм", "аптайм", "uptime"),
+                t("с последнего перезапуска", "соңғы қайта қосудан бері", "since the last restart"),
+            )
             Tile(
                 value = "$heapPct%",
-                label = "память",
-                hint = "${s.heapUsedMb} из ${s.heapMaxMb} МБ",
+                label = t("память", "жады", "memory"),
+                hint = t(
+                    "${s.heapUsedMb} из ${s.heapMaxMb} МБ",
+                    "${s.heapMaxMb} МБ ішінен ${s.heapUsedMb}",
+                    "${s.heapUsedMb} of ${s.heapMaxMb} MB",
+                ),
                 accent = if (heapPct >= 90) AS.crit else if (heapPct >= 75) AS.warn else null,
             )
             Tile(
                 value = if (s.cpuLoadPct < 0) "—" else "${s.cpuLoadPct}%",
                 label = "CPU",
-                hint = if (s.cpuLoadPct < 0) "JVM не измерила" else "нагрузка процесса",
+                hint = if (s.cpuLoadPct < 0) t(
+                    "JVM не измерила",
+                    "JVM өлшемеді",
+                    "the JVM has not measured it",
+                ) else t("нагрузка процесса", "процесс жүктемесі", "process load"),
                 accent = if (s.cpuLoadPct >= 85) AS.warn else null,
             )
             Tile(
-                value = if (s.production) "боевой" else "демо",
-                label = "режим",
+                value = if (s.production) t("боевой", "нақты", "live") else t("демо", "демо", "demo"),
+                label = t("режим", "режим", "mode"),
                 hint = buildString {
-                    append(if (s.paymentsSimulated) "оплата симулируется" else "оплата боевая")
+                    append(
+                        if (s.paymentsSimulated) t("оплата симулируется", "төлем симуляцияда", "payments simulated")
+                        else t("оплата боевая", "төлем нақты", "payments live"),
+                    )
                     append(" · ")
-                    append(if (s.smsSimulated) "SMS в лог" else "SMS боевые")
+                    append(
+                        if (s.smsSimulated) t("код в лог", "код логқа", "code to the log")
+                        else t("код письмом", "код хатпен", "code by email"),
+                    )
                 },
                 accent = if (s.production) null else AS.warn,
             )
@@ -113,58 +152,83 @@ private fun ServerBlock(data: AdminOverview) {
 
 @Composable
 private fun TrafficBlock(data: AdminOverview) {
-    val t = data.traffic
+    // Не `t`: это имя занято функцией перевода.
+    val traffic = data.traffic
 
     Div({ classes(PS.sectionGap) }) {
-        H2({ classes(PS.h2) }) { Text("Трафик за час") }
+        H2({ classes(PS.h2) }) { Text(t("Трафик за час", "Сағаттық трафик", "Traffic over the hour")) }
 
         Div({ classes(PS.card); style { property("margin-top", "12px") } }) {
             Sparkline(data.minutes)
             Div({ classes(AS.sparkAxis) }) {
-                Span { Text("час назад") }
+                Span { Text(t("час назад", "бір сағат бұрын", "an hour ago")) }
                 Span {
                     val peak = data.minutes.maxOfOrNull { it.total } ?: 0
-                    Text("пик $peak запр./мин")
+                    Text(t("пик $peak запр./мин", "шыңы $peak сұр./мин", "peak $peak req/min"))
                 }
-                Span { Text("сейчас") }
+                Span { Text(t("сейчас", "қазір", "now")) }
             }
         }
 
         Div({ classes(AS.grid); style { property("margin-top", "12px") } }) {
-            Tile(t.rpm.toString(), "запросов/мин", "за прошлую минуту")
-            Tile(t.requestsHour.toString(), "за час", "всего запросов")
             Tile(
-                value = t.errors5xxHour.toString(),
-                label = "ошибок 5xx",
-                hint = "сбои на нашей стороне",
-                accent = if (t.errors5xxHour > 0) AS.crit else null,
+                traffic.rpm.toString(),
+                t("запросов/мин", "сұрау/мин", "requests/min"),
+                t("за прошлую минуту", "өткен минутта", "over the last minute"),
             )
             Tile(
-                value = t.rejected429Hour.toString(),
-                label = "отбито лимитером",
-                hint = "429 за час",
-                accent = if (t.rejected429Hour >= 50) AS.warn else null,
+                traffic.requestsHour.toString(),
+                t("за час", "сағатына", "over the hour"),
+                t("всего запросов", "барлық сұрау", "requests in total"),
             )
             Tile(
-                value = t.unauthorizedHour.toString(),
-                label = "отказов 401/403",
-                hint = "чужие и протухшие токены",
-                accent = if (t.unauthorizedHour >= 50) AS.warn else null,
+                value = traffic.errors5xxHour.toString(),
+                label = t("ошибок 5xx", "5xx қатесі", "5xx errors"),
+                hint = t("сбои на нашей стороне", "біздің жақтағы ақаулар", "failures on our side"),
+                accent = if (traffic.errors5xxHour > 0) AS.crit else null,
             )
-            Tile("${t.p95Ms} мс", "p95", "медленнее только 5% запросов")
+            Tile(
+                value = traffic.rejected429Hour.toString(),
+                label = t("отбито лимитером", "лимитер тойтарды", "blocked by the limiter"),
+                hint = t("429 за час", "сағатына 429", "429s over the hour"),
+                accent = if (traffic.rejected429Hour >= 50) AS.warn else null,
+            )
+            Tile(
+                value = traffic.unauthorizedHour.toString(),
+                label = t("отказов 401/403", "401/403 бас тарту", "401/403 rejections"),
+                hint = t("чужие и протухшие токены", "бөтен және ескірген токендер", "foreign and stale tokens"),
+                accent = if (traffic.unauthorizedHour >= 50) AS.warn else null,
+            )
+            Tile(
+                ms(traffic.p95Ms),
+                "p95",
+                t(
+                    "медленнее только 5% запросов",
+                    "сұраулардың тек 5%-ы баяуырақ",
+                    "only 5% of requests are slower",
+                ),
+            )
         }
 
-        if (t.topEndpoints.isNotEmpty()) {
+        if (traffic.topEndpoints.isNotEmpty()) {
             Div({ classes(PS.card, PS.sectionGap) }) {
-                H2({ classes(PS.h2) }) { Text("Куда идут запросы") }
+                H2({ classes(PS.h2) }) { Text(t("Куда идут запросы", "Сұраулар қайда барады", "Where requests go")) }
                 Div({ style { property("margin-top", "8px") } }) {
-                    t.topEndpoints.forEach { e ->
+                    traffic.topEndpoints.forEach { e ->
                         Div({ classes(AS.kv) }) {
                             Span({ classes(AS.kvKey, AS.mono) }) { Text(e.path) }
                             Span({ classes(AS.kvVal) }) {
-                                Text("${e.count} · ${e.avgMs} мс")
+                                Text("${e.count} · ${ms(e.avgMs)}")
                                 if (e.errors > 0) {
-                                    Span({ classes(AS.crit) }) { Text(" · ${e.errors} с ошибкой") }
+                                    Span({ classes(AS.crit) }) {
+                                        Text(
+                                            " · " + t(
+                                                "${e.errors} с ошибкой",
+                                                "${e.errors} қатемен",
+                                                "${e.errors} failed",
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -180,23 +244,60 @@ private fun BusinessBlock(data: AdminOverview) {
     val b = data.business
 
     Div({ classes(PS.sectionGap) }) {
-        H2({ classes(PS.h2) }) { Text("Дела") }
+        H2({ classes(PS.h2) }) { Text(t("Дела", "Істер", "Business")) }
         Div({ classes(AS.grid); style { property("margin-top", "12px") } }) {
-            Tile(b.ordersToday.toString(), "заказов сегодня", "с полуночи по Астане")
-            Tile(b.revenueToday.tenge(), "оборот сегодня", "до вычета комиссии")
-            Tile(b.ordersActive.toString(), "ждут выдачи", "оплачены, ещё не забраны")
-            Tile(b.bagsLeft.toString(), "боксов на витрине", "${b.listingsActive} активных предложений")
-            Tile("${b.merchantsActive}/${b.merchantsTotal}", "заведений", "включено из всех")
-            Tile(b.usersTotal.toString(), "покупателей", "+${b.usersToday} сегодня")
+            Tile(
+                b.ordersToday.toString(),
+                t("заказов сегодня", "бүгінгі тапсырыс", "orders today"),
+                t("с полуночи по Астане", "Астана уақытымен түн ортасынан", "since midnight, Astana time"),
+            )
+            Tile(
+                b.revenueToday.tenge(),
+                t("оборот сегодня", "бүгінгі айналым", "revenue today"),
+                t("до вычета комиссии", "комиссия шегерілгенге дейін", "before commission"),
+            )
+            Tile(
+                b.ordersActive.toString(),
+                t("ждут выдачи", "беруді күтуде", "awaiting pickup"),
+                t("оплачены, ещё не забраны", "төленген, әлі алынбаған", "paid, not collected yet"),
+            )
+            Tile(
+                b.bagsLeft.toString(),
+                t("боксов на витрине", "витринадағы бокстар", "boxes on the storefront"),
+                count(
+                    b.listingsActive,
+                    "активное предложение", "активных предложения", "активных предложений",
+                    "белсенді ұсыныс",
+                    "active offer", "active offers",
+                ),
+            )
+            Tile(
+                "${b.merchantsActive}/${b.merchantsTotal}",
+                t("заведений", "мекемелер", "venues"),
+                t("включено из всех", "барлығының ішінде қосулы", "enabled out of all"),
+            )
+            Tile(
+                b.usersTotal.toString(),
+                t("покупателей", "сатып алушылар", "customers"),
+                t("+${b.usersToday} сегодня", "бүгін +${b.usersToday}", "+${b.usersToday} today"),
+            )
             if (b.paymentsStuck > 0) {
                 Tile(
                     value = b.paymentsStuck.toString(),
-                    label = "зависших платежей",
-                    hint = "боксы заняты, оплата не пришла",
+                    label = t("зависших платежей", "ілініп қалған төлем", "stuck payments"),
+                    hint = t(
+                        "боксы заняты, оплата не пришла",
+                        "бокстар бос емес, төлем келмеді",
+                        "boxes are held, payment never arrived",
+                    ),
                     accent = AS.warn,
                 )
             }
-            Tile(b.ordersTotal.toString(), "заказов всего", "за всё время")
+            Tile(
+                b.ordersTotal.toString(),
+                t("заказов всего", "барлық тапсырыс", "orders in total"),
+                t("за всё время", "бүкіл уақыт бойы", "all time"),
+            )
         }
     }
 }
@@ -221,7 +322,18 @@ private fun Sparkline(minutes: List<TrafficMinute>) {
                 // Минимум 3% — иначе пустые минуты исчезают, и график
                 // выглядит короче часа.
                 style { property("height", "${maxOf(pct, 3)}%") }
-                attr("title", "${m.minute} UTC · ${m.total} запр." + if (m.errors > 0) ", ${m.errors} с ошибкой" else "")
+                attr(
+                    "title",
+                    t(
+                        "${m.minute} UTC · ${m.total} запр.",
+                        "${m.minute} UTC · ${m.total} сұр.",
+                        "${m.minute} UTC · ${m.total} req.",
+                    ) + if (m.errors > 0) t(
+                        ", ${m.errors} с ошибкой",
+                        ", ${m.errors} қатемен",
+                        ", ${m.errors} failed",
+                    ) else "",
+                )
             })
         }
     }
@@ -241,9 +353,101 @@ private fun uptime(seconds: Long): String {
     val days = seconds / 86_400
     val hours = (seconds % 86_400) / 3_600
     val minutes = (seconds % 3_600) / 60
+    val d = t("д", "к", "d")
+    val h = t("ч", "сағ", "h")
+    val m = t("мин", "мин", "min")
     return when {
-        days > 0 -> "$days д $hours ч"
-        hours > 0 -> "$hours ч $minutes мин"
-        else -> "$minutes мин"
+        days > 0 -> "$days $d $hours $h"
+        hours > 0 -> "$hours $h $minutes $m"
+        else -> "$minutes $m"
     }
+}
+
+/** Миллисекунды: в казахском и английском сокращение своё. */
+private fun ms(value: Int): String = "$value " + t("мс", "мс", "ms")
+
+// ── Тревоги ──────────────────────────────────────────────────
+//
+// Сервер присылает готовый текст по-русски и код той же тревоги. Панель
+// пишет своё, а серверную фразу оставляет запасной: код, которого этот
+// билд не знает, лучше показать по-русски, чем не показать вовсе.
+
+private fun alertTitle(a: AdminAlert): String = when (a.code) {
+    AlertCode.DB_DOWN -> t("База не отвечает", "База жауап бермейді", "The database is down")
+    AlertCode.SERVER_ERRORS -> t(
+        "Ошибки сервера: ${a.value} за час",
+        "Сервер қателері: сағатына ${a.value}",
+        "Server errors: ${a.value} in the last hour",
+    )
+    AlertCode.ADMIN_BRUTEFORCE -> t(
+        "Подбор пароля админки: ${a.value} попыток за час",
+        "Әкімші құпиясөзін іріктеу: сағатына ${a.value} әрекет",
+        "Admin password guessing: ${a.value} attempts in the last hour",
+    )
+    AlertCode.RATE_LIMITED -> t(
+        "Лимитер отбил ${a.value} запросов за час",
+        "Лимитер сағатына ${a.value} сұрауды тойтарды",
+        "The limiter blocked ${a.value} requests in the last hour",
+    )
+    AlertCode.PAYMENTS_STUCK -> t(
+        "Зависших платежей: ${a.value}",
+        "Ілініп қалған төлемдер: ${a.value}",
+        "Stuck payments: ${a.value}",
+    )
+    AlertCode.HEAP_HIGH -> t(
+        "Память на пределе: ${a.value} из ${a.limit} МБ",
+        "Жады шегінде: ${a.limit} МБ ішінен ${a.value}",
+        "Memory near the limit: ${a.value} of ${a.limit} MB",
+    )
+    AlertCode.DB_SLOW -> t(
+        "База отвечает медленно: ${ms(a.value)}",
+        "База баяу жауап беруде: ${ms(a.value)}",
+        "The database is slow: ${ms(a.value)}",
+    )
+    AlertCode.DEMO_MODE -> t("Демонстрационный режим", "Демо режимі", "Demo mode")
+    else -> a.title
+}
+
+private fun alertDetail(a: AdminAlert): String = when (a.code) {
+    AlertCode.DB_DOWN -> t(
+        "Запрос к Postgres не прошёл. Витрина и заказы сейчас не работают.",
+        "Postgres-ке сұрау өтпеді. Витрина мен тапсырыстар қазір жұмыс істемейді.",
+        "The query to Postgres failed. The storefront and orders are down.",
+    )
+    AlertCode.SERVER_ERRORS -> t(
+        "Каждая пятисотка — чей-то не оформленный заказ. Смотри логи контейнера api.",
+        "Әрбір 500 — біреудің рәсімделмеген тапсырысы. api контейнерінің логтарын қараңыз.",
+        "Every 500 is someone’s lost order. Check the api container logs.",
+    )
+    AlertCode.ADMIN_BRUTEFORCE -> t(
+        "Проверь вкладку «Безопасность» и забань адрес.",
+        "«Қауіпсіздік» қойындысын қарап, мекенжайды бұғаттаңыз.",
+        "Check the Security tab and ban the address.",
+    )
+    AlertCode.RATE_LIMITED -> t(
+        "Похоже на перебор кодов. Виновника видно во вкладке «Безопасность».",
+        "Кодтарды іріктеуге ұқсайды. Кінәлі «Қауіпсіздік» қойындысында көрінеді.",
+        "Looks like code guessing. The culprit is visible on the Security tab.",
+    )
+    AlertCode.PAYMENTS_STUCK -> t(
+        "Боксы зарезервированы, оплата не подтвердилась. Проверь вебхук Kaspi.",
+        "Бокстар брондалған, төлем расталмады. Kaspi вебхугын тексеріңіз.",
+        "Boxes are reserved but payment never confirmed. Check the Kaspi webhook.",
+    )
+    AlertCode.HEAP_HIGH -> t(
+        "JVM близка к лимиту heap. Ещё немного — и посыплются 500-е.",
+        "JVM heap шегіне жақын. Тағы сәл — 500-ші қателер басталады.",
+        "The JVM is near its heap limit. A little more and 500s start.",
+    )
+    AlertCode.DB_SLOW -> t(
+        "Обычно это единицы миллисекунд.",
+        "Әдетте бұл бірнеше миллисекунд.",
+        "Normally this is a few milliseconds.",
+    )
+    AlertCode.DEMO_MODE -> t(
+        "Доставка кода и оплата симулируются: деньги не списываются, код входа пишется в лог сервера.",
+        "Код жеткізу мен төлем симуляцияда: ақша алынбайды, кіру коды сервер логына жазылады.",
+        "Code delivery and payments are simulated: no money moves, the sign-in code goes to the server log.",
+    )
+    else -> a.detail
 }

@@ -3,12 +3,16 @@ package com.sarqyt.web.admin
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.sarqyt.api.AdminApplicationDto
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.web.i18n.apiErrorText
+import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.net.WebApiException
 import kotlinx.browser.sessionStorage
@@ -43,6 +47,8 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var merchants by mutableStateOf<List<AdminMerchantDto>>(emptyList())
         private set
+    var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
+        private set
 
     var authorized by mutableStateOf(false)
         private set
@@ -56,6 +62,15 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var updatedAt by mutableStateOf<String?>(null)
         private set
     var toast by mutableStateOf<String?>(null)
+
+    /**
+     * Тост с новым кодом кабинета висит дольше остальных — его надо успеть
+     * списать. Раньше это опознавалось по подстроке «Код для» в самом тексте;
+     * с переводом такая проверка тихо перестала бы срабатывать на двух
+     * языках из трёх, поэтому теперь это отдельный признак.
+     */
+    var codeToast by mutableStateOf(false)
+        private set
 
     /** Фильтры вкладки «Заказы»: в сторе, чтобы переживать переключение вкладок. */
     var orderStatus by mutableStateOf<OrderStatus?>(null)
@@ -87,8 +102,12 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 .onFailure { e ->
                     loginError = when (e) {
-                        is WebApiException -> e.message
-                        else -> "Сервер недоступен. Проверьте, что бэкенд запущен."
+                        is WebApiException -> apiErrorText(e.code, e.message)
+                        else -> t(
+                            "Сервер недоступен. Проверьте, что бэкенд запущен.",
+                            "Сервер қолжетімсіз. Бэкенд іске қосылғанын тексеріңіз.",
+                            "The server is unreachable. Check that the backend is running.",
+                        )
                     }
                 }
             loading = false
@@ -104,6 +123,7 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         security = null
         orders = emptyList()
         merchants = emptyList()
+        applications = emptyList()
     }
 
     // ── Данные ───────────────────────────────────────────────
@@ -157,16 +177,48 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
 
     // ── Действия ─────────────────────────────────────────────
 
-    fun cancelOrder(id: String) = act("Заказ $id отменён, деньги к возврату") {
+    fun cancelOrder(id: String) = act(
+        t(
+            "Заказ $id отменён, деньги к возврату",
+            "$id тапсырысы жойылды, ақша қайтарылады",
+            "Order $id cancelled, refund pending",
+        ),
+    ) {
         api.adminCancelOrder(id)
         loadOrders()
     }
 
     fun setMerchantActive(merchant: AdminMerchantDto, active: Boolean) = act(
-        if (active) "«${merchant.name}» снова на витрине"
-        else "«${merchant.name}» выключено, сессии кабинета сброшены",
+        if (active) t(
+            "«${merchant.name}» снова на витрине",
+            "«${merchant.name}» витринаға қайта шықты",
+            "“${merchant.name}” is back on the storefront",
+        ) else t(
+            "«${merchant.name}» выключено, сессии кабинета сброшены",
+            "«${merchant.name}» өшірілді, кабинет сеанстары тоқтатылды",
+            "“${merchant.name}” is off, dashboard sessions revoked",
+        ),
     ) {
         api.adminSetMerchantActive(merchant.id, active)
+        loadMerchants()
+    }
+
+    /**
+     * Привязка телефона владельца: по нему он входит в кабинет кодом
+     * письмом. Пустая строка отвязывает номер.
+     */
+    fun setOwnerPhone(merchant: AdminMerchantDto, phone: String) = act(
+        if (phone.isBlank()) t(
+            "Номер владельца «${merchant.name}» отвязан",
+            "«${merchant.name}» иесінің нөмірі ажыратылды",
+            "Owner phone for “${merchant.name}” unlinked",
+        ) else t(
+            "Владелец «${merchant.name}» входит по $phone",
+            "«${merchant.name}» иесі $phone арқылы кіреді",
+            "Owner of “${merchant.name}” signs in with $phone",
+        ),
+    ) {
+        api.adminSetOwnerPhone(merchant.id, phone)
         loadMerchants()
     }
 
@@ -177,35 +229,110 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     fun reissueCode(merchant: AdminMerchantDto) {
         scope.launch {
             runCatching { api.adminReissueCode(merchant.id) }
-                .onSuccess { toast = "Код для «${merchant.name}»: ${it.code} — запишите, второй раз не покажем" }
-                .onFailure { toast = it.userMessage() }
+                .onSuccess {
+                    codeToast = true
+                    toast = t(
+                        "Код для «${merchant.name}»: ${it.code} — запишите, второй раз не покажем",
+                        "«${merchant.name}» коды: ${it.code} — жазып алыңыз, екінші рет көрсетілмейді",
+                        "Code for “${merchant.name}”: ${it.code} — write it down, it will not be shown again",
+                    )
+                }
+                .onFailure { codeToast = false; toast = it.userMessage() }
         }
     }
 
-    fun ban(ip: String, hours: Int) = act(
-        if (hours == 0) "$ip забанен бессрочно" else "$ip забанен на $hours ч",
+    // ── Заявки ───────────────────────────────────────────────
+
+    fun loadApplications() {
+        scope.launch {
+            runCatching { api.adminApplications() }
+                .onSuccess { applications = it.applications }
+                .onFailure { failed(it) }
+        }
+    }
+
+    /**
+     * Одобрение. Код кабинета, как и при перевыпуске, показывается тостом
+     * один раз — на сервере остаётся только его HMAC.
+     *
+     * Владельцу его диктовать не обязательно: телефон из заявки привязан
+     * при одобрении, и в кабинет он войдёт по коду, который придёт ему сам.
+     */
+    fun approveApplication(app: AdminApplicationDto, lat: Double, lng: Double, imageUrl: String) {
+        scope.launch {
+            runCatching {
+                api.adminApproveApplication(
+                    app.id,
+                    ApproveApplicationRequest(lat = lat, lng = lng, imageUrl = imageUrl),
+                )
+            }
+                .onSuccess {
+                    codeToast = true
+                    toast = if (it.ownerCanSignInHimself) {
+                        t(
+                            "«${app.name}» подключено. Код кабинета: ${it.loginCode} — запишите. Владелец ${it.ownerPhone} войдёт по своему номеру.",
+                            "«${app.name}» қосылды. Кабинет коды: ${it.loginCode} — жазып алыңыз. Иесі ${it.ownerPhone} өз нөмірімен кіреді.",
+                            "“${app.name}” is connected. Dashboard code: ${it.loginCode} — write it down. The owner ${it.ownerPhone} signs in with their own number.",
+                        )
+                    } else {
+                        t(
+                            "«${app.name}» подключено. Код кабинета: ${it.loginCode} — продиктуйте владельцу, почта не подключена.",
+                            "«${app.name}» қосылды. Кабинет коды: ${it.loginCode} — иесіне айтыңыз, пошта қосылмаған.",
+                            "“${app.name}” is connected. Dashboard code: ${it.loginCode} — read it to the owner, email is not configured.",
+                        )
+                    }
+                    loadApplications()
+                    loadMerchants()
+                }
+                .onFailure { codeToast = false; toast = it.userMessage() }
+        }
+    }
+
+    fun rejectApplication(app: AdminApplicationDto) = act(
+        t("Заявка «${app.name}» отклонена", "«${app.name}» өтінімі қабылданбады", "Application “${app.name}” rejected"),
     ) {
+        api.adminRejectApplication(app.id)
+        loadApplications()
+    }
+
+    fun ban(ip: String, hours: Int) = act(
+        if (hours == 0) t(
+            "$ip забанен бессрочно",
+            "$ip мерзімсіз бұғатталды",
+            "$ip banned permanently",
+        ) else t(
+            "$ip забанен на $hours ч",
+            "$ip $hours сағатқа бұғатталды",
+            "$ip banned for $hours h",
+        ),
+    ) {
+        // Причина уходит на сервер и живёт в его журнале, а не на экране,
+        // поэтому остаётся на одном языке — русском, как и остальной лог.
         api.adminBan(ip, reason = "Забанен из панели", hours = hours)
         runCatching { api.adminSecurity() }.onSuccess { security = it }
     }
 
-    fun unban(ip: String) = act("$ip разбанен") {
+    fun unban(ip: String) = act(t("$ip разбанен", "$ip бұғаттан шығарылды", "$ip unbanned")) {
         api.adminUnban(ip)
         runCatching { api.adminSecurity() }.onSuccess { security = it }
     }
 
-    fun resetLimits(ip: String) = act("Лимиты для $ip сброшены") {
+    fun resetLimits(ip: String) = act(
+        t("Лимиты для $ip сброшены", "$ip лимиттері тазартылды", "Limits reset for $ip"),
+    ) {
         api.adminResetLimits(ip)
     }
 
-    fun revoke(type: String, id: String) = act("Сессии сброшены") {
+    fun revoke(type: String, id: String) = act(
+        t("Сессии сброшены", "Сеанстар тоқтатылды", "Sessions revoked"),
+    ) {
         api.adminRevoke(type, id)
     }
 
     private fun act(success: String, block: suspend () -> Unit) {
         scope.launch {
             runCatching { block() }
-                .onSuccess { toast = success }
+                .onSuccess { codeToast = false; toast = success }
                 .onFailure { toast = it.userMessage() }
         }
     }
@@ -218,7 +345,11 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     private fun failed(error: Throwable) {
         if (error is WebApiException && error.code == ErrorCode.UNAUTHORIZED) {
             logout()
-            loginError = "Сессия истекла, войдите заново"
+            loginError = t(
+                "Сессия истекла, войдите заново",
+                "Сеанс аяқталды, қайта кіріңіз",
+                "The session has expired, sign in again",
+            )
         } else {
             offline = true
         }
@@ -226,6 +357,6 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
 }
 
 private fun Throwable.userMessage(): String = when (this) {
-    is WebApiException -> message
-    else -> "Нет связи с сервером"
+    is WebApiException -> apiErrorText(code, message)
+    else -> t("Нет связи с сервером", "Сервермен байланыс жоқ", "No connection to the server")
 }

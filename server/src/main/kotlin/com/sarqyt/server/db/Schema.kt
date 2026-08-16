@@ -1,8 +1,11 @@
 package com.sarqyt.server.db
 
+import com.sarqyt.api.ApplicationStatus
+import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
+import com.sarqyt.model.ListingKind
 import com.sarqyt.model.OrderStatus
 import org.jetbrains.exposed.dao.id.LongIdTable
 import org.jetbrains.exposed.sql.Table
@@ -18,7 +21,23 @@ import org.jetbrains.exposed.sql.javatime.timestamp
 
 object Users : Table("users") {
     val id = varchar("id", 36)
-    val phone = varchar("phone", 20).uniqueIndex()
+    /**
+     * Ключ входа. Telegram Gateway берёт деньги вперёд и в Казахстане
+     * недоступен без Fragment, поэтому канал доставки кода — почта,
+     * а адрес стал тем, чем раньше был телефон.
+     *
+     * Nullable ради строк, заведённых до переезда: у них почты нет, пока
+     * человек не войдёт снова. Уникальность при этом сохраняется —
+     * NULL в уникальном индексе не конфликтуют друг с другом.
+     */
+    val email = varchar("email", 200).nullable().uniqueIndex()
+    /**
+     * Телефон. Больше не подтверждается кодом и не является ключом: его
+     * спрашивают в онбординге, чтобы заведение могло позвонить, если
+     * с заказом что-то не так. Выдачу опознаёт код и QR, а не номер,
+     * поэтому неподтверждённый телефон ничего не ломает.
+     */
+    val phone = varchar("phone", 20).nullable().uniqueIndex()
     val firstName = varchar("first_name", 100).default("")
     val lastName = varchar("last_name", 100).default("")
     val gender = enumerationByName("gender", 16, Gender::class).nullable()
@@ -38,13 +57,44 @@ object Users : Table("users") {
     override val primaryKey = PrimaryKey(id)
 }
 
-/** Одноразовые коды входа. Хранится хэш, не сам код. */
+/**
+ * Одноразовые коды входа. Хранится хэш, не сам код.
+ *
+ * Ключ — «идентификатор»: адрес почты в нижнем регистре у покупателей
+ * и владельцев, а не телефон. Отдельная таблица, а не переделанная
+ * [AuthCodes], намеренно: сменить первичный ключ существующей таблицы
+ * миграцией «добавь недостающие колонки» нельзя, а ронять живые коды
+ * ради переезда незачем — они протухнут сами за пять минут.
+ */
+object LoginCodes : Table("login_codes") {
+    val identity = varchar("identity", 200)
+    val codeHash = varchar("code_hash", 64)
+    val expiresAt = timestamp("expires_at")
+    val attempts = integer("attempts").default(0)
+    val createdAt = timestamp("created_at")
+
+    override val primaryKey = PrimaryKey(identity)
+}
+
+/**
+ * Коды входа по телефону из эпохи Telegram Gateway.
+ *
+ * Не используется с переездом на почту. Оставлена, чтобы миграция не
+ * трогала данные: дропнуть её можно отдельным шагом, когда станет ясно,
+ * что откатываться не придётся.
+ */
 object AuthCodes : Table("auth_codes") {
     val phone = varchar("phone", 20)
     val codeHash = varchar("code_hash", 64)
     val expiresAt = timestamp("expires_at")
     val attempts = integer("attempts").default(0)
     val createdAt = timestamp("created_at")
+    /**
+     * Идентификатор сообщения в Telegram Gateway. Нужен, чтобы после
+     * успешного входа отозвать код из чата: пользоваться им больше нельзя,
+     * а лежать он там будет.
+     */
+    val requestId = varchar("request_id", 64).nullable()
 
     override val primaryKey = PrimaryKey(phone)
 }
@@ -59,7 +109,13 @@ object Merchants : Table("merchants") {
     val address = text("address")
     val rating = float("rating").default(4.8f)
     val imageUrl = text("image_url")
-    val commissionPct = integer("commission_pct").default(25)
+    /**
+     * Сервисный сбор Sarqyt App за бокс, ₸: его платит покупатель сверх
+     * цены, заведению уходит полная цена. Раньше здесь лежал процент
+     * от выручки заведения (commission_pct) — та колонка осталась в базе
+     * неиспользуемой и заполняется своим DEFAULT.
+     */
+    val serviceFee = integer("commission_per_box").default(DEFAULT_SERVICE_FEE)
     /**
      * Код входа в кабинет: хранится как HMAC, а не открытым текстом —
      * дамп базы больше не даёт доступа во все кабинеты сразу.
@@ -71,6 +127,27 @@ object Merchants : Table("merchants") {
      * первого запуска новой версии всегда null.
      */
     val loginCode = varchar("login_code", 32).nullable()
+    /**
+     * Телефон владельца: по нему он входит в кабинет кодом из Telegram,
+     * не называя код заведения. Код один на всех и не отбирается у
+     * уволившегося кассира — телефон отбирается.
+     *
+     * Уникален: иначе по одному номеру нельзя было бы понять, в чей
+     * кабинет пускать.
+     */
+    val ownerPhone = varchar("owner_phone", 20).nullable().uniqueIndex()
+    /**
+     * Почта владельца — то, чем стал [ownerPhone] после переезда с Telegram.
+     * По ней приходит код входа в кабинет; телефон остаётся для связи.
+     */
+    val ownerEmail = varchar("owner_email", 200).nullable().uniqueIndex()
+    /**
+     * Токен QR выдачи. Висит на кассе распечатанным, поэтому он не секрет
+     * сам по себе: по нему нельзя ни войти в кабинет, ни узнать заказы —
+     * только закрыть свой собственный заказ в этом заведении. Утёкший
+     * токен перевыпускается, старый сразу перестаёт работать.
+     */
+    val pickupQrToken = varchar("pickup_qr_token", 32).nullable().uniqueIndex()
     val active = bool("active").default(true)
     val createdAt = timestamp("created_at")
     /** Отзыв токенов кабинета — см. [Users.sessionsRevokedAt]. */
@@ -81,6 +158,15 @@ object Merchants : Table("merchants") {
 
 object Listings : LongIdTable("listings") {
     val merchantId = varchar("merchant_id", 36).references(Merchants.id)
+    /**
+     * Сюрприз-бокс или конкретная позиция. Со значением по умолчанию:
+     * всё, что выставлено до появления колонки, — боксы.
+     */
+    val kind = enumerationByName("kind", 16, ListingKind::class).default(ListingKind.SURPRISE_BOX)
+    /** Название позиции; у бокса пустое — см. [com.sarqyt.model.Listing.title]. */
+    val title = varchar("title", 120).default("")
+    /** Фото позиции; пусто — витрина берёт фото заведения. */
+    val photoUrl = text("photo_url").default("")
     val description = text("description")
     val price = integer("price")
     val oldPrice = integer("old_price")
@@ -103,7 +189,15 @@ object Orders : Table("orders") {
     val listingId = long("listing_id").references(Listings.id)
     val status = enumerationByName("status", 16, OrderStatus::class)
     val pickupCode = varchar("pickup_code", 8)
+    /** Сколько всего заплатил покупатель: цена бокса плюс сервисный сбор. */
     val pricePaid = integer("price_paid")
+
+    /**
+     * Сервисный сбор, удержанный в этом заказе. Хранится в самом заказе,
+     * а не берётся из настроек заведения: смена тарифа не должна задним
+     * числом менять уже посчитанные выплаты.
+     */
+    val serviceFee = integer("service_fee").default(0)
     val savedMoney = integer("saved_money")
     val savedCo2Kg = float("saved_co2_kg").default(2.5f)
     val createdAt = timestamp("created_at")
@@ -162,4 +256,56 @@ object BannedIps : Table("banned_ips") {
     override val primaryKey = PrimaryKey(ip)
 }
 
-val ALL_TABLES = arrayOf(Users, AuthCodes, Merchants, Listings, Orders, Payments, PushTokens, BannedIps)
+/**
+ * Заявки заведений на подключение.
+ *
+ * Форма на partner.sarqytapp.com отправляла их в `POST /partner/apply`,
+ * которого на сервере не существовало: заведение заполняло анкету,
+ * получало 404 и уходило. Заявки просто терялись.
+ */
+object PartnerApplications : Table("partner_applications") {
+    val id = varchar("id", 24)
+    val name = varchar("name", 150)
+    /** Категории через запятую: их читает человек, а не выборка по ним. */
+    val categories = varchar("categories", 200)
+    val city = varchar("city", 50)
+    val address = text("address")
+    val contactName = varchar("contact_name", 100)
+    /** Почта владельца — по ней он потом войдёт в кабинет. */
+    val email = varchar("email", 200).default("")
+    val phone = varchar("phone", 20)
+    val bin = varchar("bin", 20).default("")
+    val comment = text("comment")
+    val status = enumerationByName("status", 16, ApplicationStatus::class)
+    val createdAt = timestamp("created_at")
+    /** Адрес отправителя: по нему видно, что двести заявок пришли с одного места. */
+    val createdIp = varchar("created_ip", 45).default("")
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        index(false, phone)
+    }
+}
+
+/**
+ * Мелкое состояние сервера, которое должно пережить перезапуск.
+ *
+ * Первый жилец — момент отзыва админских сессий. Он лежал в памяти
+ * процесса, и передеплой воскрешал отозванные токены до конца их срока
+ * (до восьми часов) — ровно в сценарии «токен утёк, срочно жму выход».
+ */
+object ServerState : Table("server_state") {
+    val key = varchar("key", 64)
+    val value = varchar("value", 128)
+
+    override val primaryKey = PrimaryKey(key)
+
+    /** Ключ момента отзыва админских сессий. */
+    const val ADMIN_REVOKED_AT = "admin_sessions_revoked_at"
+}
+
+val ALL_TABLES = arrayOf(
+    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, PushTokens, BannedIps,
+    PartnerApplications, ServerState,
+)

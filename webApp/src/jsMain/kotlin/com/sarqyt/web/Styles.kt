@@ -10,6 +10,14 @@ import org.jetbrains.compose.web.css.*
  * `data-theme` на <html>, без перерисовки дерева.
  */
 object Tok {
+    /**
+     * Зелёный фирменного знака. Отдельно от палитры интерфейса: та
+     * построена на изумрудном, а знак пришёл из макета со своим,
+     * более приглушённым — подгонять его под UI значит рисовать
+     * не тот логотип.
+     */
+    const val brand = "#5F9774"
+
     const val green300 = "#6EE7B7"
     const val green400 = "#34D399"
     const val green500 = "#10B981"
@@ -119,24 +127,47 @@ object S : StyleSheet() {
 
     // ── Логотип ──────────────────────────────────────────────
 
+    /**
+     * Локап логотипа: знак работает буквой «s», дальше идёт «arqyt App».
+     *
+     * Пропорции сняты с фирменного макета и заданы в em от кегля слова,
+     * который живёт здесь: так знак и надпись остаются в одном масштабе,
+     * а узкой шапке достаточно поменять один `font-size`.
+     *
+     * Выравнивание по базовой линии, а не по центру: в макете пакет стоит
+     * на строке и выступает под неё ровно на 20,5% своей высоты.
+     */
     val logo by style {
         property("display", "inline-flex")
-        property("align-items", "center")
-        property("gap", "10px")
+        property("align-items", "baseline")
+        property("gap", "0")
+        property("font-size", "27px")
     }
 
     val logoMark by style {
-        property("width", "36px")
-        property("height", "36px")
+        // 1.744em — высота пакета в макете относительно высоты надписи
+        // с выносами (1.836 её высоты, а сама она 0.95 кегля).
+        property("width", "1.744em")
+        property("height", "1.744em")
         property("flex", "none")
-        property("filter", "drop-shadow(0 4px 12px rgba(16,185,129,.45))")
+        // Знак садится низом ровно на базовую линию слова — её задаёт
+        // вложенный <svg>. В фирменном макете пакет ещё и свисает под
+        // строку, но в шапке под ним идёт подпись, и свисающий знак на неё
+        // ложился, поэтому здесь он стоит на строке.
+        // Тень мягче прежней: она рисовалась под плашку-squircle, а у знака
+        // с прозрачными вырезами сильное свечение лезло сквозь ручку и лист.
+        property("filter", "drop-shadow(0 3px 8px rgba(0,0,0,.35))")
     }
 
     val logoWord by style {
         property("position", "relative")
+        // Бокс знака квадратный, а пакет занимает 84% его ширины — справа
+        // остаётся воздух. Отступ съедает его, оставляя тот же волосяной
+        // зазор до «arqyt», что и в макете.
+        property("margin-left", "-.131em")
         property("font-family", Tok.fontDisplay)
         property("font-weight", "900")
-        property("font-size", "27px")
+        property("font-size", "1em")
         property("letter-spacing", "-.055em")
         property("line-height", "1")
         property("background", "linear-gradient(96deg,${Tok.green300},${Tok.green500} 55%,${Tok.green600})")
@@ -148,13 +179,31 @@ object S : StyleSheet() {
     /** Акцентная точка над «y» — фирменный знак леттеринга. */
     val logoDot by style {
         property("position", "absolute")
-        property("right", "11px")
-        property("top", "-3px")
-        property("width", "6px")
-        property("height", "6px")
+        property("right", ".407em")
+        property("top", "-.111em")
+        property("width", ".222em")
+        property("height", ".222em")
         property("border-radius", "50%")
         property("background", Tok.green400)
         property("box-shadow", "0 0 10px ${Tok.green400}")
+    }
+
+    /**
+     * Видно только скринридеру.
+     *
+     * Нужно логотипу: на экране написано «arqyt App» — первую букву
+     * рисует знак, — и вслух это прочиталось бы как «аркыт».
+     */
+    val srOnly by style {
+        property("position", "absolute")
+        property("width", "1px")
+        property("height", "1px")
+        property("padding", "0")
+        property("margin", "-1px")
+        property("overflow", "hidden")
+        property("clip-path", "inset(50%)")
+        property("white-space", "nowrap")
+        property("border", "0")
     }
 
     val logoSub by style {
@@ -191,6 +240,15 @@ object S : StyleSheet() {
         property("flex-direction", "column")
         property("justify-content", "center")
         property("margin-right", "6px")
+        /*
+         * Локап приподнят на два пикселя.
+         *
+         * Блок центрируется по высоте вместе с подписью, но глаз считает
+         * серединой само слово — подпись из разрежённых капителей весит
+         * меньше. Из-за этого логотип казался осевшим относительно
+         * соседних плашек, хотя геометрически стоял ровно.
+         */
+        property("transform", "translateY(-2px)")
     }
 
     val pill by style {
@@ -239,6 +297,22 @@ object S : StyleSheet() {
         property("color", Tok.textDim)
         property("pointer-events", "none")
         property("display", "flex")
+    }
+
+    /** Крестик в поле поиска. Появляется только когда есть что стирать. */
+    val searchClear by style {
+        property("position", "absolute")
+        property("right", "8px")
+        property("top", "50%")
+        property("transform", "translateY(-50%)")
+        property("width", "32px")
+        property("height", "32px")
+        property("border-radius", "50%")
+        property("display", "inline-flex")
+        property("align-items", "center")
+        property("justify-content", "center")
+        property("color", Tok.textMuted)
+        property("cursor", "pointer")
     }
 
     val iconBtn by style {
@@ -316,6 +390,17 @@ object S : StyleSheet() {
         property("opacity", "1")
         property("transform", "none")
         property("pointer-events", "auto")
+    }
+
+    /**
+     * Меню языка висит у правого края шапки, поэтому раскрывается влево:
+     * городское меню прибито к `left: 0` и с этой позиции уехало бы
+     * за край экрана. Оно же и уже — в строке всего одно слово.
+     */
+    val menuRight by style {
+        property("left", "auto")
+        property("right", "0")
+        property("width", "210px")
     }
 
     val menuTitle by style {
@@ -750,6 +835,54 @@ object S : StyleSheet() {
         property("transition", "background .2s ${Tok.ease},color .2s ${Tok.ease},border-color .2s ${Tok.ease}")
     }
 
+    /**
+     * Счётчик на карточке. Появляется на месте «Забрать», как только бокс
+     * попал в корзину.
+     *
+     * Ширина совпадает с кнопкой, а по центру — не действие, а само число.
+     * Это и есть защита от случайного двойного клика: курсор после первого
+     * нажатия стоит в середине, и второй клик попадает в счётчик, а не в
+     * «плюс». При этом осознанно добавить ещё можно сразу, без задержек —
+     * блокировать кнопку на секунду оказалось хуже болезни.
+     */
+    val stepper by style {
+        property("min-width", "108px")
+        property("height", "36px")
+        property("padding", "0 4px")
+        property("border-radius", "999px")
+        property("background", Tok.surface2)
+        property("border", "1px solid ${Tok.line}")
+        property("display", "inline-flex")
+        property("align-items", "center")
+        property("justify-content", "space-between")
+        property("gap", "2px")
+        property("flex", "none")
+    }
+
+    val stepBtn by style {
+        property("width", "28px")
+        property("height", "28px")
+        property("border-radius", "50%")
+        property("display", "inline-flex")
+        property("align-items", "center")
+        property("justify-content", "center")
+        property("font-size", "17px")
+        property("font-weight", "800")
+        property("line-height", "1")
+        property("color", Tok.text)
+        property("cursor", "pointer")
+        property("transition", "background .16s ${Tok.ease}")
+    }
+
+    val stepNum by style {
+        property("min-width", "34px")
+        property("text-align", "center")
+        property("font-size", "13.5px")
+        property("font-weight", "800")
+        property("font-variant-numeric", "tabular-nums")
+        property("user-select", "none")
+    }
+
     // ── Фильтры и пустое состояние ───────────────────────────
 
     val filters by style {
@@ -912,6 +1045,12 @@ object S : StyleSheet() {
 
     val hideMd by style {}
 
+    /**
+     * Переключатель языка. Единственная кнопка шапки, которая переживает
+     * узкий экран: на телефоне язык меняют чаще, чем на ноутбуке.
+     */
+    val langBtn by style {}
+
     // ─────────────────────────────────────────────────────────
     // Составные правила: :hover, ::placeholder, вложенные
     // селекторы и медиазапросы. Идут после объявления классов,
@@ -970,6 +1109,8 @@ object S : StyleSheet() {
             property("color", "#04140F")
             property("border-color", "transparent")
         }
+        rule(".$stepBtn:hover") { property("background", "rgba(255,255,255,.10)") }
+        rule(".$stepBtn:disabled") { property("opacity", ".35"); property("cursor", "not-allowed") }
         rule(".$fav:hover") { property("transform", "scale(1.1)") }
         rule(".$favOn svg") { property("fill", "currentColor") }
 
@@ -995,6 +1136,12 @@ object S : StyleSheet() {
                 property("margin", "4px 0 2px")
             }
             at(".$hideMd") { property("display", "none") }
+            // Кнопка языка остаётся, но ужимается.
+            at(".$langBtn") {
+                property("height", "38px")
+                property("padding", "0 10px")
+                property("gap", "4px")
+            }
             at(".$banner") { property("min-height", "230px"); property("padding", "28px 24px") }
         }
         media(mediaMaxWidth(560.px)) {
@@ -1006,7 +1153,8 @@ object S : StyleSheet() {
             // ссылка на приложение дублируется в подвале и баннерах.
             at(".$btnPrimary") { property("display", "none") }
             at(".$headerIn") { property("gap", "10px") }
-            at(".$logoWord") { property("font-size", "24px") }
+            // Кегль задаётся на локапе: знак привязан к нему в em.
+            at(".$logo") { property("font-size", "24px") }
             at(".$banners") { property("margin-top", "26px") }
         }
     }
