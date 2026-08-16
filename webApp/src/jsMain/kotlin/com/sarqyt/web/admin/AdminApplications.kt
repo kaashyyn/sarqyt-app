@@ -7,10 +7,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminApplicationDto
 import com.sarqyt.api.ApplicationStatus
+import com.sarqyt.model.City
+import com.sarqyt.model.MapLink
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.i18n.title
 import com.sarqyt.web.partner.PS
 import org.jetbrains.compose.web.attributes.InputType
+import org.jetbrains.compose.web.dom.A
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -75,6 +78,8 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
     var lat by remember(app.id) { mutableStateOf("") }
     var lng by remember(app.id) { mutableStateOf("") }
     var imageUrl by remember(app.id) { mutableStateOf("") }
+    /** Ссылка с карты, из которой достаём координаты. */
+    var mapLink by remember(app.id) { mutableStateOf("") }
     var geocoding by remember(app.id) { mutableStateOf(false) }
     /** Что вернул геокодер: найденный адрес либо [NOT_FOUND]. */
     var geocodedName by remember(app.id) { mutableStateOf("") }
@@ -100,6 +105,13 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
 
         Div({ style { property("margin-top", "12px") } }) {
             Kv(t("Контакт", "Байланыс", "Contact"), "${app.contactName} · ${app.phone}")
+            // Почта показывается до одобрения, потому что после него
+            // менять её будет некому: по этому адресу владелец получает
+            // код кабинета, и опечатку видно только здесь.
+            Kv(
+                t("Почта владельца", "Иесінің поштасы", "Owner email"),
+                app.email.ifBlank { t("не указана", "көрсетілмеген", "not specified") },
+            )
             Kv(
                 t("Категории", "Санаттар", "Categories"),
                 app.categories.joinToString(", ") { it.title() }
@@ -221,6 +233,62 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
                     }
                 }
             }
+            // Геокодер находит не всё: у фудкорта в ТРЦ адреса может не
+            // быть вовсе, а «Абая 1» есть в каждом городе. В обоих
+            // случаях менеджер всё равно идёт смотреть место на карту —
+            // пусть принесёт оттуда ссылку, а не переписывает цифры.
+            Div({
+                style {
+                    property("display", "flex")
+                    property("gap", "8px")
+                    property("align-items", "center")
+                    property("margin-top", "8px")
+                }
+            }) {
+                Input(InputType.Text) {
+                    classes(AS.search)
+                    style { property("flex", "1") }
+                    attr("placeholder", t("Ссылка с карты", "Картадан сілтеме", "Map link"))
+                    attr("aria-label", t("Ссылка с карты", "Картадан сілтеме", "Map link"))
+                    value(mapLink)
+                    onInput {
+                        mapLink = it.value
+                        val point = MapLink.parse(it.value)
+                        if (point != null) {
+                            lat = point.lat.toString()
+                            lng = point.lng.toString()
+                            geocodedName = ""
+                        }
+                    }
+                }
+                A(
+                    href = "https://2gis.kz/search/" + encodeURIComponent("${cityName(app.city)}, ${app.address}"),
+                    attrs = {
+                        classes(PS.btn, PS.btnGhost)
+                        attr("target", "_blank")
+                        attr("rel", "noopener")
+                    },
+                ) { Text(t("Открыть 2ГИС", "2ГИС-те ашу", "Open 2GIS")) }
+            }
+
+            if (mapLink.isNotBlank() && MapLink.parse(mapLink) == null) {
+                Div({
+                    style {
+                        property("margin-top", "6px")
+                        property("font-size", "13px")
+                        property("opacity", "0.75")
+                    }
+                }) {
+                    Text(
+                        t(
+                            "В ссылке нет координат — откройте на карте саму точку и скопируйте адрес строки браузера",
+                            "Сілтемеде координаттар жоқ — картада нүктенің өзін ашып, браузер жолын көшіріңіз",
+                            "No coordinates in the link — open the point itself on the map and copy the browser address",
+                        ),
+                    )
+                }
+            }
+
             Div({ style { property("display", "flex"); property("gap", "8px"); property("margin-top", "8px") } }) {
                 Input(InputType.Text) {
                     classes(AS.search)
@@ -276,6 +344,13 @@ private fun Kv(key: String, value: String) {
         Span({ classes(AS.kvVal) }) { Text(value) }
     }
 }
+
+/** Город в заявке хранится идентификатором, а искать надо словом. */
+private fun cityName(id: String): String =
+    City.ALL.find { it.id == id }?.name ?: id
+
+private fun encodeURIComponent(value: String): String =
+    js("encodeURIComponent(value)") as String
 
 /** Маркер «геокодер ничего не нашёл» — отличается от пустого ответа. */
 private const val NOT_FOUND = "\u0000not-found"

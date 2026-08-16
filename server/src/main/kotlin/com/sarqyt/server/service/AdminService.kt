@@ -591,6 +591,7 @@ private fun ResultRow.toAdminApplication() = AdminApplicationDto(
     address = this[PartnerApplications.address],
     contactName = this[PartnerApplications.contactName],
     phone = maskPhone(this[PartnerApplications.phone]),
+    email = this[PartnerApplications.email],
     bin = this[PartnerApplications.bin],
     comment = this[PartnerApplications.comment],
     status = this[PartnerApplications.status],

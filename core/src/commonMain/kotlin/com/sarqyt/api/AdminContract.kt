@@ -395,6 +395,15 @@ data class AdminApplicationDto(
     val address: String,
     val contactName: String,
     val phone: String,
+    /**
+     * Почта владельца — целиком, в отличие от телефона.
+     *
+     * По ней он войдёт в кабинет, и опечатка в ней означает заведение
+     * без доступа: письмо уйдёт в никуда, а понять это можно будет
+     * только со слов владельца. Маскированный адрес такую опечатку
+     * прячет, а именно её здесь и надо увидеть до одобрения.
+     */
+    val email: String = "",
     val bin: String,
     val comment: String,
     val status: ApplicationStatus,
