@@ -267,27 +267,33 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
      * район, а цена промаха — поездка покупателя не туда. Поэтому сюда
      * приходит и найденный адрес, и его показывают человеку.
      */
-    fun geocode(app: AdminApplicationDto, onResult: (GeocodeResponse) -> Unit) {
+    fun geocode(city: String, address: String, onResult: (GeocodeResponse) -> Unit) {
         scope.launch {
-            runCatching { api.adminGeocode(app.city, app.address) }
+            runCatching { api.adminGeocode(city, address) }
                 .onSuccess(onResult)
                 .onFailure {
                     onResult(GeocodeResponse(found = false))
                     toast = t(
-                        "Геокодер не ответил — поставьте точку вручную",
-                        "Геокодер жауап бермеді — нүктені қолмен қойыңыз",
-                        "The geocoder did not respond — set the point manually",
+                        "Геокодер не ответил — попробуйте ещё раз",
+                        "Геокодер жауап бермеді — қайта көріңіз",
+                        "The geocoder did not respond — try again",
                     )
                 }
         }
     }
 
-    fun approveApplication(app: AdminApplicationDto, lat: Double, lng: Double, imageUrl: String) {
+    fun approveApplication(
+        app: AdminApplicationDto,
+        lat: Double,
+        lng: Double,
+        address: String,
+        imageUrl: String,
+    ) {
         scope.launch {
             runCatching {
                 api.adminApproveApplication(
                     app.id,
-                    ApproveApplicationRequest(lat = lat, lng = lng, imageUrl = imageUrl),
+                    ApproveApplicationRequest(lat = lat, lng = lng, address = address, imageUrl = imageUrl),
                 )
             }
                 .onSuccess {

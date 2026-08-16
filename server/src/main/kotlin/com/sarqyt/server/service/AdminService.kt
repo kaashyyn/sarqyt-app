@@ -543,7 +543,8 @@ class AdminService(
             it[Merchants.city] = city
             it[lat] = request.lat
             it[lng] = request.lng
-            it[address] = row[PartnerApplications.address]
+            it[address] = request.address.trim().take(500)
+                .ifBlank { row[PartnerApplications.address] }
             it[imageUrl] = request.imageUrl.trim()
             it[serviceFee] = request.serviceFee
             it[loginCodeHash] = hmacSha256(config.codeHmacKey, code)

@@ -75,11 +75,11 @@ fun ApplicationsScreen(store: AdminStore) {
 @Composable
 private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
     var open by remember(app.id) { mutableStateOf(false) }
-    var lat by remember(app.id) { mutableStateOf("") }
-    var lng by remember(app.id) { mutableStateOf("") }
+    /** Адрес для витрины: приезжает из заявки, но правится здесь. */
+    var address by remember(app.id) { mutableStateOf(app.address) }
+    /** Точка, найденная по адресу. Пока её нет — одобрять нечего. */
+    var point by remember(app.id) { mutableStateOf<MapLink.Point?>(null) }
     var imageUrl by remember(app.id) { mutableStateOf("") }
-    /** Ссылка с карты, из которой достаём координаты. */
-    var mapLink by remember(app.id) { mutableStateOf("") }
     var geocoding by remember(app.id) { mutableStateOf(false) }
     /** Что вернул геокодер: найденный адрес либо [NOT_FOUND]. */
     var geocodedName by remember(app.id) { mutableStateOf("") }
@@ -162,39 +162,84 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
         if (!open) return@Div
 
         // На карте заведение должно стоять там, где оно есть, — иначе гость
-        // приедет к соседнему дому и вернётся без бокса. Точку ищет
-        // геокодер по адресу из заявки, но применяет её человек: по
-        // неоднозначному адресу вроде «Абая 1» геокодер уводит в другой
-        // район, и увидеть это надо до появления заведения на витрине.
-        val latValue = lat.trim().replace(',', '.').toDoubleOrNull()
-        val lngValue = lng.trim().replace(',', '.').toDoubleOrNull()
-        val ready = latValue != null && lngValue != null
+        // приедет к соседнему дому и вернётся без бокса. Но координаты —
+        // забота сервера: человек правит адрес словами и смотрит, что
+        // нашлось. По неоднозначному адресу вроде «Абая 1» геокодер
+        // уводит в другой район, и увидеть это надо до витрины.
+        val ready = point != null
 
         Div({ style { property("margin-top", "14px") } }) {
-            Div({ classes(PS.label) }) { Text(t("Точка на карте", "Картадағы нүкте", "Point on the map")) }
+            Div({ classes(PS.label) }) { Text(t("Адрес", "Мекенжай", "Address")) }
 
             Div({
                 style {
+                    property("display", "flex")
+                    property("gap", "8px")
+                    property("align-items", "center")
                     property("margin-top", "8px")
-                    property("font-size", "13px")
-                    property("opacity", "0.75")
                 }
-            }) { Text("${app.city} · ${app.address}") }
+            }) {
+                Input(InputType.Text) {
+                    classes(AS.search)
+                    style { property("flex", "1") }
+                    attr("placeholder", t("Улица и дом", "Көше және үй", "Street and building"))
+                    attr("aria-label", t("Адрес", "Мекенжай", "Address"))
+                    value(address)
+                    // Правка адреса сбрасывает найденную точку: иначе
+                    // заведение встанет там, где стоял прежний адрес.
+                    onInput {
+                        address = it.value
+                        point = null
+                        geocodedName = ""
+                    }
+                }
+                A(
+                    href = "https://2gis.kz/search/" + encodeURIComponent("${cityName(app.city)}, $address"),
+                    attrs = {
+                        classes(PS.btn, PS.btnGhost)
+                        attr("target", "_blank")
+                        attr("rel", "noopener")
+                    },
+                ) { Text(t("Открыть 2ГИС", "2ГИС-те ашу", "Open 2GIS")) }
+            }
+
+            Div({
+                style {
+                    property("margin-top", "6px")
+                    property("font-size", "13px")
+                    property("opacity", "0.7")
+                }
+            }) {
+                Text(
+                    t(
+                        "Можно вставить ссылку с карты — если адреса у заведения нет.",
+                        "Мекенжай болмаса — картадан сілтеме қоюға болады.",
+                        "You can paste a map link — for venues without a street address.",
+                    ),
+                )
+            }
 
             Button({
                 classes(PS.btn, PS.btnGhost)
                 style { property("margin-top", "8px") }
-                if (geocoding) attr("disabled", "")
+                if (geocoding || address.isBlank()) attr("disabled", "")
                 onClick {
                     geocoding = true
                     geocodedName = ""
-                    store.geocode(app) { result ->
+                    store.geocode(app.city, address.trim()) { result ->
                         geocoding = false
                         if (result.found) {
-                            lat = result.lat.toString()
-                            lng = result.lng.toString()
+                            point = MapLink.Point(result.lat, result.lng)
                             geocodedName = result.displayName
+                            // Ссылка в поле адреса — это способ показать
+                            // место, а не адрес для витрины. Подставляем
+                            // вместо неё найденный адрес словами: его
+                            // увидит покупатель, и его же можно поправить.
+                            if (address.trim().startsWith("http") && result.displayName.isNotBlank()) {
+                                address = result.displayName
+                            }
                         } else {
+                            point = null
                             geocodedName = NOT_FOUND
                         }
                     }
@@ -202,9 +247,9 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
             }) {
                 Text(
                     if (geocoding) {
-                        t("Ищем…", "Іздеудеміз…", "Searching…")
+                        t("Проверяем…", "Тексерудеміз…", "Checking…")
                     } else {
-                        t("Найти по адресу", "Мекенжай бойынша табу", "Find by address")
+                        t("Проверить на карте", "Картада тексеру", "Check on the map")
                     },
                 )
             }
@@ -219,92 +264,30 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
                     }
                 }) {
                     if (geocodedName == NOT_FOUND) {
+                        // Короткая ссылка («go.2gis.com/…») координат в себе
+                        // не несёт, а развернуть её удаётся не всегда: 2ГИС
+                        // отвечает не каждому. Полный адрес из строки
+                        // браузера работает всегда — о нём и просим.
                         Text(
-                            t(
-                                "Адрес не найден — впишите координаты вручную",
-                                "Мекенжай табылмады — координаттарды қолмен енгізіңіз",
-                                "Address not found — enter the coordinates manually",
-                            ),
+                            if (address.trim().startsWith("http")) {
+                                t(
+                                    "По ссылке место не определилось. Откройте её и скопируйте адрес из строки браузера целиком — в нём есть координаты.",
+                                    "Сілтеме бойынша орын анықталмады. Оны ашып, браузер жолындағы мекенжайды толық көшіріңіз — онда координаттар бар.",
+                                    "Could not resolve the link. Open it and copy the full address from the browser bar — it carries the coordinates.",
+                                )
+                            } else {
+                                t(
+                                    "Не нашли такого места. Уточните улицу и дом или вставьте ссылку с карты.",
+                                    "Мұндай орын табылмады. Көше мен үйді нақтылаңыз немесе картадан сілтеме қойыңыз.",
+                                    "No such place found. Refine the street and building, or paste a map link.",
+                                )
+                            },
                         )
                     } else {
                         // Найденный адрес показывается целиком: только по нему
                         // видно, что геокодер понял не тот дом или не тот город.
                         Text(t("Нашли: ", "Табылды: ", "Found: ") + geocodedName)
                     }
-                }
-            }
-            // Геокодер находит не всё: у фудкорта в ТРЦ адреса может не
-            // быть вовсе, а «Абая 1» есть в каждом городе. В обоих
-            // случаях менеджер всё равно идёт смотреть место на карту —
-            // пусть принесёт оттуда ссылку, а не переписывает цифры.
-            Div({
-                style {
-                    property("display", "flex")
-                    property("gap", "8px")
-                    property("align-items", "center")
-                    property("margin-top", "8px")
-                }
-            }) {
-                Input(InputType.Text) {
-                    classes(AS.search)
-                    style { property("flex", "1") }
-                    attr("placeholder", t("Ссылка с карты", "Картадан сілтеме", "Map link"))
-                    attr("aria-label", t("Ссылка с карты", "Картадан сілтеме", "Map link"))
-                    value(mapLink)
-                    onInput {
-                        mapLink = it.value
-                        val point = MapLink.parse(it.value)
-                        if (point != null) {
-                            lat = point.lat.toString()
-                            lng = point.lng.toString()
-                            geocodedName = ""
-                        }
-                    }
-                }
-                A(
-                    href = "https://2gis.kz/search/" + encodeURIComponent("${cityName(app.city)}, ${app.address}"),
-                    attrs = {
-                        classes(PS.btn, PS.btnGhost)
-                        attr("target", "_blank")
-                        attr("rel", "noopener")
-                    },
-                ) { Text(t("Открыть 2ГИС", "2ГИС-те ашу", "Open 2GIS")) }
-            }
-
-            if (mapLink.isNotBlank() && MapLink.parse(mapLink) == null) {
-                Div({
-                    style {
-                        property("margin-top", "6px")
-                        property("font-size", "13px")
-                        property("opacity", "0.75")
-                    }
-                }) {
-                    Text(
-                        t(
-                            "В ссылке нет координат — откройте на карте саму точку и скопируйте адрес строки браузера",
-                            "Сілтемеде координаттар жоқ — картада нүктенің өзін ашып, браузер жолын көшіріңіз",
-                            "No coordinates in the link — open the point itself on the map and copy the browser address",
-                        ),
-                    )
-                }
-            }
-
-            Div({ style { property("display", "flex"); property("gap", "8px"); property("margin-top", "8px") } }) {
-                Input(InputType.Text) {
-                    classes(AS.search)
-                    style { property("flex", "1") }
-                    attr("placeholder", t("Широта", "Ендік", "Latitude"))
-                    attr("aria-label", t("Широта", "Ендік", "Latitude"))
-                    value(lat)
-                    onInput { lat = it.value }
-                }
-                Input(InputType.Text) {
-                    classes(AS.search)
-                    style { property("flex", "1") }
-                    attr("placeholder", t("Долгота", "Бойлық", "Longitude"))
-                    attr("aria-label", t("Долгота", "Бойлық", "Longitude"))
-                    value(lng)
-                    onInput { lng = it.value }
                 }
             }
 
@@ -322,8 +305,8 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
                     if (ready) classes(PS.btn, PS.btnPrimary) else classes(PS.btn, PS.btnGhost)
                     if (!ready) attr("disabled", "")
                     onClick {
-                        if (latValue != null && lngValue != null) {
-                            store.approveApplication(app, latValue, lngValue, imageUrl.trim())
+                        point?.let {
+                            store.approveApplication(app, it.lat, it.lng, address.trim(), imageUrl.trim())
                             open = false
                         }
                     }

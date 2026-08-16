@@ -158,4 +158,30 @@ class ApplicationApprovalTest {
         }
         assertEquals(409, e.status)
     }
+
+    @Test
+    fun `исправленный при одобрении адрес попадает на витрину`() {
+        // В заявке адрес пишет заведение, и он бывает любым — вплоть до
+        // почты не в том поле. Правка при одобрении — последний момент,
+        // когда это можно починить: потом строку читает покупатель.
+        val approved = admin.approveApplication(
+            apply().id,
+            ApproveApplicationRequest(lat = 43.24, lng = 76.89, address = "Абая 150/230, ТРЦ Мега"),
+        )
+
+        val address = transaction {
+            Merchants.selectAll().where { Merchants.id eq approved.merchantId }.first()[Merchants.address]
+        }
+        assertEquals("Абая 150/230, ТРЦ Мега", address)
+    }
+
+    @Test
+    fun `пустой адрес при одобрении оставляет адрес из заявки`() {
+        val approved = admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+
+        val address = transaction {
+            Merchants.selectAll().where { Merchants.id eq approved.merchantId }.first()[Merchants.address]
+        }
+        assertEquals("Абая, 1", address)
+    }
 }
