@@ -18,6 +18,7 @@ import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
+import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PartnerService
@@ -111,6 +112,7 @@ fun Application.module(config: Config) {
     val orderService = OrderService(config)
     val merchantService = MerchantService(config)
     val partnerService = PartnerService(authService, merchantService)
+    val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
 
     monitor.blocklist.load()
@@ -309,7 +311,7 @@ fun Application.module(config: Config) {
         orderRoutes(orderService, config, monitor)
         merchantRoutes(merchantService, authService, monitor)
         partnerRoutes(partnerService, monitor)
-        adminRoutes(adminService, authService, monitor, config, orderService)
+        adminRoutes(adminService, authService, monitor, config, orderService, geocoder)
     }
 }
 

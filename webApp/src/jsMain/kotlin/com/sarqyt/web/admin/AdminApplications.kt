@@ -75,6 +75,9 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
     var lat by remember(app.id) { mutableStateOf("") }
     var lng by remember(app.id) { mutableStateOf("") }
     var imageUrl by remember(app.id) { mutableStateOf("") }
+    var geocoding by remember(app.id) { mutableStateOf(false) }
+    /** Что вернул геокодер: найденный адрес либо [NOT_FOUND]. */
+    var geocodedName by remember(app.id) { mutableStateOf("") }
     var confirmingReject by remember(app.id) { mutableStateOf(false) }
 
     Div({ classes(PS.card, PS.cardTight) }) {
@@ -146,20 +149,83 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
 
         if (!open) return@Div
 
-        // Координаты руками: в заявке только адрес словами, а на карте
-        // заведение должно стоять там, где оно есть, — иначе гость приедет
-        // к соседнему дому и вернётся без бокса.
+        // На карте заведение должно стоять там, где оно есть, — иначе гость
+        // приедет к соседнему дому и вернётся без бокса. Точку ищет
+        // геокодер по адресу из заявки, но применяет её человек: по
+        // неоднозначному адресу вроде «Абая 1» геокодер уводит в другой
+        // район, и увидеть это надо до появления заведения на витрине.
         val latValue = lat.trim().replace(',', '.').toDoubleOrNull()
         val lngValue = lng.trim().replace(',', '.').toDoubleOrNull()
         val ready = latValue != null && lngValue != null
 
         Div({ style { property("margin-top", "14px") } }) {
             Div({ classes(PS.label) }) { Text(t("Точка на карте", "Картадағы нүкте", "Point on the map")) }
+
+            Div({
+                style {
+                    property("margin-top", "8px")
+                    property("font-size", "13px")
+                    property("opacity", "0.75")
+                }
+            }) { Text("${app.city} · ${app.address}") }
+
+            Button({
+                classes(PS.btn, PS.btnGhost)
+                style { property("margin-top", "8px") }
+                if (geocoding) attr("disabled", "")
+                onClick {
+                    geocoding = true
+                    geocodedName = ""
+                    store.geocode(app) { result ->
+                        geocoding = false
+                        if (result.found) {
+                            lat = result.lat.toString()
+                            lng = result.lng.toString()
+                            geocodedName = result.displayName
+                        } else {
+                            geocodedName = NOT_FOUND
+                        }
+                    }
+                }
+            }) {
+                Text(
+                    if (geocoding) {
+                        t("Ищем…", "Іздеудеміз…", "Searching…")
+                    } else {
+                        t("Найти по адресу", "Мекенжай бойынша табу", "Find by address")
+                    },
+                )
+            }
+
+            if (geocodedName.isNotBlank()) {
+                Div({
+                    style {
+                        property("margin-top", "8px")
+                        property("font-size", "13px")
+                        property("line-height", "18px")
+                        property("opacity", if (geocodedName == NOT_FOUND) "0.75" else "1")
+                    }
+                }) {
+                    if (geocodedName == NOT_FOUND) {
+                        Text(
+                            t(
+                                "Адрес не найден — впишите координаты вручную",
+                                "Мекенжай табылмады — координаттарды қолмен енгізіңіз",
+                                "Address not found — enter the coordinates manually",
+                            ),
+                        )
+                    } else {
+                        // Найденный адрес показывается целиком: только по нему
+                        // видно, что геокодер понял не тот дом или не тот город.
+                        Text(t("Нашли: ", "Табылды: ", "Found: ") + geocodedName)
+                    }
+                }
+            }
             Div({ style { property("display", "flex"); property("gap", "8px"); property("margin-top", "8px") } }) {
                 Input(InputType.Text) {
                     classes(AS.search)
                     style { property("flex", "1") }
-                    attr("placeholder", "43.2389")
+                    attr("placeholder", t("Широта", "Ендік", "Latitude"))
                     attr("aria-label", t("Широта", "Ендік", "Latitude"))
                     value(lat)
                     onInput { lat = it.value }
@@ -167,7 +233,7 @@ private fun ApplicationCard(store: AdminStore, app: AdminApplicationDto) {
                 Input(InputType.Text) {
                     classes(AS.search)
                     style { property("flex", "1") }
-                    attr("placeholder", "76.8897")
+                    attr("placeholder", t("Долгота", "Бойлық", "Longitude"))
                     attr("aria-label", t("Долгота", "Бойлық", "Longitude"))
                     value(lng)
                     onInput { lng = it.value }
@@ -210,3 +276,6 @@ private fun Kv(key: String, value: String) {
         Span({ classes(AS.kvVal) }) { Text(value) }
     }
 }
+
+/** Маркер «геокодер ничего не нашёл» — отличается от пустого ответа. */
+private const val NOT_FOUND = "\u0000not-found"

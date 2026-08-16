@@ -8,6 +8,8 @@ import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantActiveRequest
+import com.sarqyt.api.GeocodeRequest
+import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
@@ -21,6 +23,7 @@ import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
+import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.OrderService
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
@@ -54,6 +57,7 @@ fun Route.adminRoutes(
     monitor: Monitoring,
     config: Config,
     orders: OrderService,
+    geocoder: Geocoder,
 ) {
     if (!config.adminEnabled) return
 
@@ -154,6 +158,30 @@ fun Route.adminRoutes(
         patch("${paths.orders}/{id}/cancel") {
             val id = call.parameters["id"].orEmpty()
             call.respond(admin.cancelOrder(id))
+        }
+
+        /**
+         * Точка на карте по адресу из заявки.
+         *
+         * Отдельным запросом, а не внутри одобрения: человек должен
+         * увидеть, что нашёл геокодер, до того как заведение появится
+         * на витрине. Промах здесь стоит покупателю поездки не туда.
+         */
+        post(paths.geocode) {
+            val body = call.receive<GeocodeRequest>()
+            val place = geocoder.find(body.city, body.address)
+            call.respond(
+                if (place == null) {
+                    GeocodeResponse(found = false)
+                } else {
+                    GeocodeResponse(
+                        found = true,
+                        lat = place.lat,
+                        lng = place.lng,
+                        displayName = place.displayName,
+                    )
+                },
+            )
         }
 
         // ── Оплаты, ждущие подтверждения ─────────────────────

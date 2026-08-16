@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminApplicationDto
+import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOverview
@@ -258,6 +259,29 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
      * Владельцу его диктовать не обязательно: телефон из заявки привязан
      * при одобрении, и в кабинет он войдёт по коду, который придёт ему сам.
      */
+    /**
+     * Точка на карте по адресу из заявки.
+     *
+     * Результат не применяется молча: геокодер по неоднозначному адресу
+     * («Абая 1» есть в каждом городе и не по разу) уводит в соседний
+     * район, а цена промаха — поездка покупателя не туда. Поэтому сюда
+     * приходит и найденный адрес, и его показывают человеку.
+     */
+    fun geocode(app: AdminApplicationDto, onResult: (GeocodeResponse) -> Unit) {
+        scope.launch {
+            runCatching { api.adminGeocode(app.city, app.address) }
+                .onSuccess(onResult)
+                .onFailure {
+                    onResult(GeocodeResponse(found = false))
+                    toast = t(
+                        "Геокодер не ответил — поставьте точку вручную",
+                        "Геокодер жауап бермеді — нүктені қолмен қойыңыз",
+                        "The geocoder did not respond — set the point manually",
+                    )
+                }
+        }
+    }
+
     fun approveApplication(app: AdminApplicationDto, lat: Double, lng: Double, imageUrl: String) {
         scope.launch {
             runCatching {

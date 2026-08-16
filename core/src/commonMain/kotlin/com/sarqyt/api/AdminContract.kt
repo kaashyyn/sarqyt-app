@@ -64,6 +64,9 @@ class AdminPaths(slug: String) {
     fun approveApplication(id: String) = "$applications/$id/approve"
     fun rejectApplication(id: String) = "$applications/$id/reject"
 
+    /** Адрес заявки → точка на карте: координаты руками больше не ищут. */
+    val geocode: String = "$root/geocode"
+
     fun confirmPayment(id: String) = "$payments/$id/confirm"
     fun cancelPayment(id: String) = "$payments/$id/cancel"
 
@@ -407,6 +410,27 @@ data class AdminApplicationDto(
  * словами, а на карте бокс должен стоять там, где он есть. Без точки на
  * карте заведение не найдут ни в приложении, ни ногами.
  */
+/**
+ * Запрос точки по адресу. Город — идентификатор из справочника,
+ * адрес — как его написало заведение в заявке.
+ */
+@Serializable
+data class GeocodeRequest(val city: String, val address: String)
+
+/**
+ * Найденная точка. [found] = false — геокодер ничего не дал, и координаты
+ * придётся поставить руками; это не ошибка, а обычный исход для нового
+ * адреса, которого ещё нет в OpenStreetMap.
+ */
+@Serializable
+data class GeocodeResponse(
+    val found: Boolean,
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    /** Как адрес понял геокодер — человеку надо это увидеть до одобрения. */
+    val displayName: String = "",
+)
+
 @Serializable
 data class ApproveApplicationRequest(
     val lat: Double,

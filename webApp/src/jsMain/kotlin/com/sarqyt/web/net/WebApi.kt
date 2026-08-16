@@ -22,6 +22,8 @@ import com.sarqyt.api.VerifyRequest
 import com.sarqyt.model.Order
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ApproveApplicationRequest
+import com.sarqyt.api.GeocodeRequest
+import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.CitiesResponse
 import com.sarqyt.api.CityDto
@@ -374,6 +376,10 @@ class WebApi(
         request: ApproveApplicationRequest,
     ): ApproveApplicationResponse =
         checked(client.post(url(admin.approveApplication(id))) { jsonBody(request) }).body()
+
+    /** Адрес заявки → точка на карте. Координаты руками больше не ищут. */
+    suspend fun adminGeocode(city: String, address: String): GeocodeResponse =
+        checked(client.post(url(admin.geocode)) { jsonBody(GeocodeRequest(city, address)) }).body()
 
     suspend fun adminRejectApplication(id: String) {
         checked(client.post(url(admin.rejectApplication(id))) { auth() })
