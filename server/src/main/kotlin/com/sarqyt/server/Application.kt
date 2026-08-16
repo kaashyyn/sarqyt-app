@@ -309,7 +309,7 @@ fun Application.module(config: Config) {
         orderRoutes(orderService, config, monitor)
         merchantRoutes(merchantService, authService, monitor)
         partnerRoutes(partnerService, monitor)
-        adminRoutes(adminService, authService, monitor, config)
+        adminRoutes(adminService, authService, monitor, config, orderService)
     }
 }
 

@@ -57,6 +57,15 @@ data class Config(
     val smsCodeInResponse: Boolean,
     /** Пока нет договора эквайринга с Kaspi — платёж подтверждается сразу. */
     val paymentsSimulated: Boolean,
+    /**
+     * Оплата через удалённый счёт Kaspi Pay: счёт выставляет человек
+     * из приложения на телефоне, сервер узнаёт об оплате из админки.
+     *
+     * Отдельный флаг, а не переиспользованный [paymentsSimulated]:
+     * тот создаёт заказ, не взяв денег вовсе, и спутать эти два
+     * состояния — значит раздавать боксы бесплатно.
+     */
+    val paymentsManual: Boolean,
     val kaspiWebhookSecret: String,
     val seedOnStart: Boolean,
     val corsHosts: List<String>,
@@ -160,6 +169,7 @@ data class Config(
                 emailFrom = str("EMAIL_FROM", ""),
                 smsCodeInResponse = bool("SMS_CODE_IN_RESPONSE", false),
                 paymentsSimulated = bool("PAYMENTS_SIMULATED", true),
+                paymentsManual = bool("PAYMENTS_MANUAL", false),
                 kaspiWebhookSecret = str("KASPI_WEBHOOK_SECRET", ""),
                 // По умолчанию false: прод, поднятый без .env, наполнялся демо-заведениями,
                 // а вместе с ними — кодами входа в кабинет.
@@ -213,7 +223,9 @@ data class Config(
         require(!(isProduction && jwtSecret.length < MIN_SECRET_LENGTH)) {
             "JWT_SECRET короче $MIN_SECRET_LENGTH символов — такой подбирается офлайн по любому токену."
         }
-        require(!(!paymentsSimulated && kaspiWebhookSecret.isBlank())) {
+        // В ручном режиме вебхука нет вовсе: оплату подтверждает человек
+        // в админке, и требовать секрет подписи не от кого.
+        require(!(!paymentsSimulated && !paymentsManual && kaspiWebhookSecret.isBlank())) {
             "KASPI_WEBHOOK_SECRET пуст, а оплата боевая: вебхук без проверки подписи — " +
                 "открытая дыра для фейковых оплат."
         }
@@ -291,7 +303,8 @@ data class Config(
                 if (paymentsSimulated) append("оплата симулируется (заказ с кодом выдачи создаётся без денег)")
                 if (paymentsSimulated && codeDeliverySimulated) append(", ")
                 if (codeDeliverySimulated) append("код входа пишется в лог контейнера, а не пользователю")
-                append(". Подключи Kaspi и TELEGRAM_GATEWAY_TOKEN — либо, если это осознанно ")
+                append(". Подключи оплату (PAYMENTS_MANUAL=true для счетов Kaspi Pay ")
+                append("или эквайринг) и EMAIL_API_KEY — либо, если это осознанно ")
                 append("(витрина до запуска), поставь ALLOW_DEMO_MODE=true в .env.")
             }
         }

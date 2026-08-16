@@ -133,6 +133,15 @@ object ErrorCode {
      * кончился баланс шлюза, читал её вместо «попробуйте через минуту».
      */
     const val DELIVERY_FAILED = "DELIVERY_FAILED"
+
+    /**
+     * Для заказа нужен телефон, а его в профиле нет.
+     *
+     * Отдельно от [VALIDATION], потому что клиент реагирует действием —
+     * открывает поле ввода номера и повторяет заказ, — а не просто
+     * показывает текст ошибки.
+     */
+    const val PHONE_REQUIRED = "PHONE_REQUIRED"
     /** IP в блок-листе админки: отличается от 401 — входить бесполезно. */
     const val FORBIDDEN = "FORBIDDEN"
 }
@@ -221,9 +230,19 @@ data class CreateOrderRequest(val listingId: Int)
 data class PaymentIntent(
     val paymentId: String,
     val amount: Int,
-    /** Диплинк в Kaspi. В симулированном режиме пустой. */
+    /** Диплинк в Kaspi. В симулированном и ручном режимах пустой. */
     val kaspiUrl: String = "",
-    val simulated: Boolean = false
+    val simulated: Boolean = false,
+    /**
+     * Счёт выставит человек через Kaspi Pay, автоматической оплаты нет.
+     *
+     * Клиент по этому флагу показывает «ждите счёт на свой номер» вместо
+     * кнопки «Оплатить»: ссылки, по которой можно заплатить самому,
+     * в этом режиме не существует, и рисовать её значит врать.
+     */
+    val manual: Boolean = false,
+    /** На какой номер придёт счёт — чтобы человек знал, куда смотреть. */
+    val invoicePhone: String = ""
 )
 
 @Serializable

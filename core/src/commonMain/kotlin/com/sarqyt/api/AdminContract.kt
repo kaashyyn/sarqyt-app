@@ -54,9 +54,18 @@ class AdminPaths(slug: String) {
     val listings: String = "$root/listings"
     /** Заявки заведений на подключение: их рассматривает человек. */
     val applications: String = "$root/applications"
+    /**
+     * Оплаты, ждущие подтверждения. Нужны в ручном режиме (PAYMENTS_MANUAL):
+     * счёт выставляется из Kaspi Pay руками, и о состоявшейся оплате
+     * серверу сообщает человек, а не вебхук.
+     */
+    val payments: String = "$root/payments"
 
     fun approveApplication(id: String) = "$applications/$id/approve"
     fun rejectApplication(id: String) = "$applications/$id/reject"
+
+    fun confirmPayment(id: String) = "$payments/$id/confirm"
+    fun cancelPayment(id: String) = "$payments/$id/cancel"
 
     fun unban(ip: String) = "$bans/$ip"
     fun cancelOrder(id: String) = "$orders/$id/cancel"
@@ -269,6 +278,29 @@ data class AdminOrdersResponse(
     /** Сколько всего подошло под фильтр — список обрезан лимитом. */
     val total: Int,
 )
+
+/**
+ * Платёж, ждущий подтверждения человеком.
+ *
+ * Здесь всё, что нужно, чтобы выставить счёт в Kaspi Pay и не ошибиться:
+ * на какой номер, на какую сумму и за что. Телефон показывается целиком,
+ * а не маской, — по нему и выставляют счёт.
+ */
+@Serializable
+data class PendingPaymentDto(
+    val paymentId: String,
+    val amount: Int,
+    val customerPhone: String,
+    val customerName: String,
+    val merchant: String,
+    val listingTitle: String,
+    val createdAt: String,
+    /** Сколько минут осталось до возврата бокса на витрину. */
+    val expiresInMinutes: Int,
+)
+
+@Serializable
+data class PendingPaymentsResponse(val payments: List<PendingPaymentDto>)
 
 @Serializable
 data class AdminOrderDto(

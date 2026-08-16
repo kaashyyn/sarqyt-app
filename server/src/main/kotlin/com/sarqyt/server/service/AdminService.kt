@@ -14,6 +14,7 @@ import com.sarqyt.api.BusinessStats
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.PaymentStatus
+import com.sarqyt.api.PendingPaymentDto
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.api.SecurityKind
 import com.sarqyt.api.ServerHealth
@@ -391,6 +392,46 @@ class AdminService(
         }
         if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
         phone.orEmpty()
+    }
+
+    // ── Оплаты, ждущие подтверждения ─────────────────────────
+
+    /**
+     * Очередь на выставление счёта в Kaspi Pay.
+     *
+     * Нужна только в ручном режиме: покупатель зарезервировал бокс, а
+     * счёт ему выставляет человек из приложения на телефоне. Пока счёт
+     * не оплачен, бокс снят с витрины — поэтому здесь и время до возврата.
+     */
+    fun pendingPayments(ttlMinutes: Long): List<PendingPaymentDto> = transaction {
+        val now = Instant.now()
+        Payments
+            .join(Users, JoinType.INNER, Payments.userId, Users.id)
+            .join(Listings, JoinType.INNER, Payments.listingId, Listings.id)
+            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+            .selectAll()
+            .where { Payments.status eq PaymentStatus.PENDING }
+            .orderBy(Payments.createdAt to SortOrder.ASC)
+            .map { row ->
+                val age = (now.epochSecond - row[Payments.createdAt].epochSecond) / 60
+                PendingPaymentDto(
+                    paymentId = row[Payments.id],
+                    amount = row[Payments.amount],
+                    // Номер целиком, а не маской: по нему выставляют счёт,
+                    // и маска сделала бы экран бесполезным.
+                    customerPhone = row[Users.phone].orEmpty(),
+                    customerName = listOf(row[Users.firstName], row[Users.lastName])
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                        .ifBlank { "Без имени" },
+                    merchant = row[Merchants.name],
+                    // У сюрприз-бокса названия нет по смыслу — тогда
+                    // человеку в счёте важно само заведение.
+                    listingTitle = row[Listings.title].ifBlank { "Сюрприз-бокс" },
+                    createdAt = ISO.format(row[Payments.createdAt]),
+                    expiresInMinutes = (ttlMinutes - age).coerceAtLeast(0).toInt(),
+                )
+            }
     }
 
     /**

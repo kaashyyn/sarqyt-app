@@ -12,6 +12,7 @@ import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.Payments
+import com.sarqyt.server.db.Users
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
@@ -41,6 +42,13 @@ private const val ORDER_ID_TRIES = 10
  */
 private const val PAYMENT_TTL_MINUTES = 15L
 
+/**
+ * Столько же, но для ручного режима: счёт в Kaspi выставляет человек,
+ * и пятнадцати минут ему не хватит — заказ может прийти ночью. Час
+ * позволяет разобрать очередь утром, не потеряв покупателя.
+ */
+private const val MANUAL_PAYMENT_TTL_MINUTES = 90L
+
 /** Больше трёх незакрытых платежей разом не нужно и честному покупателю. */
 private const val MAX_PENDING_PER_USER = 3
 
@@ -55,8 +63,28 @@ private const val MAX_PENDING_PER_USER = 3
  */
 class OrderService(private val config: Config) {
 
+    /** Сколько бокс ждёт оплаты в текущем режиме. */
+    val paymentTtlMinutes: Long
+        get() = if (config.paymentsManual) MANUAL_PAYMENT_TTL_MINUTES else PAYMENT_TTL_MINUTES
+
     /** Шаг 1: резерв бокса + создание платежа. */
     fun initPayment(userId: String, listingId: Long): PaymentIntent = transaction {
+        // В ручном режиме счёт выставляется на номер телефона. Без него
+        // заказ повиснет неоплаченным, а бокс на полтора часа уйдёт
+        // с витрины — поэтому спрашиваем номер до резерва, а не после.
+        val invoicePhone = if (config.paymentsManual) {
+            Users.selectAll().where { Users.id eq userId }.limit(1)
+                .firstOrNull()?.get(Users.phone)
+                ?.takeIf { phone -> phone.isNotBlank() && !phone.startsWith("deleted:") }
+                ?: throw ApiException(
+                    400,
+                    ErrorCode.PHONE_REQUIRED,
+                    "Добавьте номер телефона — на него придёт счёт в Kaspi",
+                )
+        } else {
+            ""
+        }
+
         val row = Listings
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
             .selectAll().where { Listings.id eq listingId }
@@ -78,7 +106,7 @@ class OrderService(private val config: Config) {
             throw ApiException(
                 429,
                 ErrorCode.TOO_MANY_REQUESTS,
-                "У вас есть незавершённая оплата. Закончите её или подождите $PAYMENT_TTL_MINUTES минут.",
+                "У вас есть незавершённая оплата. Закончите её или подождите $paymentTtlMinutes минут.",
             )
         }
 
@@ -109,8 +137,15 @@ class OrderService(private val config: Config) {
         PaymentIntent(
             paymentId = paymentId,
             amount = amount,
-            kaspiUrl = if (config.paymentsSimulated) "" else kaspiDeeplink(paymentId, amount),
+            // Ссылки для самостоятельной оплаты в ручном режиме не бывает:
+            // счёт выставляют из приложения Kaspi Pay руками.
+            kaspiUrl = when {
+                config.paymentsSimulated || config.paymentsManual -> ""
+                else -> kaspiDeeplink(paymentId, amount)
+            },
             simulated = config.paymentsSimulated,
+            manual = config.paymentsManual,
+            invoicePhone = invoicePhone,
         )
     }
 
@@ -204,7 +239,7 @@ class OrderService(private val config: Config) {
      * то есть закрытое окно оплаты стоило заведению бокса навсегда.
      */
     fun releaseStalePayments(): Int = transaction {
-        val deadline = Instant.now().minus(PAYMENT_TTL_MINUTES, ChronoUnit.MINUTES)
+        val deadline = Instant.now().minus(paymentTtlMinutes, ChronoUnit.MINUTES)
         val stale = Payments.selectAll()
             .where { (Payments.status eq PaymentStatus.PENDING) and (Payments.createdAt less deadline) }
             .map { it[Payments.id] to it[Payments.listingId] }

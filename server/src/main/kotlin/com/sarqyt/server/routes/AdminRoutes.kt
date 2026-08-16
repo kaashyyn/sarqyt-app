@@ -8,6 +8,7 @@ import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantActiveRequest
+import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.OkResponse
@@ -20,6 +21,7 @@ import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
+import com.sarqyt.server.service.OrderService
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receive
@@ -51,6 +53,7 @@ fun Route.adminRoutes(
     auth: AuthService,
     monitor: Monitoring,
     config: Config,
+    orders: OrderService,
 ) {
     if (!config.adminEnabled) return
 
@@ -151,6 +154,28 @@ fun Route.adminRoutes(
         patch("${paths.orders}/{id}/cancel") {
             val id = call.parameters["id"].orEmpty()
             call.respond(admin.cancelOrder(id))
+        }
+
+        // ── Оплаты, ждущие подтверждения ─────────────────────
+        //
+        // Живут только в ручном режиме: счёт выставляется из Kaspi Pay
+        // руками, и о состоявшейся оплате серверу сообщает человек.
+
+        get(paths.payments) {
+            call.respond(PendingPaymentsResponse(admin.pendingPayments(orders.paymentTtlMinutes)))
+        }
+
+        post("${paths.payments}/{id}/confirm") {
+            val id = call.parameters["id"].orEmpty()
+            // Сумму не передаём: её никто не вводит руками, а значит
+            // и ошибиться в ней нельзя — сверять сервер будет сам с собой.
+            call.respond(orders.confirmPayment(id, kaspiId = "manual"))
+        }
+
+        post("${paths.payments}/{id}/cancel") {
+            val id = call.parameters["id"].orEmpty()
+            orders.failPayment(id)
+            call.respond(OkResponse())
         }
 
         // ── Заведения ────────────────────────────────────────
