@@ -38,6 +38,7 @@ private const val REFRESH_MS = 15_000L
 private enum class Tab {
     OVERVIEW,
     PAYMENTS,
+    PAYOUTS,
     ORDERS,
     MERCHANTS,
     APPLICATIONS,
@@ -52,6 +53,10 @@ private enum class Tab {
 private fun Tab.title(): String = when (this) {
     Tab.OVERVIEW -> t("Обзор", "Шолу", "Overview")
     Tab.PAYMENTS -> t("Оплаты", "Төлемдер", "Payments")
+    // «Оплаты» — деньги к нам от гостя, «Выплаты» — от нас заведению.
+    // Слова похожи, поэтому вкладки стоят рядом: перепутать их, глядя
+    // на суммы, труднее, чем вспоминая, где какая лежит.
+    Tab.PAYOUTS -> t("Выплаты", "Аударымдар", "Payouts")
     Tab.ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
     Tab.MERCHANTS -> t("Заведения", "Мекемелер", "Venues")
     Tab.APPLICATIONS -> t("Заявки", "Өтінімдер", "Applications")
@@ -102,6 +107,7 @@ fun AdminApp(slug: String) {
         if (!store.authorized) return@LaunchedEffect
         when (tab) {
             Tab.PAYMENTS -> store.loadPayments()
+            Tab.PAYOUTS -> store.loadPayouts()
             Tab.ORDERS -> store.loadOrders()
             Tab.MERCHANTS -> store.loadMerchants()
             Tab.APPLICATIONS -> store.loadApplications()
@@ -221,6 +227,7 @@ fun AdminApp(slug: String) {
             when (tab) {
                 Tab.OVERVIEW -> OverviewScreen(store)
                 Tab.PAYMENTS -> AdminPaymentsScreen(store)
+                Tab.PAYOUTS -> AdminPayoutsScreen(store)
                 Tab.ORDERS -> AdminOrdersScreen(store)
                 Tab.MERCHANTS -> MerchantsScreen(store)
                 Tab.APPLICATIONS -> ApplicationsScreen(store)

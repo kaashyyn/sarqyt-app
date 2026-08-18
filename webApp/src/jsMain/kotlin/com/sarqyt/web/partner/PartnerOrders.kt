@@ -82,14 +82,19 @@ fun PayoutsScreen(store: PartnerStore) {
         P({ classes(PS.sub) }) {
             Text(
                 t(
-                    "Раз в неделю, по понедельникам, на счёт заведения",
-                    "Аптасына бір рет, дүйсенбіде, мекеме шотына",
-                    "Weekly, on Mondays, to your venue’s account",
+                    "Каждый вечер переводом на Kaspi заведения",
+                    "Күн сайын кешке мекеменің Kaspi нөміріне аударыммен",
+                    "Every evening, transferred to the venue’s Kaspi",
                 ),
             )
         }
 
         Div({ classes(PS.sectionGap, PS.stats) }) {
+            // Первым — то, ради чего экран открывают вечером: сколько
+            // придёт сегодня. Итог за всё время стоит дальше: он красивее,
+            // но на вопрос «пришли ли деньги» не отвечает.
+            StatCard((summary?.pending ?: 0).tenge(), t("придёт ближайшим переводом", "жақын аударыммен түседі", "coming in the next transfer"))
+            StatCard((summary?.paid ?: 0).tenge(), t("уже перечислено", "аударылып қойды", "already transferred"))
             StatCard(gross.tenge(), t("оплачено покупателями", "сатып алушылар төледі", "paid by buyers"))
             StatCard(
                 "−${commission.tenge()}",
@@ -99,8 +104,53 @@ fun PayoutsScreen(store: PartnerStore) {
                     "service price, ${fee.tenge()} + $SERVICE_PERCENT% per box",
                 ),
             )
-            StatCard((summary?.net ?: 0).tenge(), t("к перечислению", "аударуға", "to be transferred"))
             StatCard((summary?.closedOrders ?: closed.size).toString(), t("закрытых боксов", "жабылған бокс", "closed boxes"))
+        }
+
+        Div({ classes(PS.sectionGap) }) {
+            H2({ classes(PS.h2) }) { Text(t("Переводы", "Аударымдар", "Transfers")) }
+            P({ classes(PS.sub) }) {
+                Text(
+                    t(
+                        "Что уже ушло на счёт заведения — сверяйте с выпиской Kaspi",
+                        "Мекеме шотына не түскені — Kaspi үзіндісімен салыстырыңыз",
+                        "What has already reached your account — check against your Kaspi statement",
+                    ),
+                )
+            }
+
+            Div({ classes(PS.list); style { property("margin-top", "14px") } }) {
+                val transfers = summary?.payouts.orEmpty()
+                if (transfers.isEmpty()) {
+                    Div({ classes(PS.emptyState) }) {
+                        Text(
+                            t(
+                                "Переводов ещё не было. Первый уйдёт вечером того дня, когда закроется первый бокс.",
+                                "Әзірге аударым болған жоқ. Алғашқысы бірінші бокс жабылған күні кешке жіберіледі.",
+                                "No transfers yet. The first one goes out on the evening your first box closes.",
+                            ),
+                        )
+                    }
+                } else {
+                    transfers.forEach { payout ->
+                        Div({ classes(PS.row) }) {
+                            Div({ classes(PS.grow) }) {
+                                Div({ classes(PS.rowTitle) }) { Text(payoutDay(payout.paidAt)) }
+                                Div({ classes(PS.rowSub) }) {
+                                    Text(
+                                        t(
+                                            "${payout.orders} боксов",
+                                            "${payout.orders} бокс",
+                                            "${payout.orders} boxes",
+                                        ),
+                                    )
+                                }
+                            }
+                            Span({ style { property("font-weight", "800") } }) { Text(payout.amount.tenge()) }
+                        }
+                    }
+                }
+            }
         }
 
         Div({ classes(PS.card, PS.sectionGap) }) {
@@ -108,13 +158,16 @@ fun PayoutsScreen(store: PartnerStore) {
             P({ classes(PS.sub) }) {
                 Text(
                     t(
-                        "В сумму попадают выданные боксы и неявки — если гость оплатил и не пришёл, " +
+                        "Перевод уходит вечером за тот же день. В сумму попадают выданные боксы и неявки — " +
+                            "если гость оплатил и не пришёл, " +
                             "деньги остаются у заведения: еда была собрана и всё равно списана. " +
                             "Отменённые заказы возвращаются гостю и в выплату не входят.",
-                        "Сомаға берілген бокстар мен келмеген жағдайлар кіреді — қонақ төлеп келмесе, " +
+                        "Аударым сол күні кешке жіберіледі. Сомаға берілген бокстар мен келмеген жағдайлар кіреді — " +
+                            "қонақ төлеп келмесе, " +
                             "ақша мекемеде қалады: тағам жиналған және бәрібір есептен шығарылған. " +
                             "Жойылған тапсырыстар қонаққа қайтарылады және төлемге кірмейді.",
-                        "The total includes boxes handed over and no-shows — if a guest paid and never came, " +
+                        "The transfer goes out the same evening. The total includes boxes handed over and no-shows — " +
+                            "if a guest paid and never came, " +
                             "the money stays with the venue: the food was packed and written off anyway. " +
                             "Cancelled orders are refunded to the guest and are not part of the payout.",
                     ),
@@ -159,3 +212,21 @@ private fun StatCard(value: String, label: String) {
         Div({ classes(PS.statLabel) }) { Text(label) }
     }
 }
+
+/**
+ * Дата перевода в местном виде: «14 авг, 21:30».
+ *
+ * Сервер отдаёт UTC, а смотрит на это человек в зале: перевод в часовой
+ * пояс делает сам браузер, ему виднее, где сейчас открыт кабинет.
+ */
+private fun payoutDay(iso: String): String = runCatching {
+    formatPayoutDay(iso, com.sarqyt.web.i18n.L.current.code)
+}.getOrDefault(iso)
+
+/**
+ * Локаль приходит параметром, а не берётся внутри: вставка `js(...)` видит
+ * только имена аргументов функции, у локальных значений компилятор имена
+ * не гарантирует.
+ */
+private fun formatPayoutDay(iso: String, locale: String): String =
+    js("new Date(iso).toLocaleString(locale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})") as String

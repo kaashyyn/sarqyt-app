@@ -8,6 +8,7 @@ import com.sarqyt.api.AdminLoginRequest
 import com.sarqyt.api.AdminMerchantsResponse
 import com.sarqyt.api.AdminOrdersResponse
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
 import com.sarqyt.api.AuthResponse
@@ -34,6 +35,9 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
+import com.sarqyt.api.MerchantPayoutPhoneRequest
+import com.sarqyt.api.PayMerchantRequest
+import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.MerchantAuthResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantLoginRequest
@@ -448,6 +452,30 @@ class WebApi(
     /** «Не дождались»: бокс возвращается на витрину. */
     suspend fun adminCancelPayment(paymentId: String) {
         checked(client.post(url(admin.cancelPayment(paymentId))) { auth() })
+    }
+
+    /**
+     * Кому и сколько мы должны прямо сейчас.
+     *
+     * Деньги покупателя приходят целиком нам, поэтому долю заведения
+     * отправляем мы — вечером, переводом из Kaspi. Этот запрос отвечает
+     * на вопрос «кому сегодня».
+     */
+    suspend fun adminPayouts(): AdminPayoutsResponse =
+        checked(client.get(url(admin.payouts)) { auth() }).body()
+
+    /**
+     * «Перечислил». Отметка о переводе, который уже сделан руками в Kaspi:
+     * сервер деньги не двигает, он закрывает ими заказы. Сумму считает он
+     * сам и возвращает — она может отличаться от той, что была на экране,
+     * если бокс закрылся минуту назад.
+     */
+    suspend fun adminPayMerchant(merchantId: String, note: String): PayoutDto =
+        checked(client.post(url(admin.payMerchant(merchantId))) { jsonBody(PayMerchantRequest(note)) }).body()
+
+    /** Номер Kaspi, на который уходит доля заведения. */
+    suspend fun adminSetPayoutPhone(id: String, phone: String) {
+        checked(client.patch(url(admin.merchantPayoutPhone(id))) { jsonBody(MerchantPayoutPhoneRequest(phone)) })
     }
 
     suspend fun adminMerchants(): AdminMerchantsResponse =

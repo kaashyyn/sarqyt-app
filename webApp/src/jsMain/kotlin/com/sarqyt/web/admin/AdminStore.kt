@@ -8,9 +8,11 @@ import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PendingPaymentDto
+import com.sarqyt.web.tenge
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.web.i18n.apiErrorText
@@ -57,6 +59,14 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var payments by mutableStateOf<List<PendingPaymentDto>>(emptyList())
         private set
     var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
+        private set
+
+    /**
+     * Кому и сколько мы должны прямо сейчас. Отдельно от [payments]:
+     * там деньги идут к нам от покупателя, здесь — от нас заведению,
+     * и путать эти два экрана нельзя ни на копейку.
+     */
+    var payoutQueue by mutableStateOf<AdminPayoutsResponse?>(null)
         private set
 
     var authorized by mutableStateOf(false)
@@ -196,6 +206,46 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     ) {
         api.adminCancelPayment(paymentId)
         loadPayments()
+    }
+
+    // ── Переводы заведениям ──────────────────────────────────
+
+    fun loadPayouts() {
+        scope.launch {
+            runCatching { api.adminPayouts() }
+                .onSuccess { payoutQueue = it }
+                .onFailure { failed(it) }
+        }
+    }
+
+    /**
+     * «Перечислил». Нажимается после перевода в Kaspi, а не вместо него.
+     *
+     * В тосте — сумма из ответа сервера, а не та, что была на карточке:
+     * они расходятся, когда бокс закрылся, пока экран был открыт, и
+     * заведение недосчиталось бы разницы молча.
+     */
+    fun payMerchant(merchantId: String, note: String = "") {
+        scope.launch {
+            runCatching { api.adminPayMerchant(merchantId, note) }
+                .onSuccess { payout ->
+                    codeToast = false
+                    toast = t(
+                        "Отмечено: ${payout.amount.tenge()} за ${payout.orders} заказов",
+                        "Белгіленді: ${payout.orders} тапсырыс үшін ${payout.amount.tenge()}",
+                        "Recorded: ${payout.amount.tenge()} for ${payout.orders} orders",
+                    )
+                    loadPayouts()
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    fun setPayoutPhone(merchantId: String, phone: String) = act(
+        t("Номер для перевода сохранён", "Аудару нөмірі сақталды", "Payout number saved"),
+    ) {
+        api.adminSetPayoutPhone(merchantId, phone)
+        loadPayouts()
     }
 
     fun loadMerchants() {

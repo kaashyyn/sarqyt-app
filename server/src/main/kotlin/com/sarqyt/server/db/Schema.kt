@@ -150,6 +150,15 @@ object Merchants : Table("merchants") {
      * токен перевыпускается, старый сразу перестаёт работать.
      */
     val pickupQrToken = varchar("pickup_qr_token", 32).nullable().uniqueIndex()
+    /**
+     * Куда переводить долю заведения: номер Kaspi получателя.
+     *
+     * Отдельно от [ownerPhone] и без уникальности: деньги нередко просят
+     * слать не на телефон владельца, а на номер бухгалтера или на один
+     * номер за три точки сети. Пусто — реквизитов нет, и перевод в
+     * панели не даст сделать: перечислить «куда-нибудь» нельзя.
+     */
+    val payoutPhone = varchar("payout_phone", 20).nullable()
     val active = bool("active").default(true)
     val createdAt = timestamp("created_at")
     /** Отзыв токенов кабинета — см. [Users.sessionsRevokedAt]. */
@@ -205,6 +214,16 @@ object Orders : Table("orders") {
     val createdAt = timestamp("created_at")
     val closedAt = timestamp("closed_at").nullable()
 
+    /**
+     * Перевод, которым доля заведения по этому заказу уже отдана.
+     *
+     * null — деньги покупателя лежат у нас и ждут ближайшего вечернего
+     * перевода. Отметка стоит в самом заказе, а не выводится из дат:
+     * «всё, что закрыто до вчера, оплачено» ломается на первом же заказе,
+     * закрытом задним числом, и заведение недосчитывается денег молча.
+     */
+    val payoutId = varchar("payout_id", 24).nullable()
+
     override val primaryKey = PrimaryKey(id)
 
     init {
@@ -212,6 +231,9 @@ object Orders : Table("orders") {
         index(false, listingId)
         // Код выдачи ищется при подтверждении в кабинете заведения.
         index(false, pickupCode)
+        // «Что ещё не перечислено» — запрос вечернего перевода, и без
+        // индекса это скан всей истории заказов на каждое заведение.
+        index(false, payoutId)
     }
 }
 
@@ -299,6 +321,45 @@ object Payments : Table("payments") {
     }
 }
 
+/**
+ * Переводы заведениям.
+ *
+ * Деньги покупателя приходят на наш счёт целиком — и цена бокса, и цена
+ * за сервис, — поэтому долю заведения мы отправляем ему сами, вечером,
+ * одним переводом за день. Строка здесь и есть этот перевод: она
+ * появляется в момент, когда деньги ушли, и накрывает собой те заказы,
+ * которые до неё оставались неоплаченными.
+ *
+ * Суммы хранятся, а не пересчитываются по заказам: тариф меняется,
+ * а перевод, который уже ушёл в Kaspi, — нет. Пересчёт задним числом
+ * означал бы, что вчерашняя выписка перестаёт сходиться с историей.
+ */
+object Payouts : Table("payouts") {
+    val id = varchar("id", 24)
+    val merchantId = varchar("merchant_id", 36).references(Merchants.id)
+    /** Сколько ушло заведению, ₸: цены боксов без цены за сервис. */
+    val amount = integer("amount")
+    /** Сколько заказов закрыл этот перевод. */
+    val orders = integer("orders")
+    /**
+     * Наша доля по тем же заказам. Она не удерживается из перевода —
+     * покупатель заплатил её сверх цены бокса, — но в строке нужна:
+     * иначе по истории не сойтись с тем, что пришло на счёт.
+     */
+    val commission = integer("commission")
+    /** Номер Kaspi, на который ушли деньги, — каким он был в тот вечер. */
+    val destination = varchar("destination", 20).default("")
+    /** Пометка человека: номер операции в выписке, если он её вписал. */
+    val note = varchar("note", 200).default("")
+    val paidAt = timestamp("paid_at")
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        index(false, merchantId)
+    }
+}
+
 object PushTokens : Table("push_tokens") {
     val userId = varchar("user_id", 36).references(Users.id)
     // varchar, а не text: поле входит в первичный ключ, а text в PK
@@ -377,6 +438,6 @@ object ServerState : Table("server_state") {
 }
 
 val ALL_TABLES = arrayOf(
-    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, PushTokens, BannedIps,
+    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, Payouts, PushTokens, BannedIps,
     PartnerApplications, ServerState,
 )

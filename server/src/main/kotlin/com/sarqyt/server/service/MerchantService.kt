@@ -4,6 +4,7 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
+import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
@@ -17,6 +18,7 @@ import com.sarqyt.server.db.KZ_ZONE
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
+import com.sarqyt.server.db.Payouts
 import com.sarqyt.server.db.Users
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -387,9 +389,14 @@ class MerchantService(private val config: Config) {
     /**
      * Выплаты. Считаются по выданным боксам и неявкам: неявка для заведения
      * — такая же выручка, еда была собрана и списана.
+     *
+     * Кроме итога за всё время экран отвечает на вопрос, который заведение
+     * задаёт каждый вечер: сколько придёт сегодня. Поэтому закрытые заказы
+     * делятся на два — те, что уже накрыты переводом, и те, что ждут
+     * ближайшего.
      */
     fun payouts(merchantId: String): PayoutsResponse = transaction {
-        Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
+        val merchant = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
             ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
 
         val closed = Orders
@@ -398,18 +405,45 @@ class MerchantService(private val config: Config) {
                 (Listings.merchantId eq merchantId) and
                     (Orders.status inList listOf(OrderStatus.PICKED_UP, OrderStatus.NO_SHOW))
             }
-            .map { it[Orders.pricePaid] to it[Orders.serviceFee] }
+            .map { Triple(it[Orders.pricePaid], it[Orders.serviceFee], it[Orders.payoutId]) }
 
         // gross — сколько заплатили покупатели, commission — сервисный сбор
         // Sarqyt App внутри этой суммы. Заведению уходит разница, то есть
         // ровно цена боксов: из его выручки не удерживается ничего.
         val gross = closed.sumOf { it.first }
         val fees = closed.sumOf { it.second }
+
+        val history = Payouts.selectAll()
+            .where { Payouts.merchantId eq merchantId }
+            .orderBy(Payouts.paidAt to SortOrder.DESC)
+            .limit(PAYOUT_HISTORY)
+            .map { row ->
+                PayoutDto(
+                    id = row[Payouts.id],
+                    merchantId = merchantId,
+                    merchant = merchant[Merchants.name],
+                    amount = row[Payouts.amount],
+                    orders = row[Payouts.orders],
+                    commission = row[Payouts.commission],
+                    paidAt = ISO.format(row[Payouts.paidAt]),
+                    destination = row[Payouts.destination],
+                    note = row[Payouts.note],
+                )
+            }
+
         PayoutsResponse(
             gross = gross,
             commission = fees,
             net = gross - fees,
             closedOrders = closed.size,
+            // «Перечислено» берётся из самих переводов, а не из заказов
+            // с отметкой: перевод — это то, что ушло из Kaspi, и сходиться
+            // заведение будет с ним, а не с нашим пересчётом его заказов.
+            paid = Payouts.selectAll()
+                .where { Payouts.merchantId eq merchantId }
+                .sumOf { it[Payouts.amount] },
+            pending = closed.filter { it.third == null }.sumOf { it.first - it.second },
+            payouts = history,
         )
     }
 }
@@ -443,3 +477,6 @@ private fun ResultRow.toMerchantOrder(): MerchantOrderDto {
         createdAt = ISO.format(this[Orders.createdAt]),
     )
 }
+
+/** Сколько переводов показывать в кабинете: месяц ежевечерних. */
+private const val PAYOUT_HISTORY = 30

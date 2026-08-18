@@ -12,7 +12,10 @@ import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.BusinessStats
 import com.sarqyt.api.ErrorCode
+import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.MerchantCodeResponse
+import com.sarqyt.api.MerchantPayoutDto
+import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.PaymentProvider
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.api.PendingPaymentDto
@@ -31,6 +34,7 @@ import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.PartnerApplications
 import com.sarqyt.server.db.Payments
+import com.sarqyt.server.db.Payouts
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.monitor.Monitoring
 import com.sarqyt.server.security.hmacSha256
@@ -395,6 +399,162 @@ class AdminService(
         phone.orEmpty()
     }
 
+    // ── Переводы заведениям ──────────────────────────────────
+
+    /**
+     * Кому и сколько мы должны прямо сейчас.
+     *
+     * Считается по закрытым заказам без отметки о переводе: выданный бокс
+     * и неявка одинаково означают, что еда ушла со склада заведения и его
+     * доля заработана. Отменённый заказ сюда не попадает — деньги за него
+     * вернулись покупателю.
+     *
+     * Порядок — по убыванию долга: вечером переводов десяток, и начинать
+     * разумно с того, где сумма больше, а не с того, чьё название ближе
+     * к началу алфавита.
+     */
+    fun payoutQueue(): AdminPayoutsResponse = transaction {
+        val unpaid = Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .selectAll()
+            .where {
+                (Orders.status inList PAYABLE_STATUSES) and Orders.payoutId.isNull()
+            }
+            .groupBy { it[Listings.merchantId] }
+
+        val lastPaid = Payouts.selectAll()
+            .groupBy { it[Payouts.merchantId] }
+            .mapValues { (_, rows) -> rows.maxOf { it[Payouts.paidAt] } }
+
+        val merchants = Merchants.selectAll()
+            .map { row -> row to unpaid[row[Merchants.id]].orEmpty() }
+            // Заведения без долга в очереди не нужны: список вечернего
+            // перевода — это список работы, а не справочник партнёров.
+            .filter { (_, orders) -> orders.isNotEmpty() }
+            .map { (row, orders) ->
+                val id = row[Merchants.id]
+                MerchantPayoutDto(
+                    merchantId = id,
+                    name = row[Merchants.name],
+                    city = row[Merchants.city],
+                    payoutPhone = row[Merchants.payoutPhone].orEmpty(),
+                    pending = orders.sumOf { it[Orders.pricePaid] - it[Orders.serviceFee] },
+                    orders = orders.size,
+                    commission = orders.sumOf { it[Orders.serviceFee] },
+                    // Дата самого раннего долга — это и есть «сколько дней
+                    // мы держим чужие деньги». Ради неё строка и сортируется
+                    // глазами, когда сумм много.
+                    since = orders.mapNotNull { it[Orders.closedAt] }.minOrNull()?.let(ISO::format),
+                    lastPaidAt = lastPaid[id]?.let(ISO::format),
+                )
+            }
+            .sortedByDescending { it.pending }
+
+        AdminPayoutsResponse(
+            merchants = merchants,
+            recent = Payouts
+                .join(Merchants, JoinType.INNER, Payouts.merchantId, Merchants.id)
+                .selectAll()
+                .orderBy(Payouts.paidAt to SortOrder.DESC)
+                .limit(RECENT_PAYOUTS)
+                .map { it.toPayoutDto() },
+            pendingTotal = merchants.sumOf { it.pending },
+            commissionTotal = merchants.sumOf { it.commission },
+        )
+    }
+
+    /**
+     * Отметить, что доля заведения переведена.
+     *
+     * Порядок обратный житейскому: человек сначала делает перевод в Kaspi,
+     * а потом нажимает кнопку. Сервер здесь ничего не отправляет — он
+     * записывает, что деньги ушли, и снимает эти заказы с долга.
+     *
+     * Сумму считает он же, по заказам на этот момент: если бокс закрылся
+     * между открытием экрана и нажатием, он попадёт в перевод, а на экране
+     * его не было. Поэтому в ответе — посчитанная сумма, и панель показывает
+     * именно её: перевести на неё в Kaspi можно и следом.
+     */
+    fun payMerchant(merchantId: String, note: String): PayoutDto = transaction {
+        val merchant = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+
+        val payoutId = "PO-" + randomToken(8)
+
+        val ids = Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .selectAll()
+            .where {
+                (Listings.merchantId eq merchantId) and
+                    (Orders.status inList PAYABLE_STATUSES) and
+                    Orders.payoutId.isNull()
+            }
+            .map { it[Orders.id] }
+
+        if (ids.isEmpty()) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Этому заведению переводить нечего")
+        }
+
+        // Отметка ставится условием на саму базу, а не после проверки в
+        // коде: два открытых экрана панели иначе разложили бы одни и те же
+        // заказы в два перевода, и заведение получило бы вдвое больше.
+        Orders.update({ (Orders.id inList ids) and Orders.payoutId.isNull() }) {
+            it[Orders.payoutId] = payoutId
+        }
+
+        // Суммы считаем по тому, что реально досталось этому переводу,
+        // а не по списку выше: часть строк мог перехватить соседний.
+        val mine = Orders.selectAll().where { Orders.payoutId eq payoutId }
+            .map { it[Orders.pricePaid] to it[Orders.serviceFee] }
+        if (mine.isEmpty()) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Эти заказы уже перечислены другим переводом")
+        }
+
+        val paidAt = Instant.now()
+        val destination = merchant[Merchants.payoutPhone].orEmpty()
+        val amount = mine.sumOf { it.first - it.second }
+        val commission = mine.sumOf { it.second }
+
+        Payouts.insert {
+            it[Payouts.id] = payoutId
+            it[Payouts.merchantId] = merchantId
+            it[Payouts.amount] = amount
+            it[Payouts.orders] = mine.size
+            it[Payouts.commission] = commission
+            it[Payouts.destination] = destination
+            it[Payouts.note] = note.trim().take(200)
+            it[Payouts.paidAt] = paidAt
+        }
+
+        PayoutDto(
+            id = payoutId,
+            merchantId = merchantId,
+            merchant = merchant[Merchants.name],
+            amount = amount,
+            orders = mine.size,
+            commission = commission,
+            paidAt = ISO.format(paidAt),
+            destination = destination,
+            note = note.trim().take(200),
+        )
+    }
+
+    /**
+     * Реквизиты перевода: номер Kaspi, на который уходит доля заведения.
+     *
+     * Отдельно от телефона владельца и без отзыва сессий: это не доступ,
+     * а адрес доставки денег. Менять его должно быть можно, не выкидывая
+     * кассира из кабинета посреди смены.
+     */
+    fun setMerchantPayoutPhone(merchantId: String, rawPhone: String): String = transaction {
+        val phone = rawPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
+        val updated = Merchants.update({ Merchants.id eq merchantId }) {
+            it[payoutPhone] = phone
+        }
+        if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+        phone.orEmpty()
+    }
+
     // ── Оплаты, ждущие подтверждения ─────────────────────────
 
     /**
@@ -685,3 +845,27 @@ private fun escapeLike(value: String): String = value
     .replace("\\", "\\\\")
     .replace("%", "\\%")
     .replace("_", "\\_")
+
+/**
+ * Заказы, за которые заведению причитаются деньги.
+ *
+ * Неявка здесь наравне с выдачей: бокс был собран и списан, а не пришёл
+ * покупатель. Отменённые заказы возвращаются покупателю целиком и в долг
+ * не превращаются.
+ */
+private val PAYABLE_STATUSES = listOf(OrderStatus.PICKED_UP, OrderStatus.NO_SHOW)
+
+/** Сколько последних переводов показывать: столько же, сколько вечеров. */
+private const val RECENT_PAYOUTS = 30
+
+private fun ResultRow.toPayoutDto() = PayoutDto(
+    id = this[Payouts.id],
+    merchantId = this[Payouts.merchantId],
+    merchant = this[Merchants.name],
+    amount = this[Payouts.amount],
+    orders = this[Payouts.orders],
+    commission = this[Payouts.commission],
+    paidAt = ISO.format(this[Payouts.paidAt]),
+    destination = this[Payouts.destination],
+    note = this[Payouts.note],
+)

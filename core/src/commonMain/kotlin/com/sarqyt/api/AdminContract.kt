@@ -61,6 +61,15 @@ class AdminPaths(slug: String) {
      */
     val payments: String = "$root/payments"
 
+    /**
+     * Переводы заведениям: сколько кому должны прямо сейчас и кнопка
+     * «перечислил». Деньги покупателей приходят целиком к нам, поэтому
+     * долю заведения отправляем мы — вечером, руками, из Kaspi.
+     */
+    val payouts: String = "$root/payouts"
+
+    fun payMerchant(merchantId: String) = "$payouts/$merchantId/pay"
+
     fun approveApplication(id: String) = "$applications/$id/approve"
     fun rejectApplication(id: String) = "$applications/$id/reject"
 
@@ -76,6 +85,7 @@ class AdminPaths(slug: String) {
     fun merchantCode(id: String) = "$merchants/$id/code"
     fun merchantOwnerPhone(id: String) = "$merchants/$id/owner-phone"
     fun merchantOwnerEmail(id: String) = "$merchants/$id/owner-email"
+    fun merchantPayoutPhone(id: String) = "$merchants/$id/payout-phone"
     fun listing(id: Long) = "$listings/$id"
 }
 
@@ -355,6 +365,63 @@ data class AdminMerchantDto(
 
 @Serializable
 data class MerchantActiveRequest(val active: Boolean)
+
+// ── Переводы заведениям ──────────────────────────────────────
+
+/**
+ * Экран вечернего перевода.
+ *
+ * Покупатель платит один раз и целиком нам: и цену бокса, и цену за
+ * сервис. Из этого следует, что доля заведения лежит у нас до тех пор,
+ * пока мы её не отправим, — и что где-то должен быть список «кому
+ * сколько сегодня». Это он.
+ */
+@Serializable
+data class AdminPayoutsResponse(
+    /** Кому есть что переводить, самый крупный долг первым. */
+    val merchants: List<MerchantPayoutDto>,
+    /** Последние переводы — по ним сверяются с выпиской Kaspi. */
+    val recent: List<PayoutDto>,
+    /** Сколько всего предстоит отправить прямо сейчас. */
+    val pendingTotal: Int,
+    /** Наша доля по тем же заказам: она уже на счету и никуда не уйдёт. */
+    val commissionTotal: Int
+)
+
+@Serializable
+data class MerchantPayoutDto(
+    val merchantId: String,
+    val name: String,
+    val city: String,
+    /**
+     * Номер Kaspi получателя — целиком, как и телефон покупателя в
+     * очереди оплат: по нему делают перевод, маска сделала бы экран
+     * бесполезным. Пусто — реквизиты не заполнены, перевести нельзя.
+     */
+    val payoutPhone: String = "",
+    /** Сколько должны заведению прямо сейчас. */
+    val pending: Int,
+    /** По скольким закрытым заказам. */
+    val orders: Int,
+    /** Наша доля по этим же заказам. */
+    val commission: Int,
+    /** Когда закрылся самый ранний неоплаченный заказ. */
+    val since: String? = null,
+    val lastPaidAt: String? = null
+)
+
+/**
+ * Отметка о переводе. Сумму не передаём: её считает сервер по тем
+ * заказам, которые не закрыты деньгами на этот момент. Присланная
+ * с экрана сумма означала бы, что перевод можно отметить на любое
+ * число, — и отчётность разошлась бы с заказами в первый же вечер.
+ */
+@Serializable
+data class PayMerchantRequest(val note: String = "")
+
+/** Номер Kaspi для переводов. Пустая строка стирает реквизиты. */
+@Serializable
+data class MerchantPayoutPhoneRequest(val phone: String)
 
 /**
  * Привязка телефона владельца. Пустая строка отвязывает: тогда в кабинет

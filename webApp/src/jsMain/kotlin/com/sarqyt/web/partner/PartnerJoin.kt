@@ -159,7 +159,7 @@ private fun PitchProof(onLogin: () -> Unit) {
 
         Div({ classes(PSS.trust) }) {
             TrustItem(t("Без абонплаты и комиссий", "Абоненттік төлемсіз және комиссиясыз", "No subscription, no commission"))
-            TrustItem(t("Выплаты дважды в месяц с актом", "Айына екі рет актімен төлем", "Payouts twice a month with a statement"))
+            TrustItem(t("Выплаты каждый вечер, с расшифровкой", "Күн сайын кешке, толық есебімен", "Payouts every evening, itemised"))
             TrustItem(t("Работает с телефона на кассе", "Кассадағы телефоннан жұмыс істейді", "Works from the phone at your till"))
             TrustItem(t("Поддержка қазақша и по-русски", "Қолдау қазақша және орысша", "Support in Kazakh, Russian and English"))
         }
@@ -678,11 +678,11 @@ private fun HowSection() {
                 t("Отдаёте по коду", "Код бойынша бересіз", "You hand it over by code"),
                 t(
                     "Покупатель платит в приложении и показывает код. Вводите его в кабинете — заказ закрыт, " +
-                        "сумма ушла в ближайшую выплату.",
+                        "сумма уйдёт вечерним переводом.",
                     "Сатып алушы қосымшада төлеп, кодты көрсетеді. Оны кабинетке енгізесіз — тапсырыс жабылды, " +
-                        "сома жақын төлемге кетті.",
+                        "сома кешкі аударыммен түседі.",
                     "The buyer pays in the app and shows a code. You type it into the dashboard — the order closes " +
-                        "and the amount goes into your next payout.",
+                        "and the amount goes out with that evening’s transfer.",
                 ),
             )
         }
@@ -857,12 +857,12 @@ private fun faq(): List<Pair<String, String>> = listOf(
         ),
     t("Когда приходят деньги?", "Ақша қашан түседі?", "When do I get paid?") to
         t(
-            "Покупатель платит в приложении. Вашу часть переводим на расчётный счёт двумя платежами в месяц, " +
-                "с актом и расшифровкой по каждому заказу.",
-            "Сатып алушы қосымшада төлейді. Сіздің бөлігіңізді есеп шотыңызға айына екі төлеммен аударамыз, " +
-                "актімен және әр тапсырыс бойынша толық есеппен.",
-            "The buyer pays in the app. We transfer your share to your business account twice a month, " +
-                "with a statement itemised by order.",
+            "Покупатель платит в приложении, деньги приходят нам. Вашу часть переводим на Kaspi заведения " +
+                "тем же вечером — одной суммой за день, с расшифровкой по каждому заказу в кабинете.",
+            "Сатып алушы қосымшада төлейді, ақша бізге түседі. Сіздің бөлігіңізді сол күні кешке мекеменің " +
+                "Kaspi нөміріне аударамыз — күніне бір сомамен, кабинетте әр тапсырыс бойынша есебімен.",
+            "The buyer pays in the app and the money comes to us. We transfer your share to the venue’s Kaspi " +
+                "the same evening — one sum per day, itemised by order in your dashboard.",
         ),
     t("А если покупатель не пришёл?", "Сатып алушы келмесе ше?", "What if the buyer never shows up?") to
         t(

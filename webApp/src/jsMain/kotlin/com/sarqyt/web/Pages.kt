@@ -633,12 +633,14 @@ private fun PricingPage() {
             )
             Feature(
                 Ic.wallet(22),
-                t("Выплаты дважды в месяц", "Айына екі рет төлем", "Payouts twice a month"),
+                t("Выплаты каждый вечер", "Күн сайын кешке төлем", "Payouts every evening"),
                 t(
-                    "Деньги приходят на расчётный счёт двумя платежами в месяц, с актом и расшифровкой " +
-                        "по каждому заказу.",
-                    "Ақша есеп шотқа айына екі төлеммен түседі, актімен және әр тапсырыс бойынша толық есеппен.",
-                    "Money lands in your business account in two transfers a month, with a statement itemised by order.",
+                    "Деньги приходят переводом на Kaspi в тот же вечер, одной суммой за день, с расшифровкой " +
+                        "по каждому заказу в кабинете.",
+                    "Ақша сол күні кешке Kaspi-ге аударыммен түседі, күніне бір сомамен, кабинетте әр тапсырыс " +
+                        "бойынша толық есебімен.",
+                    "Money arrives the same evening as a Kaspi transfer, one sum per day, itemised by order " +
+                        "in your dashboard.",
                 ),
             )
             Feature(

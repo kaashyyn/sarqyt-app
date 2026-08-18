@@ -13,6 +13,8 @@ import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
+import com.sarqyt.api.MerchantPayoutPhoneRequest
+import com.sarqyt.api.PayMerchantRequest
 import com.sarqyt.api.OkResponse
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.model.OrderStatus
@@ -206,6 +208,20 @@ fun Route.adminRoutes(
             call.respond(OkResponse())
         }
 
+        // ── Переводы заведениям ──────────────────────────────
+        //
+        // Покупатель платит нам целиком, поэтому долю заведения отправляем
+        // мы. Сервер сам денег не двигает: перевод делается в Kaspi руками,
+        // а здесь ставится отметка, что он сделан.
+
+        get(paths.payouts) { call.respond(admin.payoutQueue()) }
+
+        post("${paths.payouts}/{id}/pay") {
+            val id = call.parameters["id"].orEmpty()
+            val body = runCatching { call.receive<PayMerchantRequest>() }.getOrElse { PayMerchantRequest() }
+            call.respond(admin.payMerchant(id, body.note))
+        }
+
         // ── Заведения ────────────────────────────────────────
 
         get(paths.merchants) { call.respond(AdminMerchantsResponse(admin.merchants())) }
@@ -221,6 +237,13 @@ fun Route.adminRoutes(
             val id = call.parameters["id"].orEmpty()
             val body = call.receive<MerchantOwnerPhoneRequest>()
             admin.setMerchantOwnerPhone(id, body.phone)
+            call.respond(OkResponse())
+        }
+
+        patch("${paths.merchants}/{id}/payout-phone") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<MerchantPayoutPhoneRequest>()
+            admin.setMerchantPayoutPhone(id, body.phone)
             call.respond(OkResponse())
         }
 

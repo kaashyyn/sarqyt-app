@@ -82,6 +82,7 @@ object Api {
         fun noShow(id: String) = "$BASE_PATH/merchant/orders/$id/no-show"
         const val PAYOUTS = "$BASE_PATH/merchant/payouts"
 
+
         /** GET — QR заведения для выдачи, POST — перевыпуск при утечке. */
         const val PICKUP_QR = "$BASE_PATH/merchant/pickup-qr"
         const val PICKUP_QR_ROTATE = "$PICKUP_QR/rotate"
@@ -522,5 +523,41 @@ data class PayoutsResponse(
     val gross: Int,
     val commission: Int,
     val net: Int,
-    val closedOrders: Int
+    val closedOrders: Int,
+    /** Уже переведено на счёт заведения — сумма всех переводов. */
+    val paid: Int = 0,
+    /**
+     * Ждёт ближайшего вечернего перевода.
+     *
+     * Отдельно от [net], потому что это разные вопросы: [net] — сколько
+     * заработано всего, [pending] — сколько придёт сегодня. Заведение
+     * спрашивает второе, а до появления переводов видело только первое
+     * и считало, что деньги уже у него.
+     */
+    val pending: Int = 0,
+    /** История переводов, свежие первыми. */
+    val payouts: List<PayoutDto> = emptyList()
+)
+
+/**
+ * Один перевод заведению.
+ *
+ * Общий тип для кабинета и панели: заведение смотрит на свои переводы,
+ * мы — на все, и это одна и та же строка. Разъехаться двум описаниям
+ * одного перевода было бы негде, кроме как в спорах о деньгах.
+ */
+@Serializable
+data class PayoutDto(
+    val id: String,
+    val merchantId: String,
+    val merchant: String,
+    /** Сколько ушло заведению, ₸. */
+    val amount: Int,
+    val orders: Int,
+    /** Наша доля по этим заказам: пришла сверх цены и осталась у нас. */
+    val commission: Int,
+    val paidAt: String,
+    /** Номер Kaspi получателя на момент перевода. */
+    val destination: String = "",
+    val note: String = ""
 )
