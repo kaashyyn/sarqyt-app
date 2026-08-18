@@ -267,6 +267,20 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
             val view = orders.paymentView(subject(), id)
             call.respond(view)
         }
+
+        /**
+         * Покупатель ушёл с оплаты — снимаем резерв, не дожидаясь таймера.
+         *
+         * Отвечает статусом платежа, а не «ок»: между нажатием отмены и
+         * этим запросом мог прийти вебхук об успехе, и тогда у человека
+         * уже есть заказ — клиенту важно показать его, а не экран отказа.
+         */
+        post(Api.Payments.cancel("{id}")) {
+            val id = call.parameters["id"].orEmpty()
+            val userId = subject()
+            orders.cancelPayment(userId, id)
+            call.respond(orders.paymentView(userId, id))
+        }
     }
 
     /**

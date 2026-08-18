@@ -13,6 +13,8 @@ import com.sarqyt.web.net.WebApiException
 import kotlinx.browser.localStorage
 import kotlinx.browser.window
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.w3c.dom.get
@@ -64,7 +66,18 @@ data class CartLine(val listing: Listing, val qty: Int) {
  * показывать вчерашнюю цену. При загрузке содержимое перезапрашивается,
  * пропавшие боксы тихо выпадают.
  */
-class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
+class CartStore(
+    private val api: WebApi,
+    private val scope: CoroutineScope,
+    /**
+     * Остатки на витрине изменились — их пора перечитать.
+     *
+     * Резерв и его снятие происходят на сервере, а витрина держит копию
+     * в памяти вкладки. Без этого вызова человек, отказавшийся от оплаты,
+     * видел «Осталось 14» ещё до конца сессии, хотя бокс вернули сразу.
+     */
+    private val onStockChanged: () -> Unit = {},
+) {
 
     var lines by mutableStateOf<List<CartLine>>(emptyList())
         private set
@@ -105,6 +118,35 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
     var paymentLink by mutableStateOf<String?>(null)
         private set
 
+    /**
+     * Платёж, под который бокс уже снят с витрины, а денег ещё нет.
+     *
+     * Держим отдельно от [awaitingInvoice]: тот нужен экрану, а этот —
+     * отмене. Пока идентификатор здесь, у нас есть чем вернуть бокс:
+     * по кнопке «Отменить», по закрытой вкладке и по истёкшему ожиданию.
+     */
+    var pendingPaymentId by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Отмену нажал сам покупатель.
+     *
+     * Нужен, чтобы не написать «оплата не прошла» человеку, который сам
+     * нажал «Отменить»: для ожидания в [awaitPayment] эти два исхода
+     * выглядят одинаково — заказа нет.
+     */
+    private var cancelledByUser = false
+
+    /**
+     * Отмена, которая уже ушла на сервер.
+     *
+     * Ожидание в [awaitPayment] дожидается именно её, а не своего таймера:
+     * ответ на отмену — единственное место, где видно, что человек всё-таки
+     * успел заплатить за секунду до нажатия. Без этого страница показывала
+     * бы «оплата не прошла» поверх оплаченного бокса.
+     */
+    private var cancelling: Deferred<Order?>? = null
+
     val count: Int get() = lines.sumOf { it.qty }
 
     /** Стоимость самих боксов. */
@@ -121,6 +163,13 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
 
     init {
         restore()
+
+        // Закрытая вкладка — это тоже отказ от оплаты. Раньше резерв в этом
+        // случае доживал до таймера: страницы, которая могла бы его снять,
+        // уже не было.
+        window.addEventListener("pagehide", {
+            pendingPaymentId?.let { api.cancelPaymentOnUnload(it) }
+        })
     }
 
     // ── Содержимое ───────────────────────────────────────────
@@ -234,6 +283,12 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
         scope.launch {
             checkingOut = true
             error = null
+            cancelledByUser = false
+            cancelling = null
+            // Список оформленного чистим здесь, а не в конце: конец может
+            // дописать в него заказ, пришедший из отмены, которую обогнала
+            // оплата, и затирать такой заказ нельзя.
+            placed = emptyList()
             val created = mutableListOf<Order>()
 
             // Разворачиваем корзину в плоский список боксов: две штуки
@@ -289,11 +344,19 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
                 paymentLink = null
 
                 if (order == null) {
-                    error = t(
-                        "Оплата не подтвердилась. Этот бокс не оформлен, деньги за него не списаны.",
-                        "Төлем расталмады. Бұл бокс рәсімделмеді, ақша алынбады.",
-                        "Payment was not confirmed. This box was not ordered and no money was taken.",
-                    )
+                    error = if (cancelledByUser) {
+                        t(
+                            "Оплата отменена — бокс вернулся на витрину, деньги не списаны.",
+                            "Төлем тоқтатылды — бокс витринаға қайтты, ақша алынған жоқ.",
+                            "Payment cancelled — the box is back on the shelf and no money was taken.",
+                        )
+                    } else {
+                        t(
+                            "Оплата не прошла — бокс вернулся на витрину, деньги не списаны.",
+                            "Төлем өтпеді — бокс витринаға қайтты, ақша алынған жоқ.",
+                            "Payment did not go through — the box is back on the shelf and no money was taken.",
+                        )
+                    }
                     break
                 }
                 created += order
@@ -309,8 +372,11 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 save()
             }
-            placed = created
+            placed = placed + created
             checkingOut = false
+            // Остатки на витрине изменились в любом исходе: оплаченный бокс
+            // ушёл насовсем, неоплаченный только что вернулся.
+            onStockChanged()
         }
     }
 
@@ -326,15 +392,63 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
      *   тогда ждём столько, сколько занимает автоматическая оплата
      */
     private suspend fun awaitPayment(paymentId: String, expiresInMinutes: Int): Order? {
-        val minutes = if (expiresInMinutes > 0) expiresInMinutes else DEFAULT_WAIT_MINUTES
-        val attempts = minutes * 60_000 / POLL_INTERVAL_MS
-        repeat(attempts) {
-            delay(POLL_INTERVAL_MS.toLong())
-            val status = runCatching { api.paymentStatus(paymentId) }.getOrNull() ?: return@repeat
-            status.order?.let { return it }
-            if (status.status.name == "FAILED") return null
+        pendingPaymentId = paymentId
+        try {
+            val minutes = if (expiresInMinutes > 0) expiresInMinutes else DEFAULT_WAIT_MINUTES
+            val attempts = minutes * 60_000 / POLL_INTERVAL_MS
+            repeat(attempts) {
+                delay(POLL_INTERVAL_MS.toLong())
+                // Отмену нажали, пока мы спали между опросами: бокс уже
+                // возвращён, спрашивать провайдера больше не о чем.
+                if (pendingPaymentId != paymentId) return cancelling?.await()
+                val status = runCatching { api.paymentStatus(paymentId) }.getOrNull() ?: return@repeat
+                status.order?.let { return it }
+                if (status.status.name == "FAILED") return null
+            }
+            // Время вышло, а оплаты нет. Снимаем резерв сами, не дожидаясь
+            // серверного таймера: до него бокс лежал бы на витрине проданным
+            // ещё десяток минут, хотя за него никто не заплатил.
+            return release(paymentId)
+        } finally {
+            if (pendingPaymentId == paymentId) pendingPaymentId = null
         }
-        return null
+    }
+
+    /**
+     * Отменяет платёж и возвращает заказ, если оплата всё-таки прошла.
+     *
+     * Ответ сервера разбираем, а не выбрасываем: между последним опросом
+     * и отменой мог прийти вебхук об успехе, и тогда заказ существует —
+     * показать «оплата не прошла» поверх оплаченного бокса нельзя.
+     */
+    private suspend fun release(paymentId: String): Order? {
+        val status = runCatching { api.cancelPayment(paymentId) }.getOrNull()
+        onStockChanged()
+        return status?.order
+    }
+
+    /**
+     * Покупатель передумал платить.
+     *
+     * Возвращает бокс на витрину сразу, не дожидаясь конца резерва.
+     * Ожидание в [awaitPayment] завершится само: оно сверяет
+     * [pendingPaymentId] на каждом круге.
+     */
+    fun cancelPayment() {
+        val paymentId = pendingPaymentId ?: return
+        cancelledByUser = true
+        pendingPaymentId = null
+        awaitingInvoice = null
+        paymentLink = null
+        // Отмену забирает ожидание в [awaitPayment]: оно ждёт её ответа и
+        // само решает, чем кончилось оформление — отказом или заказом,
+        // который успел оплатиться. Разбирать это в двух местах значит
+        // однажды показать и заказ, и «оплата не прошла» разом.
+        cancelling = scope.async {
+            val order = release(paymentId)
+            if (order != null) cancelledByUser = false
+            order
+        }
     }
 
     fun dismissPlaced() {

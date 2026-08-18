@@ -48,8 +48,20 @@ object ACS : StyleSheet() {
         property("position", "absolute")
         property("top", "calc(100% + 10px)")
         property("right", "0")
-        property("z-index", "60")
+        /*
+         * Выше строки поиска.
+         *
+         * На телефоне шапка складывается в две строки, и меню аккаунта
+         * раскрывалось прямо на поле поиска — но пряталось под ним:
+         * с z-index 60 оно проигрывало соседям по шапке, и от списка
+         * было видно половину первой строки. У меню города и языка
+         * здесь стоит 70 — они по этой же причине и не ломались.
+         */
+        property("z-index", "70")
+        // Шире экрана меню быть не может: на 390px оно вылезало левым
+        // краем за границу окна вместе с именем и телефоном.
         property("width", "260px")
+        property("max-width", "calc(100vw - 24px)")
         property("background", Tok.bgElev)
         property("border", "1px solid ${Tok.line}")
         property("border-radius", "18px")

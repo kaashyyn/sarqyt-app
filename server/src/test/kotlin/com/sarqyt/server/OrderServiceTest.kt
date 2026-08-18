@@ -24,6 +24,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -123,6 +124,47 @@ class OrderServiceTest {
         orders.failPayment(intent.paymentId)
         assertEquals(2, bagsLeft())
         assertTrue(orders.orders(userId).isEmpty())
+    }
+
+    @Test
+    fun `отказ покупателя возвращает бокс сразу, не дожидаясь таймера`() {
+        val intent = orders.initPayment(userId, listingId)
+        assertEquals(1, bagsLeft(), "бокс снят с витрины на время оплаты")
+
+        assertTrue(orders.cancelPayment(userId, intent.paymentId))
+
+        assertEquals(2, bagsLeft(), "закрыл окно оплаты — бокс сразу вернулся на витрину")
+        assertTrue(orders.orders(userId).isEmpty())
+        val (status, _) = orders.paymentStatus(userId, intent.paymentId)
+        assertEquals(PaymentStatus.FAILED, status)
+    }
+
+    @Test
+    fun `повторный отказ не возвращает бокс дважды`() {
+        val intent = orders.initPayment(userId, listingId)
+        assertTrue(orders.cancelPayment(userId, intent.paymentId))
+        assertFalse(orders.cancelPayment(userId, intent.paymentId))
+        assertEquals(2, bagsLeft(), "остаток не должен превысить то, что заведение выставило")
+    }
+
+    @Test
+    fun `отказ после оплаты не отдаёт оплаченный бокс другому покупателю`() {
+        val intent = orders.initPayment(userId, listingId)
+        orders.confirmPayment(intent.paymentId, "kaspi-1")
+        assertEquals(1, bagsLeft())
+
+        assertFalse(orders.cancelPayment(userId, intent.paymentId), "платить уже поздно отменять")
+
+        assertEquals(1, bagsLeft(), "бокс оплачен и остаётся за покупателем")
+        assertEquals(1, orders.orders(userId).size)
+    }
+
+    @Test
+    fun `чужой платёж отменить нельзя`() {
+        val intent = orders.initPayment(userId, listingId)
+        val e = assertFailsWith<ApiException> { orders.cancelPayment("someone-else", intent.paymentId) }
+        assertEquals(404, e.status)
+        assertEquals(1, bagsLeft(), "чужой резерв остаётся на месте")
     }
 
     @Test

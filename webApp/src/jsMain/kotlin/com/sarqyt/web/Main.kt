@@ -62,7 +62,7 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
     val account = AccountStore(api, scope)
 
     /** Корзина: боксы, отложенные до оформления. */
-    val cart = CartStore(api, scope)
+    val cart = CartStore(api, scope, onStockChanged = { refreshStock() })
 
     var city by mutableStateOf(localStorage["sq.city"] ?: City.DEFAULT.id)
         private set
@@ -108,6 +108,19 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
                     listings = emptyList()
                 }
             loading = false
+        }
+    }
+
+    /**
+     * Тихо перечитать остатки.
+     *
+     * Отдельно от [reload]: тот показывает скелет, и после отмены оплаты
+     * витрина мигала бы загрузкой на ровном месте. Здесь меняются только
+     * цифры остатков, а карточки остаются на своих местах.
+     */
+    fun refreshStock() {
+        scope.launch {
+            runCatching { api.listings(city, Category.ALL) }.onSuccess { listings = it }
         }
     }
 

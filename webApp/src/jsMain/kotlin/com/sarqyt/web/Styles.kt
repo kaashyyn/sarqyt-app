@@ -142,6 +142,9 @@ object S : StyleSheet() {
         property("align-items", "baseline")
         property("gap", "0")
         property("font-size", "27px")
+        // Знак стоит на базовой линии слова и рассчитан ровно на одну
+        // строку: перенос ломает не вёрстку строки, а сам знак.
+        property("white-space", "nowrap")
     }
 
     val logoMark by style {
@@ -161,6 +164,7 @@ object S : StyleSheet() {
 
     val logoWord by style {
         property("position", "relative")
+        property("white-space", "nowrap")
         // Бокс знака квадратный, а пакет занимает 84% его ширины — справа
         // остаётся воздух. Отступ съедает его, оставляя тот же волосяной
         // зазор до «arqyt», что и в макете.
@@ -240,6 +244,11 @@ object S : StyleSheet() {
         property("flex-direction", "column")
         property("justify-content", "center")
         property("margin-right", "6px")
+        // Локап не сжимается соседями по шапке. В тесной строке — в кабинете
+        // партнёра рядом стоит плашка «Кабинет партнёра» — флексбокс ужимал
+        // блок, слово переносилось на вторую строку, и знак-пакет ложился
+        // прямо на неё: получалось «arqyt» с «App» под ним и пакетом поверх.
+        property("flex", "none")
         /*
          * Локап приподнят на два пикселя.
          *
@@ -380,6 +389,8 @@ object S : StyleSheet() {
         property("box-shadow", Tok.shadow)
         property("padding", "8px")
         property("z-index", "70")
+        // Не шире экрана: список городов на 390px упирался в правый край.
+        property("max-width", "calc(100vw - 24px)")
         property("opacity", "0")
         property("transform", "translateY(-8px) scale(.98)")
         property("pointer-events", "none")
@@ -1165,17 +1176,68 @@ object S : StyleSheet() {
             at(".$banner") { property("min-height", "230px"); property("padding", "28px 24px") }
         }
         media(mediaMaxWidth(560.px)) {
-            at(".$footerGrid") { property("grid-template-columns", "1fr") }
-            at(".$card") { property("width", "80vw") }
+            // Подвал в две колонки, а не в одну: списками по четыре ссылки
+            // одна колонка растягивала его на три экрана прокрутки.
+            at(".$footerGrid") { property("grid-template-columns", "1fr 1fr"); property("gap", "26px 18px") }
+            // Первая колонка — о проекте и кнопки магазинов — занимает всю
+            // ширину: в половину экрана «СКАЧАТЬ В Google Play» переносилось
+            // по слову и превращалось в четырёхэтажную плашку.
+            at(".$footerGrid > *:first-child") { property("grid-column", "1 / -1") }
+            // Почта длиннее колонки и вылезала за край: рвём её по месту.
+            at(".$footerLink") { property("overflow-wrap", "anywhere") }
+            at(".$card") { property("width", "84vw"); property("max-width", "320px") }
             at(".$railNav") { property("display", "none") }
             at(".$logoSub") { property("display", "none") }
             // На телефоне в шапке остаются логотип, корзина и поиск:
             // ссылка на приложение дублируется в подвале и баннерах.
             at(".$btnPrimary") { property("display", "none") }
-            at(".$headerIn") { property("gap", "10px") }
             // Кегль задаётся на локапе: знак привязан к нему в em.
             at(".$logo") { property("font-size", "24px") }
             at(".$banners") { property("margin-top", "26px") }
+
+            // Шапка липкая и на телефоне занимала две строки по 76 и 48 —
+            // почти четверть экрана. Ужимаем обе: логотип с иконками в одну
+            // невысокую строку, поиск под ними.
+            at(".$headerIn") {
+                property("gap", "8px")
+                property("padding", "8px 0 10px")
+                property("row-gap", "8px")
+            }
+            at(".$iconBtn") { property("width", "42px"); property("height", "42px") }
+            at(".$pill") { property("height", "42px"); property("padding", "0 12px") }
+            at(".$search") { property("margin", "0") }
+
+            // Расстояния между блоками: на десктопе 58px читаются как воздух,
+            // на телефоне — как пустой экран между двумя рядами карточек.
+            at(".$section") { property("margin-top", "38px") }
+            at(".$sub") { property("font-size", "13px") }
+            at(".$footer") { property("margin-top", "48px"); property("padding", "36px 0 28px") }
+            at(".$about") { property("max-width", "none") }
+
+            // Плитки категорий: на 390px их влезало две с половиной, и полоса
+            // выглядела обрезанной случайно, а не прокручиваемой.
+            at(".$cat") { property("width", "104px") }
+
+            at(".$banner") { property("min-height", "0"); property("padding", "24px 20px") }
+            at(".$filters") { property("gap", "8px"); property("margin-bottom", "16px") }
+            at(".$filter") { property("height", "36px"); property("padding", "0 13px"); property("font-size", "13px") }
+
+            /*
+             * Кегль любого поля ввода — не меньше 16px.
+             *
+             * Safari на iPhone сам увеличивает страницу, когда фокус
+             * попадает в поле с более мелким шрифтом, и обратно уже
+             * не возвращает: после первого касания поиска сайт оставался
+             * увеличенным, с уехавшей за экран шапкой.
+             */
+            at("input,textarea,select") { property("font-size", "16px") }
+        }
+
+        // Совсем узкие экраны — от iPhone SE и старых Android.
+        media(mediaMaxWidth(380.px)) {
+            at(".$footerGrid") { property("grid-template-columns", "1fr") }
+            at(".$card") { property("width", "88vw") }
+            at(".$logo") { property("font-size", "21px") }
         }
     }
 

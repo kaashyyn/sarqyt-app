@@ -209,6 +209,35 @@ class WebApi(
         return checked(r).body()
     }
 
+    /**
+     * Отказ от оплаты: бокс возвращается на витрину сразу.
+     *
+     * Ответ — состояние платежа после отмены, а не «ок»: пока человек
+     * тянулся к кнопке, оплата могла пройти, и тогда в ответе лежит
+     * оформленный заказ.
+     */
+    suspend fun cancelPayment(paymentId: String): PaymentStatusResponse {
+        val r = client.post(url(Api.Payments.cancel(paymentId))) { auth() }
+        return checked(r).body()
+    }
+
+    /**
+     * То же самое, но для закрывающейся вкладки.
+     *
+     * Обычный запрос браузер отменяет вместе со страницей, и резерв
+     * оставался висеть до таймера. `keepalive` доводит запрос до конца
+     * уже после того, как вкладки не стало.
+     */
+    fun cancelPaymentOnUnload(paymentId: String) {
+        window.fetch(
+            url(Api.Payments.cancel(paymentId)),
+            RequestInit(
+                method = "POST",
+                headers = json(HttpHeaders.Authorization to "Bearer ${token.orEmpty()}"),
+            ).apply { asDynamic().keepalive = true },
+        )
+    }
+
     suspend fun requestCode(phone: String): RequestCodeResponse {
         val r = client.post(url(Api.Auth.REQUEST_CODE)) { jsonBody(RequestCodeRequest(phone)) }
         return checked(r).body()

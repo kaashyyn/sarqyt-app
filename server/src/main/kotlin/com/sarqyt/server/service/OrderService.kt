@@ -567,11 +567,56 @@ class OrderService(
     fun failPayment(paymentId: String) = transaction {
         val payment = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).firstOrNull()
             ?: return@transaction
-        if (payment[Payments.status] != PaymentStatus.PENDING) return@transaction
 
-        Payments.update({ Payments.id eq paymentId }) { it[status] = PaymentStatus.FAILED }
+        // Статус — в условии UPDATE, а не только в проверке выше: вебхук
+        // и фоновая уборка приходят по одному платежу одновременно, и
+        // проверка «сначала SELECT, потом UPDATE» возвращала бокс дважды.
+        val closed = Payments.update({
+            (Payments.id eq paymentId) and (Payments.status eq PaymentStatus.PENDING)
+        }) {
+            it[status] = PaymentStatus.FAILED
+        }
+        if (closed == 0) return@transaction
+
         releaseBag(payment[Payments.listingId])
         audit.record(PaymentEvent.FAILED, paymentId, "провайдер сообщил об отказе")
+    }
+
+    /**
+     * Покупатель отказался платить — бокс возвращается на витрину сразу.
+     *
+     * Без этого единственным способом вернуть бокс было истечение резерва:
+     * человек закрывал окно Kaspi, ничего не платил, а витрина ещё
+     * пятнадцать минут показывала на бокс меньше. Заведению это стоило
+     * продаж, а покупателю — доверия: на экране «Осталось 14» там, где
+     * лежит пятнадцать.
+     *
+     * Владелец платежа обязателен: иначе чужой отказ отменял бы уже
+     * оформленный чужой резерв по одному идентификатору.
+     *
+     * @return true, если резерв действительно сняли этим вызовом
+     */
+    fun cancelPayment(userId: String, paymentId: String): Boolean = transaction {
+        val payment = Payments.selectAll()
+            .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+
+        // Оплаченный платёж отменять нечего: деньги уже списаны, заказ
+        // создан, и возврат бокса тут отдал бы чужой оплаченный бокс
+        // следующему покупателю. Отвечаем «уже поздно», а не ошибкой:
+        // это обычный исход гонки «нажал отмену, пока шёл вебхук».
+        val closed = Payments.update({
+            (Payments.id eq paymentId) and (Payments.status eq PaymentStatus.PENDING)
+        }) {
+            it[status] = PaymentStatus.FAILED
+        }
+        if (closed == 0) return@transaction false
+
+        releaseBag(payment[Payments.listingId])
+        audit.record(PaymentEvent.FAILED, paymentId, "покупатель отказался от оплаты")
+        true
     }
 
     /**

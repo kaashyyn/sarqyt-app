@@ -1,6 +1,10 @@
 package com.sarqyt.web.cart
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.sarqyt.model.Order
 import com.sarqyt.web.Ic
 import com.sarqyt.web.Icon
@@ -79,9 +83,26 @@ private fun CartRow(cart: CartStore, line: CartLine) {
     val listing = line.listing
 
     Div({ classes(CS.line) }) {
-        Img(listing.imageUrl, listing.name) {
-            classes(CS.thumb)
-            attr("loading", "lazy")
+        // Фотографии может не быть вовсе, а ссылка на неё — протухнуть.
+        // В обоих случаях браузер рисует alt: название заведения текстом
+        // поверх пустого места, и в узкой плитке оно разъезжается.
+        // Заглушка честнее — сразу видно, что фото нет, а не что сайт сломан.
+        var broken by remember(listing.imageUrl) { mutableStateOf(listing.imageUrl.isBlank()) }
+
+        if (broken) {
+            Div({ classes(CS.thumbEmpty) }) {
+                Icon(Ic.noPhoto(22))
+                Span { Text(t("Фото нет", "Фото жоқ", "No photo")) }
+            }
+        } else {
+            Img(listing.imageUrl, listing.name) {
+                classes(CS.thumb)
+                attr("loading", "lazy")
+                ref { el ->
+                    el.addEventListener("error", { broken = true })
+                    onDispose { }
+                }
+            }
         }
 
         Div({ classes(CS.body) }) {
@@ -257,6 +278,19 @@ private fun Summary(cart: CartStore, account: AccountStore) {
                     },
                 )
                 Icon(Ic.arrowRight(16))
+            }
+        }
+
+        // Пока платёж висит, бокс снят с витрины. Отказаться от него нужно
+        // явной кнопкой: без неё единственным способом вернуть бокс было
+        // подождать пятнадцать минут, и человек, передумавший платить,
+        // держал чужую покупку заблокированной всё это время.
+        if (cart.pendingPaymentId != null) {
+            Button({
+                classes(CS.cancelPay)
+                onClick { cart.cancelPayment() }
+            }) {
+                Text(t("Отменить оплату", "Төлемнен бас тарту", "Cancel payment"))
             }
         }
 

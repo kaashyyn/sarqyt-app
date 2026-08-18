@@ -77,6 +77,30 @@ object CS : StyleSheet() {
         property("background", Tok.surface2)
     }
 
+    /**
+     * Заглушка вместо фотографии.
+     *
+     * Бокс можно опубликовать без фото, и до сих пор в корзине на его
+     * месте браузер рисовал сломанную картинку с названием заведения
+     * поверх — текст вылезал за пределы плитки и ломал строку.
+     */
+    val thumbEmpty by style {
+        property("width", "104px")
+        property("height", "104px")
+        property("flex", "none")
+        property("border-radius", "14px")
+        property("background", Tok.surface2)
+        property("border", "1px solid ${Tok.line}")
+        property("display", "flex")
+        property("flex-direction", "column")
+        property("align-items", "center")
+        property("justify-content", "center")
+        property("gap", "6px")
+        property("color", Tok.textDim)
+        property("font-size", "11px")
+        property("text-align", "center")
+    }
+
     val body by style { property("flex", "1"); property("min-width", "0") }
 
     val name by style {
@@ -256,6 +280,23 @@ object CS : StyleSheet() {
         property("gap", "9px")
     }
 
+    /**
+     * Отказ от оплаты. Нарочно неяркая: это выход из главного действия
+     * страницы, и путать её с «оплатить» человеку не нужно.
+     */
+    val cancelPay by style {
+        property("width", "100%")
+        property("height", "46px")
+        property("margin-top", "10px")
+        property("border-radius", "14px")
+        property("border", "1px solid ${Tok.line}")
+        property("background", "transparent")
+        property("color", Tok.textMuted)
+        property("font-size", "14px")
+        property("font-weight", "700")
+        property("cursor", "pointer")
+    }
+
     val fine by style {
         property("margin", "14px 0 0")
         property("font-size", "12.5px")
@@ -365,8 +406,39 @@ object CS : StyleSheet() {
         }
         media(mediaMaxWidth(560.px)) {
             selector(".$thumb") style { property("width", "76px"); property("height", "76px") }
-            selector(".$line") style { property("gap", "12px") }
+            selector(".$thumbEmpty") style {
+                property("width", "76px")
+                property("height", "76px")
+                property("font-size", "10px")
+            }
+            selector(".$line") style { property("gap", "12px"); property("padding", "12px") }
+
+            /*
+             * Низ строки: цена слева, счётчик и корзина справа.
+             *
+             * `margin-left:auto` на счётчике прижимал его к правому краю,
+             * а корзину выталкивал на третью строку — под ценой оставалась
+             * пустая полоса, а иконка удаления висела сама по себе.
+             * Здесь строка разводится по краям целиком, и всё умещается
+             * в две строки вместо трёх.
+             */
+            selector(".$lineFoot") style {
+                property("justify-content", "space-between")
+                property("gap", "8px")
+                property("margin-top", "10px")
+            }
+            // Цена занимает первую строку целиком, счётчик и корзина делят
+            // вторую. Иначе счётчик вставал рядом с ценой, места им не
+            // хватало, и кнопка удаления уезжала на третью строку одна.
+            selector(".$lineFoot > span:first-child") style { property("flex", "1 0 100%") }
             selector(".$stepper") style { property("margin-left", "0") }
+
+            selector(".$page") style { property("padding-bottom", "40px") }
+            selector(".$h1") style { property("font-size", "34px") }
+            selector(".$summary") style { property("padding", "18px 16px") }
+            selector(".$cta") style { property("height", "52px") }
+            // Код выдачи в две строки: на 390px он вылезал за карточку.
+            selector(".$code") style { property("font-size", "25px"); property("letter-spacing", ".16em") }
         }
     }
 }

@@ -992,9 +992,28 @@ object PSS : StyleSheet() {
             // на локапе целиком: знак привязан к нему в em и ужмётся сам.
             at(".${com.sarqyt.web.S.logo}") { property("font-size", "21px") }
             at(".${com.sarqyt.web.S.logoWord}") { property("white-space", "nowrap") }
-            at(".$barIn") { property("gap", "10px"); property("height", "64px") }
+            at(".$barIn") {
+                property("gap", "8px")
+                property("height", "64px")
+                property("padding", "0 14px")
+            }
+            // «Войти в кабинет» вылезало за правый край: на 390px строке
+            // шапки не хватало восемнадцати пикселей, и половина слова
+            // уходила под обрез.
+            at(".$barLink") { property("font-size", "13px"); property("padding", "8px 10px") }
             at(".$actions") { property("flex-direction", "column-reverse") }
             at(".$btn") { property("width", "100%") }
+        }
+
+        /*
+         * На узких телефонах из шапки уходит переключатель темы.
+         *
+         * Он удобен, но не обязателен: сайт и без него следует системной
+         * настройке, а вход в кабинет — единственное, зачем сюда приходит
+         * владелец заведения, и он не должен обрезаться ради кнопки-луны.
+         */
+        media(mediaMaxWidth(430.px)) {
+            at(".$barIn .${com.sarqyt.web.S.iconBtn}") { property("display", "none") }
         }
 
         // Уважаем системную настройку: анимации фона и появления выключаются.
