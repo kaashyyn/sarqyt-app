@@ -35,7 +35,12 @@ fun qrSvg(payload: String, quietZone: Int = 2): String {
         }
     }
 
-    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $side $side" ${
-        """shape-rendering="crispEdges" role="img" aria-label="QR"""
-    }><rect width="$side" height="$side" fill="#fff"/><path d="$path" fill="#000"/></svg>"""
+    // Обычная строка с экранированием, а не raw: raw-строка не может
+    // кончаться кавычкой — тройная кавычка закрывает её раньше. Ровно на
+    // этом здесь и терялась закрывающая кавычка у aria-label, после чего
+    // разбор атрибутов съезжал и картинка не рисовалась вовсе.
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $side $side\" " +
+        "shape-rendering=\"crispEdges\" role=\"img\" aria-label=\"QR\">" +
+        "<rect width=\"$side\" height=\"$side\" fill=\"#fff\"/>" +
+        "<path d=\"$path\" fill=\"#000\"/></svg>"
 }
