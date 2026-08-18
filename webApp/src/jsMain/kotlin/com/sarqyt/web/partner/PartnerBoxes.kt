@@ -33,6 +33,14 @@ private val BAG_PRESETS = listOf(2, 3, 4, 5, 6, 8, 10)
  * защита от лишнего нуля в конце, а не запрет: 200 000 ₸ за бокс
  * с остатками не бывает, зато опечаткой бывает.
  */
+/**
+ * С этой скидки в форме появляется вопрос «не лишний ли ноль».
+ *
+ * Порог, а не запрет: −85% на тортике за час до закрытия бывает
+ * настоящей ценой, и мешать её выставить незачем.
+ */
+private const val SUSPICIOUS_DISCOUNT = 85
+
 private const val MIN_PRICE = 100
 private const val MAX_PRICE = 200_000
 
@@ -181,10 +189,30 @@ private fun NewBoxForm(store: PartnerStore) {
 
     val isItem = kind == ListingKind.ITEM
 
-    // Старая цена нужна и покупателю (видит скидку), и нам (считаем спасённое).
-    // У бокса это тройка — типичное соотношение сюрприз-боксов; у позиции
-    // двойка: её обычную цену покупатель знает и втрое завышенной не поверит.
-    val oldPrice = if (isItem) price * 2 else price * 3
+    /*
+     * Обычная цена — та, по которой это продаётся без скидки.
+     *
+     * Раньше она не спрашивалась, а считалась: цена × 3 у бокса и × 2
+     * у позиции. Получалась выдумка — круассан за 2 200 ₸ выходил
+     * в карточку с зачёркнутыми 4 400 ₸ и честным на вид «−50%», хотя
+     * столько он не стоил никогда. Покупатель на такое ведётся один раз,
+     * а заведение отвечает за цифру, которой не ставило.
+     *
+     * Поэтому поле обязательное и пустое: подставленное значение
+     * большинство оставило бы как есть, и мы вернулись бы к выдумке,
+     * только руками партнёра.
+     */
+    var oldPriceText by remember { mutableStateOf("") }
+    val oldPrice = oldPriceText.toIntOrNull() ?: 0
+
+    // Скидка считается ровно так же, как её потом покажет карточка
+    // (Listing.discountPercent) — партнёр видит то же число, что и гость.
+    val discount = if (oldPrice > 0 && oldPrice >= price) {
+        ((1.0 - price.toDouble() / oldPrice) * 100).toInt()
+    } else {
+        0
+    }
+    val oldPriceOk = oldPrice >= price
     // Сервисный сбор платит покупатель сверх цены, поэтому заведению
     // достаётся цена бокса целиком — вычитать нечего.
     val fee = store.serviceFee
@@ -313,6 +341,86 @@ private fun NewBoxForm(store: PartnerStore) {
         Div({ style { property("margin-top", "20px") } }) {
             Div({ classes(PS.label) }) {
                 Text(
+                    if (isItem) {
+                        t("Обычная цена позиции", "Позицияның әдеттегі бағасы", "Regular price of the item")
+                    } else {
+                        t("Обычная цена содержимого", "Ішіндегінің әдеттегі бағасы", "Regular price of the contents")
+                    },
+                )
+            }
+            Div({ classes(PS.priceOwn) }) {
+                Input(InputType.Text) {
+                    classes(PS.field)
+                    style { property("max-width", "150px") }
+                    attr("inputmode", "numeric")
+                    attr("maxlength", "6")
+                    attr("placeholder", t("например 3600", "мысалы 3600", "for example 3600"))
+                    attr("aria-label", t("Обычная цена", "Әдеттегі баға", "Regular price"))
+                    value(oldPriceText)
+                    onInput { event -> oldPriceText = event.value.filter(Char::isDigit).take(6) }
+                    // Потолок тот же, что у цены для гостя. Нижней границы
+                    // здесь нет: её роль играет сама цена — обычная цена
+                    // ниже неё означала бы наценку вместо скидки.
+                    onBlur {
+                        oldPriceText.toIntOrNull()
+                            ?.coerceAtMost(MAX_PRICE)
+                            ?.let { oldPriceText = it.toString() }
+                    }
+                }
+                Span({ classes(PS.sub) }) { Text("₸") }
+                // Скидка появляется сразу: по ней видно, что цифра
+                // осмысленная, ещё до публикации.
+                if (discount > 0) {
+                    Span({ classes(PS.accent) }) { Text("−$discount%") }
+                }
+            }
+            P({ classes(PS.sub) }) {
+                Text(
+                    if (isItem) {
+                        t(
+                            "Сколько эта позиция стоит в меню в обычный день. От неё гость видит скидку.",
+                            "Бұл позиция әдеттегі күні мәзірде қанша тұрады. Қонақ жеңілдікті осыдан көреді.",
+                            "What this item costs on the menu on a normal day. The guest sees the discount from it.",
+                        )
+                    } else {
+                        t(
+                            "Сколько стоило бы содержимое бокса по меню. От неё гость видит скидку.",
+                            "Бокстың ішіндегісі мәзір бойынша қанша тұрар еді. Қонақ жеңілдікті осыдан көреді.",
+                            "What the contents of the box would cost on the menu. The guest sees the discount from it.",
+                        )
+                    },
+                )
+            }
+            // Ошибка и предупреждение — разные вещи. Цена ниже гостевой
+            // публиковаться не должна вовсе (её отклонит и сервер), а
+            // скидка под девяносто процентов бывает настоящей, но чаще
+            // это опечатка в лишний ноль.
+            if (oldPriceText.isNotBlank() && !oldPriceOk) {
+                P({ classes(PS.sub); style { property("color", "#FB7185") } }) {
+                    Text(
+                        t(
+                            "Обычная цена не может быть ниже цены для гостя",
+                            "Әдеттегі баға қонаққа арналған бағадан төмен бола алмайды",
+                            "The regular price cannot be lower than the guest price",
+                        ),
+                    )
+                }
+            } else if (discount >= SUSPICIOUS_DISCOUNT) {
+                P({ classes(PS.sub); style { property("color", "#FBBF24") } }) {
+                    Text(
+                        t(
+                            "Скидка $discount% — проверьте обычную цену, не лишний ли ноль",
+                            "Жеңілдік $discount% — әдеттегі бағаны тексеріңіз, артық нөл жоқ па",
+                            "A $discount% discount — check the regular price for an extra zero",
+                        ),
+                    )
+                }
+            }
+        }
+
+        Div({ style { property("margin-top", "20px") } }) {
+            Div({ classes(PS.label) }) {
+                Text(
                     if (isItem) t("Сколько порций", "Қанша порция", "How many portions")
                     else t("Сколько боксов", "Қанша бокс", "How many boxes"),
                 )
@@ -433,8 +541,14 @@ private fun NewBoxForm(store: PartnerStore) {
         Div({ classes(PS.summary) }) {
             Text(t("Гость заплатит ", "Қонақ төлейді: ", "The guest pays "))
             Span({ classes(PS.accent) }) { Text(price.tenge()) }
-            Text(t(" вместо ", " орнына ", " instead of "))
-            Span({ style { property("text-decoration", "line-through") } }) { Text(oldPrice.tenge()) }
+            // Пока обычная цена не введена, зачёркивать нечего: показать
+            // здесь ноль или выдуманное число значило бы вернуть ровно ту
+            // цифру, ради которой это поле и появилось.
+            if (oldPriceOk && oldPrice > 0) {
+                Text(t(" вместо ", " орнына ", " instead of "))
+                Span({ style { property("text-decoration", "line-through") } }) { Text(oldPrice.tenge()) }
+                Text(t(" — скидка $discount%", " — жеңілдік $discount%", " — a $discount% discount"))
+            }
             Text(
                 t(
                     " (из них ${fee.tenge()} — сервисный сбор Sarqyt App). Вам придёт ",
@@ -455,7 +569,21 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
         // Перевёрнутое окно выдачи он отклонит тоже — «с 21:00 до 20:00»
         // легко получить, поправив только один из двух часов.
         val windowOk = to > from
-        val ready = (!isItem || title.trim().length >= 2) && windowOk
+        // Обычная цена обязательна: без неё карточка не сможет показать
+        // скидку, а сервер отклонит публикацию (oldPrice < price).
+        val ready = (!isItem || title.trim().length >= 2) && windowOk && oldPriceOk && oldPrice > 0
+
+        if (oldPrice == 0) {
+            P({ classes(PS.sub) }) {
+                Text(
+                    t(
+                        "Укажите обычную цену — без неё гость не увидит, сколько экономит",
+                        "Әдеттегі бағаны көрсетіңіз — онсыз қонақ қанша үнемдегенін көрмейді",
+                        "Enter the regular price — without it the guest cannot see the saving",
+                    ),
+                )
+            }
+        }
 
         if (!windowOk) {
             P({ classes(PS.sub); style { property("color", "#FB7185") } }) {
@@ -492,6 +620,7 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
                 description = ""
                 title = ""
                 photoUrl = ""
+                oldPriceText = ""
             }
         }) { Text(t("Опубликовать", "Жариялау", "Publish")) }
     }

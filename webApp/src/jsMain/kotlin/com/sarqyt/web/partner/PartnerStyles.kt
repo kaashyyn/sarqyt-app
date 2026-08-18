@@ -504,6 +504,21 @@ object PS : StyleSheet() {
             at(".$merchantName") { property("font-size", "14px") }
             at(".$barIn") { property("gap", "10px") }
         }
+
+        /*
+         * На узком телефоне из шапки уходит переключатель темы, а следом
+         * и название заведения.
+         *
+         * Место кончается раньше слов: «Кафе «Неделька»» ужималось до
+         * «К...» — такое название не сообщает ничего, а строку занимает.
+         * Выход и язык остаются: это единственные действия в шапке.
+         */
+        media(mediaMaxWidth(430.px)) {
+            at(".$barIn .${com.sarqyt.web.S.iconBtn}") { property("display", "none") }
+        }
+        media(mediaMaxWidth(380.px)) {
+            at(".$merchantBlock") { property("display", "none") }
+        }
     }
 }
 
