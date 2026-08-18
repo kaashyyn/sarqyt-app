@@ -682,6 +682,26 @@ object S : StyleSheet() {
         property("transition", "transform .5s ${Tok.ease}")
     }
 
+    /**
+     * Заглушка на месте фотографии. Не серый прямоугольник: карточка без
+     * фото стоит в одном ряду с остальными, и мёртвое пятно в ленте
+     * читается как ошибка загрузки, а не как «фотографии нет».
+     */
+    val cardNoPhoto by style {
+        property("position", "absolute")
+        property("inset", "0")
+        property("display", "flex")
+        property("flex-direction", "column")
+        property("align-items", "center")
+        property("justify-content", "center")
+        property("gap", "8px")
+        property("background", "linear-gradient(150deg,color-mix(in srgb,${Tok.accent} 12%,${Tok.surface}),${Tok.surface})")
+        property("color", Tok.textMuted)
+        property("font-size", "12.5px")
+        property("font-weight", "700")
+        property("letter-spacing", ".01em")
+    }
+
     val cardScrim by style {
         property("position", "absolute")
         property("inset", "0")

@@ -11,6 +11,7 @@ import com.sarqyt.server.monitor.installMonitoring
 import com.sarqyt.server.routes.adminRoutes
 import com.sarqyt.server.routes.authRoutes
 import com.sarqyt.server.routes.catalogRoutes
+import com.sarqyt.server.routes.mediaRoutes
 import com.sarqyt.server.routes.merchantRoutes
 import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
@@ -21,6 +22,7 @@ import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.KaspiShopClient
 import com.sarqyt.server.service.KaspiShopReconciler
+import com.sarqyt.server.service.MediaService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PaymentAudit
@@ -126,6 +128,7 @@ fun Application.module(config: Config) {
     // где смотрят отказы лимитера.
     val orderService = OrderService(config, PaymentAudit(monitor.security))
     val merchantService = MerchantService(config)
+    val mediaService = MediaService(config)
     val partnerService = PartnerService(authService, merchantService)
     val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
@@ -353,7 +356,8 @@ fun Application.module(config: Config) {
         authRoutes(authService, orderService, monitor)
         catalogRoutes(catalogService)
         orderRoutes(orderService, config, monitor)
-        merchantRoutes(merchantService, authService, monitor)
+        merchantRoutes(merchantService, authService, monitor, mediaService)
+        mediaRoutes(config)
         partnerRoutes(partnerService, monitor)
         adminRoutes(adminService, authService, monitor, config, orderService, geocoder)
     }

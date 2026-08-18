@@ -74,7 +74,20 @@ object Api {
         /** GET — QR заведения для выдачи, POST — перевыпуск при утечке. */
         const val PICKUP_QR = "$BASE_PATH/merchant/pickup-qr"
         const val PICKUP_QR_ROTATE = "$PICKUP_QR/rotate"
+
+        /**
+         * Загрузка фотографии позиции: multipart, поле `file`.
+         *
+         * Нужна потому, что ссылку на картинку взять неоткуда: у пекарни
+         * фотография блюда лежит в галерее телефона, а не на хостинге,
+         * и требовать от неё «вставьте URL» значило требовать сначала
+         * завести себе хостинг.
+         */
+        const val PHOTO = "$BASE_PATH/merchant/photo"
     }
+
+    /** Раздача загруженных фотографий. Публичная: картинки в карточках. */
+    const val MEDIA = "$BASE_PATH/media"
 
     /**
      * Партнёрский сайт: подключение заведения и всё, чего нет у кабинета
@@ -397,6 +410,15 @@ data class MerchantPickupQrResponse(
     val url: String,
     val svg: String
 )
+
+/**
+ * Загруженная фотография.
+ *
+ * [url] абсолютный, а не путь: одну и ту же карточку показывают сайт
+ * и приложение, и относительная ссылка в приложении никуда бы не вела.
+ */
+@Serializable
+data class PhotoUploadResponse(val url: String)
 
 /** Подтверждение выдачи гостем по QR заведения. */
 @Serializable

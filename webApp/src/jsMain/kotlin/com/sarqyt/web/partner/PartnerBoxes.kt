@@ -15,15 +15,26 @@ import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
 import org.jetbrains.compose.web.dom.H2
+import org.jetbrains.compose.web.dom.Img
 import org.jetbrains.compose.web.dom.Input
 import org.jetbrains.compose.web.dom.P
 import org.jetbrains.compose.web.dom.Section
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
+import org.w3c.dom.HTMLInputElement
 
 // Пресеты. Заведение вечером не считает и не печатает — оно тыкает.
 private val PRICE_PRESETS = listOf(700, 900, 1200, 1500, 1800, 2200)
 private val BAG_PRESETS = listOf(2, 3, 4, 5, 6, 8, 10)
+
+/**
+ * Границы своей цены. Снизу — чтобы случайный ноль не выставил бокс
+ * даром: сервисный сбор покупателя больше такой «цены». Сверху —
+ * защита от лишнего нуля в конце, а не запрет: 200 000 ₸ за бокс
+ * с остатками не бывает, зато опечаткой бывает.
+ */
+private const val MIN_PRICE = 100
+private const val MAX_PRICE = 200_000
 
 private data class Window(val from: String, val to: String, val title: String)
 
@@ -79,6 +90,69 @@ fun BoxesScreen(store: PartnerStore) {
                 } else {
                     active.forEach { ListingRow(store, it) }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Выбор фотографии с устройства.
+ *
+ * Нативный `input[type=file]` спрятан, а нажимает на него кнопка: у него
+ * не оформляется ни текст, ни рамка, и в тёмной теме он выглядит куском
+ * чужого интерфейса. Кнопка же — та же, что и остальные в кабинете.
+ */
+@Composable
+private fun PhotoPicker(store: PartnerStore, photoUrl: String, onPicked: (String) -> Unit) {
+    var input by remember { mutableStateOf<HTMLInputElement?>(null) }
+
+    Div({ classes(PS.photoRow) }) {
+        if (photoUrl.isNotBlank()) {
+            Img(photoUrl, "") {
+                classes(PS.photoThumb)
+                // Ссылку могли вставить руками, и она может не открыться.
+                // Молча показывать пустую рамку хуже, чем убрать превью:
+                // партнёр должен увидеть, что фотографии не будет.
+                ref { el ->
+                    el.addEventListener("error", { el.classList.add(PS.photoThumbBroken) })
+                    onDispose { }
+                }
+            }
+        }
+
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            if (store.photoUploading) attr("disabled", "")
+            onClick { input?.click() }
+        }) {
+            Text(
+                when {
+                    store.photoUploading -> t("Загружаем…", "Жүктелуде…", "Uploading…")
+                    photoUrl.isBlank() -> t("Загрузить фото", "Фото жүктеу", "Upload a photo")
+                    else -> t("Заменить фото", "Фотоны ауыстыру", "Replace photo")
+                },
+            )
+        }
+
+        if (photoUrl.isNotBlank()) {
+            Button({
+                classes(PS.btn, PS.btnGhost, PS.btnDanger)
+                onClick { onPicked("") }
+            }) { Text(t("Убрать", "Алып тастау", "Remove")) }
+        }
+
+        Input(InputType.File) {
+            style { property("display", "none") }
+            attr("accept", "image/jpeg,image/png,image/webp")
+            ref { el ->
+                input = el
+                el.addEventListener("change", {
+                    el.files?.item(0)?.let { file -> store.uploadPhoto(file) { onPicked(it) } }
+                    // Сбрасываем значение: иначе повторный выбор того же
+                    // файла не даёт события, и кнопка «висит» без реакции.
+                    el.value = ""
+                })
+                onDispose { input = null }
             }
         }
     }
@@ -159,11 +233,18 @@ private fun NewBoxForm(store: PartnerStore) {
 
             Div({ style { property("margin-top", "20px") } }) {
                 Div({ classes(PS.label) }) {
-                    Text(t("Ссылка на фото (необязательно)", "Фото сілтемесі (міндетті емес)", "Photo link (optional)"))
+                    Text(t("Фото (необязательно)", "Фото (міндетті емес)", "Photo (optional)"))
                 }
+
+                PhotoPicker(store, photoUrl) { photoUrl = it }
+
+                // Поле со ссылкой осталось: у сетевых заведений фотографии
+                // блюд уже лежат на своём сайте, и заставлять их скачивать
+                // картинку на телефон, чтобы загрузить обратно, незачем.
                 Input(InputType.Text) {
                     classes(PS.field)
-                    attr("placeholder", "https://…")
+                    style { property("margin-top", "12px") }
+                    attr("placeholder", t("или вставьте ссылку: https://…", "немесе сілтеме қойыңыз: https://…", "or paste a link: https://…"))
                     attr("maxlength", "500")
                     value(photoUrl)
                     onInput { photoUrl = it.value }
@@ -171,9 +252,9 @@ private fun NewBoxForm(store: PartnerStore) {
                 P({ classes(PS.sub) }) {
                     Text(
                         t(
-                            "Без ссылки в карточке будет фото заведения",
-                            "Сілтемесіз карточкада мекеменің фотосы тұрады",
-                            "Without a link the card shows the venue photo",
+                            "Без фото в карточке будет фото заведения",
+                            "Фотосыз карточкада мекеменің фотосы тұрады",
+                            "Without a photo the card shows the venue photo",
                         ),
                     )
                 }
@@ -189,6 +270,30 @@ private fun NewBoxForm(store: PartnerStore) {
                         onClick { price = p }
                     }) { Text(p.tenge()) }
                 }
+            }
+
+            // Пресеты остаются первым рядом: вечером в них попадает
+            // большинство. Но тортик за 4 300 ₸ в шесть кнопок не влезет,
+            // и без своей цены его пришлось бы округлять до чужой.
+            Div({ classes(PS.priceOwn) }) {
+                Span({ classes(PS.sub) }) { Text(t("или своя", "немесе өз бағаң", "or your own")) }
+                Input(InputType.Number) {
+                    classes(PS.field)
+                    style { property("max-width", "160px") }
+                    attr("min", "$MIN_PRICE")
+                    attr("max", "$MAX_PRICE")
+                    attr("step", "50")
+                    attr("inputmode", "numeric")
+                    attr("aria-label", t("Своя цена", "Өз бағаң", "Custom price"))
+                    value(price.toString())
+                    onInput { event ->
+                        // Пустое поле не сбрасываем в ноль: человек стирает
+                        // цену целиком, чтобы набрать новую, и подставленный
+                        // ноль ему пришлось бы стирать тоже.
+                        event.value?.toInt()?.let { price = it.coerceIn(MIN_PRICE, MAX_PRICE) }
+                    }
+                }
+                Span({ classes(PS.sub) }) { Text("₸") }
             }
         }
 

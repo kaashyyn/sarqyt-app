@@ -370,6 +370,36 @@ object PS : StyleSheet() {
 
     // ── Форма публикации бокса ───────────────────────────────
 
+    /** Ряд «своя цена»: подпись, поле и знак тенге в одну строку. */
+    val priceOwn by style {
+        property("display", "flex")
+        property("align-items", "center")
+        property("gap", "10px")
+        property("margin-top", "12px")
+        property("flex-wrap", "wrap")
+    }
+
+    /** Ряд с превью фотографии и кнопками выбора. */
+    val photoRow by style {
+        property("display", "flex")
+        property("align-items", "center")
+        property("gap", "10px")
+        property("flex-wrap", "wrap")
+    }
+
+    val photoThumb by style {
+        property("width", "64px")
+        property("height", "64px")
+        property("object-fit", "cover")
+        property("border-radius", "14px")
+        property("border", "1px solid ${Tok.line}")
+    }
+
+    /** Ссылка не открылась — превью убираем совсем, чтобы не врать. */
+    val photoThumbBroken by style {
+        property("display", "none")
+    }
+
     val chips by style {
         property("display", "flex")
         property("flex-wrap", "wrap")

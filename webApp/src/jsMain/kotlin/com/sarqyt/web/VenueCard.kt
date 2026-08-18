@@ -1,6 +1,10 @@
 package com.sarqyt.web
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
 import com.sarqyt.web.i18n.cityTitle
@@ -40,9 +44,28 @@ fun VenueCard(
         if (fullWidth) style { property("width", "auto"); property("flex", "initial") }
     }) {
         Div({ classes(S.cardMedia) }) {
-            Img(v.imageUrl, v.name) {
-                classes(S.cardImg)
-                attr("loading", "lazy")
+            // Заведение может опубликовать бокс без фотографии, и до сих пор
+            // карточка показывала сломанную картинку с названием поверх неё:
+            // браузер рисует alt, когда src пустой или не загрузился.
+            // Заглушка честнее — видно, что фото нет, а не что сайт сломан.
+            var broken by remember(v.imageUrl) { mutableStateOf(v.imageUrl.isBlank()) }
+
+            if (broken) {
+                Div({ classes(S.cardNoPhoto) }) {
+                    Icon(Ic.noPhoto(30))
+                    Span { Text(t("Фото нет", "Фото жоқ", "No photo")) }
+                }
+            } else {
+                Img(v.imageUrl, v.name) {
+                    classes(S.cardImg)
+                    attr("loading", "lazy")
+                    // Битая ссылка ведёт себя как отсутствующая: партнёр мог
+                    // вставить адрес, который через месяц перестал открываться.
+                    ref { el ->
+                        el.addEventListener("error", { broken = true })
+                        onDispose { }
+                    }
+                }
             }
             Div({ classes(S.cardScrim) })
 

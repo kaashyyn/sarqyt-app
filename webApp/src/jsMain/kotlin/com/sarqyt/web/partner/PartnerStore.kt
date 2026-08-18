@@ -20,6 +20,7 @@ import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.net.WebApiException
 import kotlinx.browser.sessionStorage
+import org.w3c.files.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.w3c.dom.get
@@ -180,6 +181,29 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     }
 
     // ── Боксы ────────────────────────────────────────────────
+
+    /** Идёт загрузка фотографии — на это время кнопка выбора занята. */
+    var photoUploading by mutableStateOf(false)
+        private set
+
+    /**
+     * Загрузить фотографию позиции.
+     *
+     * Адрес возвращается вызывающему, а не кладётся в состояние стора:
+     * форма живёт своей жизнью, и фотография — её поле, наравне с ценой.
+     */
+    fun uploadPhoto(file: File, onDone: (String) -> Unit) {
+        scope.launch {
+            photoUploading = true
+            runCatching { api.uploadPhoto(file) }
+                .onSuccess {
+                    onDone(it)
+                    toast = t("Фото загружено", "Фото жүктелді", "Photo uploaded")
+                }
+                .onFailure { toast = it.userMessage() }
+            photoUploading = false
+        }
+    }
 
     fun addListing(
         description: String,

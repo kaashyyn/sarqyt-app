@@ -164,6 +164,11 @@ data class Config(
      * сканировать код будет чужой телефон.
      */
     val publicSiteUrl: String,
+    /**
+     * Каталог с загруженными фотографиями. В контейнере это том, иначе
+     * первый же передеплой уносил бы все картинки заведений.
+     */
+    val mediaDir: String,
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -259,6 +264,7 @@ data class Config(
                 codeHmacKey = str("CODE_HMAC_KEY", secret),
                 allowDemoMode = bool("ALLOW_DEMO_MODE", false),
                 publicSiteUrl = str("PUBLIC_SITE_URL", "https://sarqytapp.com").trimEnd('/'),
+                mediaDir = str("MEDIA_DIR", "data/media"),
             )
         }
 

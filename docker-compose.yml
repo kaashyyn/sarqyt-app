@@ -66,6 +66,11 @@ services:
       # ключом сервер откажется стартовать (см. Config.validate).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_PATH: ${ADMIN_PATH:-}
+      # Фотографии позиций. Каталог — том, иначе передеплой уносил бы
+      # картинки, которые заведения загрузили из кабинета.
+      MEDIA_DIR: /data/media
+    volumes:
+      - sarqyt-media:/data/media
     ports:
       - "8080:8080"
     restart: unless-stopped
@@ -84,3 +89,4 @@ services:
 
 volumes:
   sarqyt-pgdata:
+  sarqyt-media:

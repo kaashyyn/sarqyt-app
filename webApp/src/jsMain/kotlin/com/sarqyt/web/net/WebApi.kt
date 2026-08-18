@@ -46,6 +46,7 @@ import com.sarqyt.api.PartnerCodeRequest
 import com.sarqyt.api.PartnerCodeResponse
 import com.sarqyt.api.PartnerVerifyRequest
 import com.sarqyt.api.PayoutsResponse
+import com.sarqyt.api.PhotoUploadResponse
 import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
@@ -73,6 +74,11 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.browser.window
+import kotlinx.coroutines.await
+import org.w3c.files.File
+import org.w3c.xhr.FormData
+import org.w3c.fetch.RequestInit
+import kotlin.js.json
 import kotlinx.serialization.json.Json
 
 class WebApiException(val code: String, override val message: String) : Exception(message)
@@ -304,6 +310,36 @@ class WebApi(
         return checked(r).body()
     }
 
+    /**
+     * Загрузка фотографии позиции.
+     *
+     * Идёт через `fetch` с `FormData`, а не через ktor-клиент: браузер сам
+     *соберёт multipart и сам проставит boundary, а файл при этом не
+     * приходится сначала целиком читать в память Kotlin — на телефоне это
+     * лишние мегабайты и лишняя секунда.
+     */
+    suspend fun uploadPhoto(file: File): String {
+        val form = FormData().apply { append("file", file) }
+        val response = window.fetch(
+            url(Api.Merchant.PHOTO),
+            RequestInit(
+                method = "POST",
+                body = form,
+                headers = json(HttpHeaders.Authorization to "Bearer ${token.orEmpty()}"),
+            ),
+        ).await()
+
+        val text = response.text().await()
+        if (!response.ok) {
+            val error = runCatching { lenientJson.decodeFromString<ApiError>(text) }.getOrNull()
+            throw WebApiException(
+                code = error?.error ?: fallbackCode(HttpStatusCode.fromValue(response.status.toInt())),
+                message = error?.message ?: "HTTP ${response.status}",
+            )
+        }
+        return lenientJson.decodeFromString<PhotoUploadResponse>(text).url
+    }
+
     // ── Партнёрский сайт ─────────────────────────────────────
 
     suspend fun partnerApply(request: PartnerApplicationRequest): PartnerApplicationResponse {
@@ -427,6 +463,9 @@ class WebApi(
     }
 
     // ── Транспорт ────────────────────────────────────────────
+
+    /** Для ответов, которые разбираются руками, мимо ContentNegotiation. */
+    private val lenientJson = Json { ignoreUnknownKeys = true }
 
     private fun url(path: String) = baseUrl.trimEnd('/') + path
 

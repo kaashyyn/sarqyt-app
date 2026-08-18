@@ -23,6 +23,7 @@ import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentIntent
 import com.sarqyt.api.PaymentProvider as PaymentProviderId
 import com.sarqyt.api.PaymentStatusResponse
+import com.sarqyt.api.PhotoUploadResponse
 import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
@@ -39,6 +40,7 @@ import com.sarqyt.server.service.PaymentEvent
 import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
+import com.sarqyt.server.service.MediaService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PartnerService
@@ -47,17 +49,23 @@ import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.constantTimeEquals
 import com.sarqyt.server.security.hmacSha256
+import io.ktor.http.CacheControl
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
+import io.ktor.http.content.PartData
+import io.ktor.http.content.streamProvider
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveMultipart
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.time.Duration
 import java.time.Instant
+import io.ktor.server.http.content.staticFiles
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -542,9 +550,31 @@ fun Route.partnerRoutes(partners: PartnerService, monitor: Monitoring) {
     }
 }
 
+/**
+ * Раздача загруженных фотографий.
+ *
+ * Отдаёт сам Ktor, а не nginx: адрес живёт под `/api/`, который уже
+ * проксируется на сервер с обоих доменов, — заводить отдельный location
+ * и следить, чтобы том был примонтирован в два контейнера, дороже.
+ *
+ * Кэш длинный и неизменяемый: имя файла случайное и никогда не
+ * переиспользуется, поэтому картинка по одному адресу — всегда одна.
+ */
+fun Route.mediaRoutes(config: Config) {
+    staticFiles(Api.MEDIA, File(config.mediaDir)) {
+        cacheControl { listOf(CacheControl.MaxAge(maxAgeSeconds = 365 * 24 * 60 * 60)) }
+        enableAutoHeadResponse()
+    }
+}
+
 // ── Кабинет заведения ────────────────────────────────────────
 
-fun Route.merchantRoutes(merchants: MerchantService, auth: AuthService, monitor: Monitoring) {
+fun Route.merchantRoutes(
+    merchants: MerchantService,
+    auth: AuthService,
+    monitor: Monitoring,
+    media: MediaService,
+) {
 
     /**
      * Вход в кабинет — это один короткий код, и до сих пор он не был закрыт
@@ -581,7 +611,39 @@ fun Route.merchantRoutes(merchants: MerchantService, auth: AuthService, monitor:
         )
     }
 
+    /**
+     * Лимит на загрузку фотографий — по заведению, а не по IP: планшет
+     * в зале и телефон владельца сидят за одним NAT, а пятьсот картинок
+     * в час с одного кабинета означают не работу, а забитый диск.
+     */
+    val photoByMerchant = monitor.register(
+        RateLimiter(60, Duration.ofHours(1), "Слишком много загрузок, попробуйте позже"),
+    )
+
     authenticate("merchant") {
+        /**
+         * Фотография позиции. Приходит как multipart с полем `file`.
+         *
+         * Читаем в память целиком: потолок — пять мегабайт, и городить
+         * потоковую запись ради снимка с телефона незачем. Всё, что
+         * больше, обрывается на чтении, а не после того, как приехало.
+         */
+        post(Api.Merchant.PHOTO) {
+            photoByMerchant.check(subject())
+
+            val part = call.receiveMultipart().readPart()
+            val file = part as? PartData.FileItem
+                ?: throw ApiException(400, ErrorCode.VALIDATION, "Файл не приложен")
+
+            val bytes = try {
+                file.streamProvider().use { it.readNBytes(MediaService.MAX_BYTES + 1) }
+            } finally {
+                file.dispose()
+            }
+
+            call.respond(PhotoUploadResponse(media.save(bytes)))
+        }
+
         post(Api.Merchant.LOGOUT) {
             auth.revokeSessions("merchant", subject())
             call.respond(OkResponse())
