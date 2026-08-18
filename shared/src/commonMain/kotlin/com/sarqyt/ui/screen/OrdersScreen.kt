@@ -141,7 +141,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val border = if (isDark) DarkBorder else SlateBorder
-    val inputBg = if (isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val inputBg = if (isDark) DarkSurfaceAlt else SlateBackground
 
     val isPast = order.status != OrderStatus.ACTIVE
 
@@ -250,14 +250,14 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                             ) {
                                 Text(
                                     "Открыть билет",
-                                    color = if (isDark) SarqytGreen else SarqytGreenDark,
+                                    color = sarqytAccent(),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
                                 Icon(
                                     Icons.AutoMirrored.Filled.ArrowForward,
                                     contentDescription = null,
-                                    tint = if (isDark) SarqytGreen else SarqytGreenDark,
+                                    tint = sarqytAccent(),
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -290,7 +290,7 @@ private fun StatusBadge(status: OrderStatus, isDark: Boolean, compact: Boolean =
     val (label, fg, bgColor) = when (status) {
         OrderStatus.ACTIVE -> Triple(
             "АКТИВЕН",
-            if (isDark) SarqytGreen else SarqytGreenDark,
+            sarqytAccent(),
             if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight
         )
         OrderStatus.PICKED_UP -> Triple(
@@ -426,7 +426,7 @@ private fun TicketDialog(
                 Text("КОД ЗАКАЗА", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text(
                     order.id,
-                    color = if (isCancelled) subtle else SarqytGreenDark,
+                    color = if (isCancelled) subtle else sarqytAccent(),
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 3.sp,
@@ -473,7 +473,7 @@ private fun TicketDialog(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     "КОД ВЫДАЧИ",
-                                    color = if (isDark) SarqytGreen else SarqytGreenDark,
+                                    color = sarqytAccent(),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.5.sp
@@ -481,7 +481,7 @@ private fun TicketDialog(
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     order.pickupCode,
-                                    color = if (isDark) SarqytGreen else SarqytGreenDark,
+                                    color = sarqytAccent(),
                                     fontSize = 30.sp,
                                     fontWeight = FontWeight.Black,
                                     letterSpacing = 8.sp

@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -185,13 +186,20 @@ private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () ->
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val border = if (isDark) DarkBorder else SlateBorder
-    val bg = if (isSelected) onSurface else surface
-    val textColor = if (isSelected) if (isDark) DarkBackground else Color.White else muted
+    // Выбранная категория заливается брендовым градиентом, как акцентные
+    // элементы сайта. Раньше это была заливка цветом текста — почти белая
+    // плашка, спорившая по весу с эко-карточкой над лентой.
+    val bg = if (isSelected) {
+        Brush.horizontalGradient(listOf(SarqytGreenBright, SarqytGreenDark))
+    } else {
+        SolidColor(surface)
+    }
+    val textColor = if (isSelected) Color(0xFF04140F) else muted
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .background(bg)
-            .border(1.dp, if (isSelected) onSurface else border, RoundedCornerShape(20.dp))
+            .border(1.dp, if (isSelected) Color.Transparent else border, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -213,7 +221,7 @@ private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () ->
             Category.VEGAN -> Icons.Default.Eco
             Category.MARKET -> Icons.Default.Storefront
         }
-        Icon(icon, contentDescription = null, tint = if (isSelected) SarqytGreenLight else muted, modifier = Modifier.size(14.dp))
+        Icon(icon, contentDescription = null, tint = if (isSelected) Color(0xFF04140F) else muted, modifier = Modifier.size(14.dp))
         Text(category.displayName, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -224,7 +232,7 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
     val surface = if (isDark) DarkCard else SlateCard
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
-    val iconBg = if (isDark) DarkBackground else Color(0xFFF8FAFC)
+    val iconBg = if (isDark) DarkSurfaceAlt else SlateBackground
     Card(
         modifier = Modifier
             .padding(horizontal = 20.dp, vertical = 6.dp)
@@ -344,7 +352,7 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                     )
                     Text(
                         text = "${listing.price.formatTenge()} ₸",
-                        color = SarqytGreenDark,
+                        color = sarqytAccent(),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold
                     )

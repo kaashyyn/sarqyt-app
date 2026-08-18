@@ -235,6 +235,27 @@ object CS : StyleSheet() {
         property("box-shadow", "0 16px 34px -18px rgba(16,185,129,.9)")
     }
 
+    /**
+     * Кнопка «Оплатить в Kaspi» — на случай, когда браузер заблокировал
+     * всплывающее окно. Отдельно от [cta]: это ссылка, а не кнопка формы,
+     * и подчёркивание от браузера ей не нужно.
+     */
+    val payLink by style {
+        property("width", "100%")
+        property("height", "52px")
+        property("margin-top", "12px")
+        property("border-radius", "14px")
+        property("background", "linear-gradient(120deg,${Tok.green500},${Tok.green400} 60%,${Tok.green300})")
+        property("color", "#04140F")
+        property("font-size", "15px")
+        property("font-weight", "800")
+        property("text-decoration", "none")
+        property("display", "inline-flex")
+        property("align-items", "center")
+        property("justify-content", "center")
+        property("gap", "9px")
+    }
+
     val fine by style {
         property("margin", "14px 0 0")
         property("font-size", "12.5px")
@@ -251,6 +272,26 @@ object CS : StyleSheet() {
         property("background", "rgba(245,158,11,.14)")
         property("border", "1px solid rgba(245,158,11,.28)")
         property("color", "#FCD34D")
+    }
+
+    /**
+     * Ожидание счёта из Kaspi Pay. Не [alert]: это не предупреждение,
+     * а нормальный шаг оформления — цвет брендовый, как у экономии.
+     */
+    val awaiting by style {
+        property("margin-top", "14px")
+        property("padding", "13px 16px")
+        property("border-radius", "14px")
+        property("background", "rgba(16,185,129,.10)")
+        property("border", "1px solid rgba(16,185,129,.24)")
+        property("font-size", "13.5px")
+        property("line-height", "1.5")
+        property("color", Tok.text)
+    }
+
+    val awaitingTitle by style {
+        property("font-weight", "800")
+        property("margin-bottom", "6px")
     }
 
     // ── Пусто и успех ────────────────────────────────────────

@@ -214,7 +214,7 @@ private fun VenuePin(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${listing.price.formatTenge()} ₸",
-                    color = if (LocalDarkTheme.current) SarqytGreen else SarqytGreenDark,
+                    color = sarqytAccent(),
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 17.sp
                 )

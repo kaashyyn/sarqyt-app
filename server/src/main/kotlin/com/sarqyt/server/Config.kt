@@ -2,6 +2,8 @@ package com.sarqyt.server
 
 import com.sarqyt.api.AdminPaths
 import com.sarqyt.api.isValidAdminSlug
+import com.sarqyt.server.service.KaspiShopClient
+import com.sarqyt.server.service.IPayClient
 
 /**
  * Конфигурация сервера. Всё через переменные окружения — Cloud Run
@@ -67,6 +69,72 @@ data class Config(
      */
     val paymentsManual: Boolean,
     val kaspiWebhookSecret: String,
+    /**
+     * Боевая интеграция с Kaspi включена.
+     *
+     * Отдельный флаг от [paymentsSimulated] и [paymentsManual]: те
+     * описывают, как заказ становится оплаченным, а этот — есть ли у нас
+     * вообще доступ к API провайдера. Включённый без реквизитов, он роняет
+     * старт: сервер, который принимает заказы и не умеет брать деньги,
+     * хуже упавшего — он копит долги перед заведениями.
+     */
+    val kaspiEnabled: Boolean,
+    /** Базовый адрес API Kaspi. Выдаётся вместе с договором. */
+    val kaspiApiUrl: String,
+    /** Идентификатор точки. */
+    val kaspiMerchantId: String,
+    val kaspiClientId: String,
+    /**
+     * Секрет клиента. В логи не попадает никогда — ни целиком,
+     * ни частями: см. [toString].
+     */
+    val kaspiClientSecret: String,
+    /**
+     * Сверка оплат с заказами Магазина на Kaspi.kz.
+     *
+     * Отдельно от [kaspiEnabled]: тот про эквайринг, которого у нас нет,
+     * а это — про открытый API Магазина, где заказы только читаются.
+     * Включённая сверка не отменяет ручной режим, а избавляет от кнопки
+     * «оплата пришла», когда продажа прошла через Магазин.
+     */
+    val kaspiShopEnabled: Boolean,
+    /** Токен из кабинета продавца: Настройки → Токен API. */
+    val kaspiShopToken: String,
+    /** База API Магазина. Меняется только в тестах. */
+    val kaspiShopApiUrl: String,
+    /**
+     * QR-оплата Kaspi через шлюз I-Pay — основной способ приёма денег.
+     *
+     * Шлюз держит сессию кассира Kaspi Pay и от его имени создаёт QR:
+     * покупатель получает ссылку `pay.kaspi.kz/pay/…` и платит сам, без
+     * человека у кассы. Деньги при этом идут на счёт ИП напрямую — шлюз
+     * их не касается.
+     *
+     * Отдельно от [kaspiEnabled]: тот про эквайринг по договору, которого
+     * у нас нет. Включённый без ключа и секрета вебхука — сервер, который
+     * принимает заказы и не умеет брать за них деньги, поэтому
+     * [validate] такой старт не пропускает.
+     */
+    val ipayEnabled: Boolean,
+    /** База Integration API. Меняется только в тестах и при смене версии. */
+    val ipayApiUrl: String,
+    /**
+     * Ключ проекта (`kpa_live_…`) из дашборда I-Pay.
+     *
+     * Это доступ к созданию платежей и ко всей истории операций, поэтому
+     * в логи не попадает никогда — ни целиком, ни частями: см. [toString].
+     */
+    val ipayApiKey: String,
+    /**
+     * Касса, от имени которой выставляются платежи.
+     *
+     * Пусто допустимо: пока касса в проекте одна, шлюз выбирает её сам.
+     * Как только касс станет больше, без явного значения он ответит
+     * `CASHIER_ID_REQUIRED`, и оплата уйдёт в ручной режим.
+     */
+    val ipayCashierId: String,
+    /** Секрет подписи вебхука I-Pay. Без него оплату подделает любой. */
+    val ipayWebhookSecret: String,
     val seedOnStart: Boolean,
     val corsHosts: List<String>,
     /**
@@ -171,6 +239,19 @@ data class Config(
                 paymentsSimulated = bool("PAYMENTS_SIMULATED", true),
                 paymentsManual = bool("PAYMENTS_MANUAL", false),
                 kaspiWebhookSecret = str("KASPI_WEBHOOK_SECRET", ""),
+                kaspiEnabled = bool("KASPI_ENABLED", false),
+                kaspiApiUrl = str("KASPI_API_URL", "").trimEnd('/'),
+                kaspiMerchantId = str("KASPI_MERCHANT_ID", ""),
+                kaspiClientId = str("KASPI_CLIENT_ID", ""),
+                kaspiClientSecret = str("KASPI_CLIENT_SECRET", ""),
+                kaspiShopEnabled = bool("KASPI_SHOP_ENABLED", false),
+                kaspiShopToken = str("KASPI_SHOP_TOKEN", ""),
+                kaspiShopApiUrl = str("KASPI_SHOP_API_URL", KaspiShopClient.DEFAULT_BASE_URL).trimEnd('/'),
+                ipayEnabled = bool("IPAY_ENABLED", false),
+                ipayApiUrl = str("IPAY_API_URL", IPayClient.DEFAULT_BASE_URL).trimEnd('/'),
+                ipayApiKey = str("IPAY_API_KEY", ""),
+                ipayCashierId = str("IPAY_CASHIER_ID", ""),
+                ipayWebhookSecret = str("IPAY_WEBHOOK_SECRET", ""),
                 // По умолчанию false: прод, поднятый без .env, наполнялся демо-заведениями,
                 // а вместе с ними — кодами входа в кабинет.
                 seedOnStart = bool("SEED_ON_START", false),
@@ -213,6 +294,19 @@ data class Config(
     /** Панель работает, только если заданы и пароль, и секретный адрес. */
     val adminEnabled: Boolean get() = adminPassword.isNotBlank() && adminPath.isNotBlank()
 
+    /**
+     * Печать конфигурации без секретов.
+     *
+     * data class по умолчанию печатает все поля, и один `log.info("$config")`
+     * клал бы в лог ключ подписи JWT и секрет клиента Kaspi разом.
+     */
+    override fun toString(): String =
+        "Config(port=$port, db=${databaseUrl.substringBefore('?')}, isProduction=$isProduction, " +
+            "paymentsSimulated=$paymentsSimulated, paymentsManual=$paymentsManual, " +
+            "kaspiEnabled=$kaspiEnabled, kaspiShopEnabled=$kaspiShopEnabled, ipayEnabled=$ipayEnabled, " +
+            "adminEnabled=$adminEnabled, " +
+            "corsHosts=$corsHosts, секреты скрыты)"
+
     /** Пути панели. Обращаться только когда [adminEnabled]. */
     val adminPaths: AdminPaths get() = AdminPaths(adminPath)
 
@@ -224,8 +318,10 @@ data class Config(
             "JWT_SECRET короче $MIN_SECRET_LENGTH символов — такой подбирается офлайн по любому токену."
         }
         // В ручном режиме вебхука нет вовсе: оплату подтверждает человек
-        // в админке, и требовать секрет подписи не от кого.
-        require(!(!paymentsSimulated && !paymentsManual && kaspiWebhookSecret.isBlank())) {
+        // в админке, и требовать секрет подписи не от кого. У QR-оплаты
+        // вебхук свой, и секрет к нему — IPAY_WEBHOOK_SECRET: указывать
+        // тут на KASPI_WEBHOOK_SECRET значило бы посылать чинить не то.
+        require(!(!paymentsSimulated && !paymentsManual && !ipayEnabled && kaspiWebhookSecret.isBlank())) {
             "KASPI_WEBHOOK_SECRET пуст, а оплата боевая: вебхук без проверки подписи — " +
                 "открытая дыра для фейковых оплат."
         }
@@ -288,6 +384,67 @@ data class Config(
             "SMS_CODE_IN_RESPONSE=true на публичном сервере — это выдача чужого аккаунта " +
                 "по одному номеру телефона."
         }
+        // ── Kaspi ────────────────────────────────────────────
+        // Включённая интеграция без реквизитов — это сервер, который
+        // принимает заказы и не может выставить счёт. Падать на старте
+        // честнее, чем выяснять это на первом покупателе.
+        require(!(kaspiEnabled && kaspiApiUrl.isBlank())) {
+            "KASPI_ENABLED=true, но KASPI_API_URL пуст. Адрес выдаёт Kaspi вместе с договором."
+        }
+        require(!(kaspiEnabled && kaspiMerchantId.isBlank())) {
+            "KASPI_ENABLED=true, но KASPI_MERCHANT_ID пуст: без идентификатора точки платежи не привязать."
+        }
+        require(!(kaspiEnabled && (kaspiClientId.isBlank() || kaspiClientSecret.isBlank()))) {
+            "KASPI_ENABLED=true, но KASPI_CLIENT_ID/KASPI_CLIENT_SECRET пусты — API Kaspi не ответит."
+        }
+        require(!(kaspiEnabled && kaspiWebhookSecret.isBlank())) {
+            "KASPI_ENABLED=true при пустом KASPI_WEBHOOK_SECRET: вебхук без проверки подписи — " +
+                "это кнопка «отметить заказ оплаченным» для любого, кто знает адрес."
+        }
+        // Боевая интеграция и симуляция одновременно — состояние, в котором
+        // непонятно, брались ли деньги. Раньше такое сочетание молча
+        // выигрывала симуляция, и заказы закрывались бесплатно.
+        // ── Сверка с Магазином ───────────────────────────────
+        require(!(kaspiShopEnabled && kaspiShopToken.isBlank())) {
+            "KASPI_SHOP_ENABLED=true, но KASPI_SHOP_TOKEN пуст. Токен берётся в кабинете продавца: " +
+                "Настройки → Токен API."
+        }
+        // Сверка закрывает платежи настоящими деньгами. В симуляции платежи
+        // закрываются сами при создании, и сверять нечего — а включённая
+        // вместе с ней она означала бы, что кто-то ждёт от неё оплат.
+        require(!(kaspiShopEnabled && paymentsSimulated)) {
+            "KASPI_SHOP_ENABLED=true вместе с PAYMENTS_SIMULATED=true: сверять оплаты с Магазином, " +
+                "когда оплата симулируется, нечего. Выключи симуляцию."
+        }
+        require(!(kaspiEnabled && paymentsSimulated)) {
+            "KASPI_ENABLED=true вместе с PAYMENTS_SIMULATED=true: оплата одновременно боевая и понарошку. " +
+                "Выключи симуляцию."
+        }
+
+        // ── QR-оплата через I-Pay ────────────────────────────
+        require(!(ipayEnabled && ipayApiKey.isBlank())) {
+            "IPAY_ENABLED=true, но IPAY_API_KEY пуст. Ключ создаётся в дашборде I-Pay: " +
+                "Проекты → проект → API-ключи, и показывается один раз."
+        }
+        require(!(ipayEnabled && ipayWebhookSecret.isBlank())) {
+            "IPAY_ENABLED=true при пустом IPAY_WEBHOOK_SECRET: вебхук без проверки подписи — " +
+                "это кнопка «отметить заказ оплаченным» для любого, кто знает адрес."
+        }
+        require(!(ipayEnabled && paymentsSimulated)) {
+            "IPAY_ENABLED=true вместе с PAYMENTS_SIMULATED=true: оплата одновременно боевая и понарошку. " +
+                "Выключи симуляцию."
+        }
+        // Запасной путь обязателен, и это не перестраховка. Подписка
+        // у шлюза кончается по календарю, лимит платежей — в самый
+        // занятой вечер, а сессия кассира рвётся от одного входа в Kaspi
+        // Pay с того телефона. Без ручного режима любое из этих трёх
+        // событий означает, что заказы перестают оформляться вовсе.
+        require(!(ipayEnabled && !paymentsManual)) {
+            "IPAY_ENABLED=true при PAYMENTS_MANUAL=false: у QR-оплаты не будет запасного пути. " +
+                "Кончится подписка или порвётся сессия кассы — заказы перестанут оформляться. " +
+                "Поставь PAYMENTS_MANUAL=true: ручной счёт включается сам, только когда QR не создался."
+        }
+
         require(!(adminEnabled && corsHosts.isEmpty())) {
             "Админ-панель включена, а CORS_HOSTS пуст: API отвечал бы любому сайту в браузере. " +
                 "Укажи домены явно, например CORS_HOSTS=https://sarqytapp.com"

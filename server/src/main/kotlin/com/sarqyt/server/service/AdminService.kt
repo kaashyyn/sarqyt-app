@@ -13,6 +13,7 @@ import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.BusinessStats
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantCodeResponse
+import com.sarqyt.api.PaymentProvider
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.api.PendingPaymentDto
 import com.sarqyt.api.SecuritySnapshot
@@ -410,10 +411,26 @@ class AdminService(
             .join(Listings, JoinType.INNER, Payments.listingId, Listings.id)
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
             .selectAll()
-            .where { Payments.status eq PaymentStatus.PENDING }
+            .where {
+                // Только ручные платежи. QR-оплаты тоже висят в PENDING,
+                // но человеку с ними делать нечего: покупатель платит сам,
+                // и вебхук закрывает их без единого нажатия. В очереди
+                // они были бы строчками, которые нельзя ни выполнить,
+                // ни отличить от настоящей работы.
+                (Payments.status eq PaymentStatus.PENDING) and
+                    (Payments.provider eq PaymentProvider.MANUAL)
+            }
             .orderBy(Payments.createdAt to SortOrder.ASC)
             .map { row ->
-                val age = (now.epochSecond - row[Payments.createdAt].epochSecond) / 60
+                // Срок берётся из платежа: его назначает провайдер, и он
+                // не обязан совпадать с общим для режима. Пусто бывает
+                // только у платежей, заведённых до появления колонки.
+                val expiresAt = row[Payments.expiresAt]
+                val leftMinutes = if (expiresAt != null) {
+                    (expiresAt.epochSecond - now.epochSecond) / 60
+                } else {
+                    ttlMinutes - (now.epochSecond - row[Payments.createdAt].epochSecond) / 60
+                }
                 PendingPaymentDto(
                     paymentId = row[Payments.id],
                     amount = row[Payments.amount],
@@ -429,7 +446,7 @@ class AdminService(
                     // человеку в счёте важно само заведение.
                     listingTitle = row[Listings.title].ifBlank { "Сюрприз-бокс" },
                     createdAt = ISO.format(row[Payments.createdAt]),
-                    expiresInMinutes = (ttlMinutes - age).coerceAtLeast(0).toInt(),
+                    expiresInMinutes = leftMinutes.coerceAtLeast(0).toInt(),
                 )
             }
     }
@@ -631,7 +648,7 @@ private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
         savedMoney = this[Orders.savedMoney],
         pickupCode = this[Orders.pickupCode],
         paymentStatus = payment?.get(Payments.status),
-        kaspiPaymentId = payment?.get(Payments.kaspiPaymentId),
+        kaspiPaymentId = payment?.get(Payments.providerPaymentId),
     )
 }
 

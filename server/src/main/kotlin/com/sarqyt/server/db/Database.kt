@@ -38,6 +38,10 @@ fun connectDatabase(config: Config): HikariDataSource {
     val dataSource = HikariDataSource(hikari)
     Database.connect(dataSource)
 
+    // Переименование идёт до создания недостающих колонок: иначе Exposed
+    // заведёт пустой `provider_payment_id` рядом со старым `kaspi_payment_id`,
+    // и связь платежей с провайдером потеряется.
+    migratePaymentColumns()
     transaction {
         SchemaUtils.createMissingTablesAndColumns(*ALL_TABLES)
     }
@@ -72,4 +76,36 @@ private fun migrateLoginCodes(config: Config) = transaction {
             "но если это демо-коды из репозитория — перевыпусти их.",
         legacy.size,
     )
+}
+
+/**
+ * Переезд платежей на нейтральные имена колонок.
+ *
+ * `kaspi_payment_id` появился, когда провайдер был один. Колонка
+ * переименовывается в `provider_payment_id`, а старый одиночный уникальный
+ * индекс снимается: уникальной должна быть пара «провайдер + его номер
+ * платежа», иначе два провайдера с одинаковой нумерацией конфликтуют.
+ *
+ * Миграция идемпотентна: на пустой базе и на уже переехавшей не делает
+ * ничего. Работает и в PostgreSQL, и в H2 — синтаксис `ALTER TABLE …
+ * RENAME COLUMN` одинаков в обоих.
+ */
+private fun migratePaymentColumns() = transaction {
+    // Список колонок берётся из information_schema, а не из метаданных
+    // Exposed: те падают с «Check failed», когда таблицы ещё нет — то есть
+    // ровно на первом старте с чистой базой.
+    val columns = mutableSetOf<String>()
+    exec("SELECT lower(column_name) AS c FROM information_schema.columns WHERE lower(table_name) = 'payments'") { rs ->
+        while (rs.next()) columns += rs.getString("c")
+    }
+
+    // Таблицы ещё нет — Exposed создаст её сразу в новом виде.
+    if (columns.isEmpty()) return@transaction
+
+    if ("kaspi_payment_id" in columns && "provider_payment_id" !in columns) {
+        // Формы расходятся: PostgreSQL знает только `RENAME COLUMN`,
+        // H2 понимает обе. Пишем совместимую.
+        exec("ALTER TABLE payments RENAME COLUMN kaspi_payment_id TO provider_payment_id")
+        log.info("Миграция: payments.kaspi_payment_id → provider_payment_id")
+    }
 }

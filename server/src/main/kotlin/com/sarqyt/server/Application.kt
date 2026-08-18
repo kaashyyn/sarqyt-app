@@ -19,8 +19,11 @@ import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.Geocoder
+import com.sarqyt.server.service.KaspiShopClient
+import com.sarqyt.server.service.KaspiShopReconciler
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
+import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.PartnerService
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
@@ -57,6 +60,15 @@ private val log = LoggerFactory.getLogger("Application")
 
 /** Как часто проверять, не протух ли резерв бокса под неоплаченным платежом. */
 private const val RELEASE_INTERVAL_MS = 60_000L
+
+/**
+ * Как часто спрашивать Магазин Kaspi про оплаченные заказы.
+ *
+ * Вебхуков в API Магазина нет, остаётся опрос. Полминуты — компромисс:
+ * человек у кассы не должен ждать заметно дольше, чем при ручном
+ * подтверждении, а резерв бокса живёт полтора часа, так что чаще незачем.
+ */
+private const val KASPI_SHOP_INTERVAL_MS = 30_000L
 
 /** Ошибка, которую можно показать клиенту как есть. */
 class ApiException(
@@ -109,7 +121,10 @@ fun Application.module(config: Config) {
     val monitor = Monitoring(secretSegment = config.adminPath)
     val authService = AuthService(config)
     val catalogService = CatalogService()
-    val orderService = OrderService(config)
+    // Журнал платежей идёт в тот же кольцевой буфер, что и события
+    // безопасности: спор «деньги ушли, заказа нет» разбирают там же,
+    // где смотрят отказы лимитера.
+    val orderService = OrderService(config, PaymentAudit(monitor.security))
     val merchantService = MerchantService(config)
     val partnerService = PartnerService(authService, merchantService)
     val geocoder = Geocoder()
@@ -127,6 +142,26 @@ fun Application.module(config: Config) {
             runCatching { orderService.releaseStalePayments() }
                 .onSuccess { if (it > 0) log.info("Возвращено на витрину боксов по протухшим платежам: {}", it) }
                 .onFailure { log.error("Возврат протухших резервов не прошёл", it) }
+        }
+    }
+
+    // Сверка с Магазином на Kaspi.kz: оплаченный там заказ закрывает наш
+    // платёж сам, без кнопки «оплата пришла» в админке. Ручной режим при
+    // этом продолжает работать — сверка лишь второй источник подтверждения.
+    if (config.kaspiShopEnabled) {
+        val reconciler = KaspiShopReconciler(
+            client = KaspiShopClient(token = config.kaspiShopToken, baseUrl = config.kaspiShopApiUrl),
+            orders = orderService,
+            audit = PaymentAudit(monitor.security),
+        )
+        log.info("Сверка оплат с Магазином Kaspi включена, интервал {} с", KASPI_SHOP_INTERVAL_MS / 1000)
+        launch {
+            while (true) {
+                delay(KASPI_SHOP_INTERVAL_MS)
+                runCatching { reconciler.reconcileOnce() }
+                    .onSuccess { if (it > 0) log.info("Закрыто платежей по заказам Магазина: {}", it) }
+                    .onFailure { log.error("Сверка с Магазином Kaspi не прошла", it) }
+            }
         }
     }
 
@@ -172,9 +207,18 @@ fun Application.module(config: Config) {
             log.warn("CORS_HOSTS пуст: API отвечает любому origin. Только для локальной разработки.")
             anyHost()
         } else {
-            // Только https: боевые домены по http не работают, а разрешённый
-            // http-origin — это origin, подставленный при перехвате трафика.
-            config.corsHosts.forEach { allowHost(it, schemes = listOf("https")) }
+            // Боевым доменам — только https: разрешённый http-origin это
+            // origin, подставленный при перехвате трафика.
+            //
+            // Исключение — localhost. Дев-сервер сайта отдаёт страницу по
+            // http, и без этого локально нельзя было проверить ни один
+            // режим с боевой оплатой: он требует непустой CORS_HOSTS
+            // (Config.validate), а любой такой origin получал 403.
+            // Подменить localhost по сети нельзя — он и есть эта машина.
+            config.corsHosts.forEach { host ->
+                val schemes = if (isLoopbackHost(host)) listOf("http", "https") else listOf("https")
+                allowHost(host, schemes = schemes)
+            }
         }
     }
 
@@ -314,6 +358,16 @@ fun Application.module(config: Config) {
         adminRoutes(adminService, authService, monitor, config, orderService, geocoder)
     }
 }
+
+/**
+ * Origin с этой же машины.
+ *
+ * Порт отбрасывается: дев-сервер сайта живёт на произвольном, а разрешение
+ * выдаётся хосту. Имена сравниваются целиком, а не по вхождению: иначе
+ * `localhost.чужой-домен.kz` прошёл бы как локальный.
+ */
+private fun isLoopbackHost(host: String): Boolean =
+    host.substringBefore(':').lowercase() in setOf("localhost", "127.0.0.1", "::1", "[::1]")
 
 /**
  * Какие ошибки достойны журнала безопасности.

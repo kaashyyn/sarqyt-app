@@ -10,6 +10,7 @@ import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOverview
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
+import com.sarqyt.api.PendingPaymentDto
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.web.i18n.apiErrorText
@@ -47,6 +48,13 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var ordersTotal by mutableStateOf(0)
         private set
     var merchants by mutableStateOf<List<AdminMerchantDto>>(emptyList())
+        private set
+    /**
+     * Оплаты, ждущие подтверждения. Обновляются по таймеру вместе с обзором:
+     * человек держит эту вкладку открытой, пока выставляет счета, и новый
+     * заказ должен появляться сам, а не по кнопке «обновить».
+     */
+    var payments by mutableStateOf<List<PendingPaymentDto>>(emptyList())
         private set
     var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
         private set
@@ -124,6 +132,7 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         security = null
         orders = emptyList()
         merchants = emptyList()
+        payments = emptyList()
         applications = emptyList()
     }
 
@@ -142,6 +151,11 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 offline = false
                 updatedAt = Date().toLocaleTimeString()
                 runCatching { api.adminSecurity() }.onSuccess { security = it }
+                // Очередь оплат тянем вместе с обзором, а не только при
+                // заходе на вкладку: счётчик ожидающих виден с любой
+                // страницы, и человек не должен узнавать о новом заказе,
+                // случайно заглянув в раздел.
+                runCatching { api.adminPendingPayments() }.onSuccess { payments = it.payments }
             }
             loading = false
         }
@@ -156,6 +170,32 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 .onFailure { failed(it) }
         }
+    }
+
+    fun loadPayments() {
+        scope.launch {
+            runCatching { api.adminPendingPayments() }
+                .onSuccess { payments = it.payments }
+                .onFailure { failed(it) }
+        }
+    }
+
+    /**
+     * «Деньги пришли». Список перечитывается сразу: подтверждённый платёж
+     * должен исчезнуть из очереди, иначе счёт выставят второй раз.
+     */
+    fun confirmPayment(paymentId: String) = act(
+        t("Оплата подтверждена, заказ создан", "Төлем расталды, тапсырыс құрылды", "Payment confirmed, order created"),
+    ) {
+        api.adminConfirmPayment(paymentId)
+        loadPayments()
+    }
+
+    fun cancelPayment(paymentId: String) = act(
+        t("Платёж отменён, бокс вернулся", "Төлем жойылды, бокс қайтарылды", "Payment cancelled, box returned"),
+    ) {
+        api.adminCancelPayment(paymentId)
+        loadPayments()
     }
 
     fun loadMerchants() {

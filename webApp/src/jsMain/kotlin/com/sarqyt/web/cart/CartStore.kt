@@ -20,6 +20,24 @@ import org.w3c.dom.set
 
 private const val K_CART = "sq.cart"
 
+/** Как часто спрашивать сервер, оплачен ли платёж. */
+private const val POLL_INTERVAL_MS = 3_000
+
+/** Сколько ждать оплату, если сервер не сообщил срок резерва. */
+private const val DEFAULT_WAIT_MINUTES = 3
+
+/**
+ * Бокс отложен, счёт выставляет человек через Kaspi Pay.
+ *
+ * @param phone номер, на который придёт счёт
+ * @param expiresInMinutes сколько ещё продержится резерв бокса
+ */
+data class AwaitingInvoice(
+    val phone: String,
+    val amount: Int,
+    val expiresInMinutes: Int,
+)
+
 /** Строка корзины: бокс и сколько штук берут. */
 data class CartLine(val listing: Listing, val qty: Int) {
     /** Цена боксов без сервисного сбора — она уходит заведению. */
@@ -63,6 +81,28 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
 
     var checkingOut by mutableStateOf(false)
+        private set
+
+    /**
+     * Ждём счёт из Kaspi Pay по текущему боксу.
+     *
+     * Отдельно от [checkingOut]: «оформляем» — это секунды до ответа
+     * сервера, а здесь человек ждёт другого человека, и ему нужно видеть,
+     * на какой номер придёт счёт и сколько бокс за ним держится.
+     */
+    var awaitingInvoice by mutableStateOf<AwaitingInvoice?>(null)
+        private set
+
+    /**
+     * Ссылка на оплату, которую браузер отказался открыть сам.
+     *
+     * Всплывающее окно после ответа сервера — уже не жест пользователя,
+     * и блокировщик его закрывает. Молча это выглядит как «нажал оплатить,
+     * ничего не произошло, потом написали, что оплата не подтвердилась».
+     * Поэтому заблокированную ссылку показываем кнопкой: по нажатию она
+     * откроется всегда.
+     */
+    var paymentLink by mutableStateOf<String?>(null)
         private set
 
     val count: Int get() = lines.sumOf { it.qty }
@@ -220,17 +260,33 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
                 val order = when (result) {
                     is CheckoutResult.Done -> result.order
 
-                    // Боевой Kaspi: уводим на оплату и ждём подтверждения
-                    // от банка. Заказ появится только после него.
                     is CheckoutResult.NeedsPayment -> {
-                        if (result.intent.kaspiUrl.isNotBlank()) {
-                            window.open(result.intent.kaspiUrl, "_blank")
+                        val intent = result.intent
+                        if (intent.kaspiUrl.isNotBlank()) {
+                            // QR-оплата: уводим на страницу Kaspi и ждём
+                            // подтверждения. Если окно заблокировано,
+                            // показываем кнопку — по ней откроется точно.
+                            if (window.open(intent.kaspiUrl, "_blank") == null) {
+                                paymentLink = intent.kaspiUrl
+                            }
+                        } else if (intent.manual) {
+                            // Счёт выставляет человек через Kaspi Pay.
+                            // Раньше страница молча ждала и через три минуты
+                            // писала «оплата не подтвердилась», хотя ни счёта,
+                            // ни объяснения человек так и не видел.
+                            awaitingInvoice = AwaitingInvoice(
+                                phone = intent.invoicePhone,
+                                amount = intent.amount,
+                                expiresInMinutes = intent.expiresInMinutes,
+                            )
                         }
-                        awaitPayment(result.intent.paymentId)
+                        awaitPayment(intent.paymentId, intent.expiresInMinutes)
                     }
 
-                    is CheckoutResult.NeedsPolling -> awaitPayment(result.paymentId)
+                    is CheckoutResult.NeedsPolling -> awaitPayment(result.paymentId, 0)
                 }
+                awaitingInvoice = null
+                paymentLink = null
 
                 if (order == null) {
                     error = t(
@@ -258,10 +314,22 @@ class CartStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
-    /** Ждём подтверждения платежа — до трёх минут, дальше сдаёмся. */
-    private suspend fun awaitPayment(paymentId: String): Order? {
-        repeat(60) {
-            delay(3000)
+    /**
+     * Ждём подтверждения платежа.
+     *
+     * Ждём столько, сколько живёт резерв бокса на сервере: раньше здесь
+     * стояли жёсткие три минуты, и в режиме, где счёт выставляет человек,
+     * страница объявляла оплату непрошедшей, пока платёж был жив ещё
+     * час с лишним.
+     *
+     * @param expiresInMinutes срок с сервера; ноль — сервер не сообщил,
+     *   тогда ждём столько, сколько занимает автоматическая оплата
+     */
+    private suspend fun awaitPayment(paymentId: String, expiresInMinutes: Int): Order? {
+        val minutes = if (expiresInMinutes > 0) expiresInMinutes else DEFAULT_WAIT_MINUTES
+        val attempts = minutes * 60_000 / POLL_INTERVAL_MS
+        repeat(attempts) {
+            delay(POLL_INTERVAL_MS.toLong())
             val status = runCatching { api.paymentStatus(paymentId) }.getOrNull() ?: return@repeat
             status.order?.let { return it }
             if (status.status.name == "FAILED") return null

@@ -9,6 +9,7 @@ import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MeResponse
 import com.sarqyt.api.OnboardingRequest
 import com.sarqyt.api.OrdersResponse
+import com.sarqyt.api.PaymentIntent
 import com.sarqyt.api.PaymentStatusResponse
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
@@ -47,6 +48,40 @@ class SarqytApiException(
     val code: String,
     override val message: String,
 ) : Exception(message)
+
+/**
+ * Чем закончилась попытка оформить заказ.
+ *
+ * Отдельный тип, а не «ответ сервера как есть»: у сервера три разных
+ * ответа на одно нажатие «Оплатить», и раньше клиент знал только про
+ * один из них.
+ */
+sealed interface CheckoutResult {
+
+    /** Оплата уже закрыта — заказ есть, можно показывать код выдачи. */
+    data class Done(val order: Order) : CheckoutResult
+
+    /**
+     * Счёт выставит человек через Kaspi Pay: ссылки, по которой можно
+     * заплатить самому, не существует. Клиенту остаётся показать номер,
+     * на который придёт счёт, и ждать подтверждения.
+     */
+    data class AwaitingInvoice(val intent: PaymentIntent) : CheckoutResult
+
+    /**
+     * Платёж создан, статус пока не финальный — нужно опрашивать.
+     *
+     * @param payUrl ссылка на оплату, если провайдер её выдал. У QR-оплаты
+     *   это `pay.kaspi.kz/pay/…`: человек платит по ней сам, и не открыть
+     *   её значит показать «ждём оплату» экрану, с которого заплатить
+     *   негде. Пусто — платить по ссылке нельзя, остаётся только ждать.
+     */
+    data class Pending(
+        val paymentId: String,
+        val expiresInMinutes: Int = 0,
+        val payUrl: String = "",
+    ) : CheckoutResult
+}
 
 /**
  * Клиент HTTP API Sarqyt App.
@@ -154,10 +189,26 @@ class SarqytApi(
      * Оформление заказа. Сервер резервирует бокс и заводит платёж; заказ
      * появляется только после подтверждения оплаты, поэтому в ответе
      * он может быть ещё null — тогда клиент опрашивает [paymentStatus].
+     *
+     * Ответ разбирается по коду, а не по одной схеме: при боевой оплате
+     * сервер отдаёт 202 и [com.sarqyt.api.PaymentIntent], а при
+     * симулированной — 200 и [PaymentStatusResponse] с готовым заказом.
+     * Раньше здесь всегда ждали второе, и в ручном режиме оформление
+     * падало на разборе: обязательного поля `status` в 202 нет вовсе.
      */
-    suspend fun createOrder(listingId: Int): PaymentStatusResponse {
-        val r = client.post(url(Api.Orders.ROOT)) { jsonBody(CreateOrderRequest(listingId)) }
-        return checked(r).body()
+    suspend fun createOrder(listingId: Int): CheckoutResult {
+        val r = checked(client.post(url(Api.Orders.ROOT)) { jsonBody(CreateOrderRequest(listingId)) })
+        if (r.status == HttpStatusCode.Accepted) {
+            val intent = r.body<PaymentIntent>()
+            return if (intent.manual) {
+                CheckoutResult.AwaitingInvoice(intent)
+            } else {
+                CheckoutResult.Pending(intent.paymentId, intent.expiresInMinutes, intent.kaspiUrl)
+            }
+        }
+        val status = r.body<PaymentStatusResponse>()
+        val order = status.order
+        return if (order != null) CheckoutResult.Done(order) else CheckoutResult.Pending(status.paymentId)
     }
 
     suspend fun paymentStatus(paymentId: String): PaymentStatusResponse {

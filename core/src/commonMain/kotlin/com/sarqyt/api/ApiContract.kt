@@ -45,6 +45,17 @@ object Api {
     object Payments {
         const val INIT = "$BASE_PATH/payments/kaspi/init"
         const val WEBHOOK = "$BASE_PATH/payments/kaspi/webhook"
+
+        /**
+         * Вебхук I-Pay — отдельным адресом от [WEBHOOK].
+         *
+         * Не переиспользуем один эндпоинт: у провайдеров разные схемы
+         * подписи (у Kaspi в неё входит метка времени, у I-Pay нет) и
+         * разные тела. Разбирать «чей это запрос» по форме тела значит
+         * выбирать проверку подписи по данным, которые ещё не проверены.
+         */
+        const val IPAY_WEBHOOK = "$BASE_PATH/payments/ipay/webhook"
+
         fun status(id: String) = "$BASE_PATH/payments/$id/status"
     }
 
@@ -242,7 +253,28 @@ data class PaymentIntent(
      */
     val manual: Boolean = false,
     /** На какой номер придёт счёт — чтобы человек знал, куда смотреть. */
-    val invoicePhone: String = ""
+    val invoicePhone: String = "",
+    /**
+     * Сколько минут ещё живёт резерв бокса под этим платежом.
+     *
+     * Нужно клиенту: до этого и приложение, и сайт опрашивали статус
+     * фиксированные три минуты и говорили «оплата не подтвердилась»,
+     * пока платёж был жив ещё час с лишним. Сколько именно ждать, знает
+     * сервер (ручному режиму нужно время человека у Kaspi Pay), поэтому
+     * срок приходит оттуда, а не зашивается в каждый клиент.
+     *
+     * Ноль означает «сервер не сообщил срок» (старый ответ), а не
+     * «истёк»: клиент в этом случае опрашивает статус по своему умолчанию.
+     */
+    val expiresInMinutes: Int = 0,
+    /** Платёжный провайдер, которым закрывается этот платёж. */
+    val provider: PaymentProvider = PaymentProvider.KASPI,
+    /**
+     * Валюта суммы. Поле есть в ответе, чтобы клиент не подставлял «₸»
+     * из вёрстки: при появлении второй валюты молчаливый дефолт стал бы
+     * ошибкой в чеке, а не в коде.
+     */
+    val currency: String = KZT
 )
 
 @Serializable
@@ -250,11 +282,50 @@ data class PaymentStatusResponse(
     val paymentId: String,
     val status: PaymentStatus,
     /** Появляется, когда статус стал SUCCESS. */
-    val order: Order? = null
+    val order: Order? = null,
+    /**
+     * Сумма платежа по данным сервера — источник истины.
+     *
+     * Ноль означает «сервер не сообщил сумму» (старый клиент, старый ответ),
+     * а не бесплатный заказ: сумму для показа берут отсюда, только если
+     * она больше нуля.
+     */
+    val amount: Int = 0,
+    val currency: String = KZT,
+    val provider: PaymentProvider = PaymentProvider.KASPI
 )
 
+/**
+ * Статус платежа. Отдельно от статуса заказа: платёж живёт своей
+ * жизнью — может быть возвращён при уже выданном заказе.
+ *
+ * `SUCCESS`, а не `SUCCEEDED` из общепринятого набора: это значение
+ * лежит строкой в колонке `payments.status` у боевой базы и в уже
+ * выпущенных клиентах. Переименование ради красоты сломало бы оба.
+ *
+ * `PROCESSING` — провайдер принял платёж, но ещё не подтвердил его
+ * окончательно. Бокс в этот момент уже зарезервирован.
+ */
 @Serializable
-enum class PaymentStatus { PENDING, SUCCESS, FAILED, REFUNDED }
+enum class PaymentStatus { PENDING, PROCESSING, SUCCESS, FAILED, REFUNDED }
+
+/**
+ * Кто проводит платёж. Хранится в самом платеже: провайдера меняют
+ * реже, чем ходят деньги, но по старым платежам должно быть видно,
+ * через кого они прошли.
+ */
+@Serializable
+/**
+ * Через кого прошли деньги.
+ *
+ * [IPAY] — QR-оплата Kaspi через шлюз I-Pay: покупатель платит сам
+ * по ссылке. [MANUAL] — счёт выставляет человек в Kaspi Pay, и он же
+ * отмечает оплату в админке; это запасной путь, когда QR не создался.
+ */
+enum class PaymentProvider { KASPI, MANUAL, IPAY }
+
+/** Валюта расчётов. Отдельной константой, чтобы не разъезжалась по коду. */
+const val KZT = "KZT"
 
 @Serializable
 data class OrdersResponse(val orders: List<Order>)

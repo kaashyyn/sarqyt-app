@@ -8,6 +8,9 @@ import com.sarqyt.web.account.AccountStore
 import com.sarqyt.web.i18n.count
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.tenge
+import org.jetbrains.compose.web.attributes.ATarget
+import org.jetbrains.compose.web.attributes.target
+import org.jetbrains.compose.web.dom.A
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -172,12 +175,78 @@ private fun Summary(cart: CartStore, account: AccountStore) {
             }
         }
 
+        // Счёт выставляет человек из заведения: пока он этого не сделал,
+        // человеку нужно видеть номер и срок, а не крутящуюся кнопку.
+        cart.awaitingInvoice?.let { invoice ->
+            Div({ classes(CS.awaiting) }) {
+                Div({ classes(CS.awaitingTitle) }) {
+                    Text(t("Ждём счёт в Kaspi", "Kaspi-де шотты күтіп жатырмыз", "Waiting for the Kaspi invoice"))
+                }
+                P {
+                    Text(
+                        t(
+                            "Счёт на ${invoice.amount.tenge()} придёт на номер ${invoice.phone}. " +
+                                "Бокс уже отложен за вами — оплатите счёт, и код выдачи появится сам.",
+                            "${invoice.amount.tenge()} шоты ${invoice.phone} нөміріне келеді. " +
+                                "Бокс сізге қалдырылды — шотты төлесеңіз, беру коды өзі шығады.",
+                            "An invoice for ${invoice.amount.tenge()} will arrive at ${invoice.phone}. " +
+                                "Your box is reserved — pay the invoice and the pickup code will appear.",
+                        ),
+                    )
+                }
+                if (invoice.expiresInMinutes > 0) {
+                    P({ classes(CS.fine) }) {
+                        Text(
+                            t(
+                                "Если счёт не оплатить за ${invoice.expiresInMinutes} мин, бокс вернётся на витрину",
+                                "Шот ${invoice.expiresInMinutes} мин ішінде төленбесе, бокс витринаға қайтады",
+                                "If the invoice is not paid within ${invoice.expiresInMinutes} min, the box returns to the storefront",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Браузер не дал открыть Kaspi сам — открываем по нажатию.
+        // Без этого блока человек видел бы «оформляем…», ничего бы
+        // не происходило, и через несколько минут ему написали бы,
+        // что оплата не подтвердилась.
+        cart.paymentLink?.let { link ->
+            Div({ classes(CS.awaiting) }) {
+                Div({ classes(CS.awaitingTitle) }) {
+                    Text(t("Откройте оплату", "Төлемді ашыңыз", "Open the payment page"))
+                }
+                P {
+                    Text(
+                        t(
+                            "Браузер заблокировал переход в Kaspi. Бокс уже отложен за вами — " +
+                                "нажмите кнопку, чтобы оплатить.",
+                            "Браузер Kaspi-ге өтуді бөгеді. Бокс сізге қалдырылды — " +
+                                "төлеу үшін түймені басыңыз.",
+                            "Your browser blocked the jump to Kaspi. Your box is reserved — " +
+                                "press the button to pay.",
+                        ),
+                    )
+                }
+                A(href = link, attrs = {
+                    classes(CS.payLink)
+                    target(ATarget.Blank)
+                    attr("rel", "noopener")
+                }) {
+                    Text(t("Оплатить в Kaspi", "Kaspi-де төлеу", "Pay with Kaspi"))
+                }
+            }
+        }
+
         Button({
             classes(CS.cta)
             if (cart.checkingOut) attr("disabled", "")
             onClick { cart.checkout { account.openLogin() } }
         }) {
-            if (cart.checkingOut) {
+            if (cart.awaitingInvoice != null) {
+                Text(t("Ждём оплату счёта…", "Шот төлемін күтіп жатырмыз…", "Waiting for the invoice to be paid…"))
+            } else if (cart.checkingOut) {
                 Text(t("Оформляем…", "Рәсімдеп жатырмыз…", "Placing your order…"))
             } else {
                 Text(

@@ -252,7 +252,7 @@ class OrderServiceTest {
 
         transaction {
             Payments.update({ Payments.id eq intent.paymentId }) {
-                it[createdAt] = Instant.now().minus(20, ChronoUnit.MINUTES)
+                it[expiresAt] = Instant.now().minus(5, ChronoUnit.MINUTES)
             }
         }
         assertEquals(1, orders.releaseStalePayments())

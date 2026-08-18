@@ -116,6 +116,31 @@ class ManualPaymentTest {
     }
 
     @Test
+    fun `повтор по тому же ключу отдаёт тот же платёж и тот же номер`() {
+        val first = orders.initPayment(userId, listingId, idempotencyKey = "retry-1")
+
+        val again = orders.initPayment(userId, listingId, idempotencyKey = "retry-1")
+
+        assertEquals(first.paymentId, again.paymentId, "повтор не должен заводить второй платёж")
+        assertEquals(1, bagsLeft(), "и не должен резервировать второй бокс")
+        // Раньше ответ на повтор уходил с пустым номером, и приложение
+        // после ретрая на плохой сети перестраивало экран без единственного
+        // места, где показан номер для счёта.
+        assertEquals("+77001234567", again.invoicePhone)
+    }
+
+    @Test
+    fun `в ответе есть срок, сколько бокс держится за покупателем`() {
+        val intent = orders.initPayment(userId, listingId)
+
+        // Клиент по этому сроку опрашивает статус: с зашитыми у себя
+        // тремя минутами он объявлял оплату непрошедшей, пока платёж
+        // был жив ещё час с лишним.
+        assertEquals(orders.paymentTtlMinutes.toInt(), intent.expiresInMinutes)
+        assertTrue(intent.expiresInMinutes > 0)
+    }
+
+    @Test
     fun `без телефона заказ не оформляется — счёт выставлять некуда`() {
         val e = assertFailsWith<ApiException> { orders.initPayment(noPhoneUserId, listingId) }
 

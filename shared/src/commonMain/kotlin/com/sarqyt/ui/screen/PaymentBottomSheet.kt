@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
+import com.sarqyt.viewmodel.PendingInvoice
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -27,6 +28,12 @@ fun PaymentBottomSheet(
     isLoading: Boolean,
     /** true, пока не настроен мерчант Kaspi (BuildConfig.KASPI_PAY_URL пуст). */
     demoMode: Boolean,
+    /**
+     * Заполнено, когда бокс уже зарезервирован и остаётся ждать счёт
+     * из Kaspi Pay. Тогда вместо кнопки оплаты показывается номер,
+     * на который придёт счёт: платить по ссылке в этом режиме негде.
+     */
+    pendingInvoice: PendingInvoice?,
     onPay: () -> Unit,
     onDismiss: () -> Unit,
     sheetState: SheetState
@@ -37,7 +44,7 @@ fun PaymentBottomSheet(
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val border = if (isDark) DarkBorder else SlateBorder
-    val inputBg = if (isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val inputBg = if (isDark) DarkSurfaceAlt else SlateBackground
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,12 +115,12 @@ fun PaymentBottomSheet(
             ) {
                 PriceRow("Стоимость", "${listing.price.formatTenge()} ₸", onSurface, muted)
                 Spacer(Modifier.height(8.dp))
-                PriceRow("Эко-сбор", "0 ₸", SarqytGreenDark, muted)
+                PriceRow("Эко-сбор", "0 ₸", sarqytAccent(), muted)
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = border)
                 PriceRow(
                     label = if (demoMode) "Итого за пакет" else "Итого к оплате",
                     value = "${listing.price.formatTenge()} ₸",
-                    valueColor = SarqytGreenDark,
+                    valueColor = sarqytAccent(),
                     labelColor = onSurface,
                     labelBold = true,
                     valueFontSize = 22
@@ -122,6 +129,19 @@ fun PaymentBottomSheet(
 
             Spacer(Modifier.height(20.dp))
 
+            if (pendingInvoice != null) {
+                AwaitingInvoice(
+                    invoice = pendingInvoice,
+                    onSurface = onSurface,
+                    muted = muted,
+                    subtle = subtle,
+                    border = border,
+                    inputBg = inputBg,
+                    onDismiss = onDismiss,
+                )
+                return@Column
+            }
+
             Button(
                 onClick = onPay,
                 enabled = !isLoading,
@@ -129,7 +149,9 @@ fun PaymentBottomSheet(
                 shape = RoundedCornerShape(18.dp),
                 colors = if (demoMode) ButtonDefaults.buttonColors(
                     containerColor = SarqytGreen,
-                    contentColor = Color.White,
+                    // Белый на зелёном — 2.5:1, ниже порога читаемости.
+                    // На сайте у брендовых кнопок текст почти чёрный.
+                    contentColor = Color(0xFF04140F),
                     disabledContainerColor = SarqytGreen.copy(alpha = 0.6f)
                 ) else ButtonDefaults.buttonColors(
                     containerColor = KaspiYellow,
@@ -138,7 +160,7 @@ fun PaymentBottomSheet(
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
             ) {
-                val contentColor = if (demoMode) Color.White else Color.Black
+                val contentColor = if (demoMode) Color(0xFF04140F) else Color.Black
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), color = contentColor, strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(12.dp))
@@ -162,6 +184,70 @@ fun PaymentBottomSheet(
                 Text("Отмена", color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
         }
+    }
+}
+
+/**
+ * Ожидание счёта в Kaspi Pay.
+ *
+ * Кнопки «Оплатить» здесь нет намеренно: счёт выставляет человек из
+ * заведения на номер покупателя, и ссылки, по которой можно заплатить
+ * самому, не существует. Нарисовать её значило бы отправить человека
+ * в никуда — до этого экран в таком режиме просто не открывался.
+ */
+@Composable
+private fun AwaitingInvoice(
+    invoice: PendingInvoice,
+    onSurface: Color,
+    muted: Color,
+    subtle: Color,
+    border: Color,
+    inputBg: Color,
+    onDismiss: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(inputBg)
+            .border(1.dp, border, RoundedCornerShape(20.dp))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = sarqytAccent(), strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+            Text("Ждём счёт в Kaspi", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = onSurface)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Счёт на ${invoice.amount.formatTenge()} ${invoice.currencySymbol} придёт в Kaspi на номер",
+            color = muted,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(invoice.phone, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = onSurface)
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Бокс уже отложен за вами. Оплатите счёт — заказ и код выдачи появятся сами.",
+            color = muted,
+            fontSize = 13.sp
+        )
+
+        if (invoice.expiresInMinutes > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Если счёт не оплатить за ${invoice.expiresInMinutes} мин, бокс вернётся на витрину",
+                color = subtle,
+                fontSize = 11.sp
+            )
+        }
+    }
+
+    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+        Text("Свернуть", color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 

@@ -2,6 +2,8 @@ package com.sarqyt.server.db
 
 import com.sarqyt.api.ApplicationStatus
 import com.sarqyt.api.DEFAULT_SERVICE_FEE
+import com.sarqyt.api.KZT
+import com.sarqyt.api.PaymentProvider
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
@@ -218,14 +220,83 @@ object Payments : Table("payments") {
     val userId = varchar("user_id", 36).references(Users.id)
     val listingId = long("listing_id").references(Listings.id)
     val amount = integer("amount")
+
+    /**
+     * Валюта суммы. Хранится в платеже, а не подразумевается: вебхук
+     * обязан сверять её с приходящей от провайдера, иначе «1550» в другой
+     * валюте закроет заказ на 1550 ₸.
+     */
+    val currency = varchar("currency", 3).default(KZT)
+
     val status = enumerationByName("status", 16, PaymentStatus::class)
-    /** Внешний ID от Kaspi. Уникален — защита от повторного вебхука. */
-    val kaspiPaymentId = varchar("kaspi_payment_id", 100).nullable().uniqueIndex()
+
+    /** Кто проводит платёж. Появился вместе со вторым режимом оплаты. */
+    val provider = enumerationByName("provider", 16, PaymentProvider::class)
+        .default(PaymentProvider.KASPI)
+
+    /**
+     * Идентификатор платежа на стороне провайдера.
+     *
+     * Раньше колонка называлась `kaspi_payment_id` — переименована
+     * миграцией в [com.sarqyt.server.db.migratePaymentColumns], потому что
+     * провайдер больше не один.
+     *
+     * Уникальность — пара с [provider], а не одно поле: два провайдера
+     * вправе выдать одинаковый номер, и глобальный уникальный индекс
+     * отверг бы честный платёж.
+     */
+    val providerPaymentId = varchar("provider_payment_id", 100).nullable()
+
+    /**
+     * Ключ идемпотентности запроса на создание платежа.
+     *
+     * Нужен для повторов на нестабильной сети: приложение шлёт один и тот
+     * же ключ при ретрае, и сервер отдаёт уже созданный платёж вместо
+     * второго резерва того же бокса.
+     */
+    val idempotencyKey = varchar("idempotency_key", 80).nullable().uniqueIndex()
+
+    /**
+     * Ссылка на оплату, выданная провайдером.
+     *
+     * Хранится, а не пересоздаётся на каждый запрос статуса: у QR-оплаты
+     * создание ссылки — это платёжная операция на стороне шлюза, и повтор
+     * запроса с плохой сети плодил бы новые QR на один и тот же бокс,
+     * попутно съедая лимит платежей по тарифу.
+     */
+    val checkoutUrl = varchar("checkout_url", 300).nullable()
+
+    /**
+     * Когда истекает резерв бокса под этим платежом.
+     *
+     * Появился вместе с QR: срок назначает Kaspi, а не мы, и он не обязан
+     * совпадать с нашей константой. Пусто — провайдер срока не назвал,
+     * тогда действует общий для режима (см. `OrderService`).
+     */
+    val expiresAt = timestamp("expires_at").nullable()
+
     val orderId = varchar("order_id", 24).nullable()
     val createdAt = timestamp("created_at")
+
+    /** Момент подтверждения оплаты провайдером — то же, что `paid_at`. */
     val confirmedAt = timestamp("confirmed_at").nullable()
 
     override val primaryKey = PrimaryKey(id)
+
+    init {
+        // Повторный вебхук по тому же платежу провайдера обязан упереться
+        // в базу, а не в проверку в коде: между SELECT и UPDATE помещается
+        // второй запрос, и тогда один платёж закрывает два заказа.
+        uniqueIndex("payments_provider_payment_uq", provider, providerPaymentId)
+        // Заказ по платежу ищется на каждом опросе статуса из приложения.
+        index(false, orderId)
+        // «Сколько у пользователя незакрытых платежей» — горячий путь
+        // лимита на резерв боксов.
+        index(false, userId, status)
+        // Фоновый возврат боксов ходит по незакрытым платежам с истёкшим
+        // сроком; без индекса это скан всей истории платежей раз в минуту.
+        index(false, status, expiresAt)
+    }
 }
 
 object PushTokens : Table("push_tokens") {

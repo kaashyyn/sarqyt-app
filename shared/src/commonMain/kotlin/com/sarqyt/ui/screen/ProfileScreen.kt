@@ -194,7 +194,7 @@ fun ProfileScreen(
                 ) {
                     Text(
                         "СКОРО",
-                        color = SarqytGreenDark,
+                        color = sarqytAccent(),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp
@@ -234,7 +234,7 @@ fun ProfileScreen(
                             fontSize = 13.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             color = if (active) {
-                                if (isDark) SarqytGreen else SarqytGreenDark
+                                sarqytAccent()
                             } else subtle
                         )
                     }
@@ -379,7 +379,7 @@ private fun StatCard(
     ) {
         Text(label.uppercase(), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = SarqytGreenDark, fontSize = 20.sp, fontWeight = FontWeight.Black)
+        Text(value, color = sarqytAccent(), fontSize = 20.sp, fontWeight = FontWeight.Black)
     }
 }
 

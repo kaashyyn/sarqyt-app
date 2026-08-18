@@ -56,8 +56,11 @@ fun OnboardingScreen(
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val border = if (isDark) DarkBorder else SlateBorder
     val cardBg = if (isDark) DarkCard else SlateBackground
-    val trackBg = if (isDark) DarkCard else Color(0xFFF1F5F9)
-    val ctaBg = if (isDark) SarqytGreen else Color(0xFF0F172A)
+    val trackBg = if (isDark) DarkSurfaceAlt else SlateBackground
+    // Главная кнопка везде брендовая. Тёмная slate-900 осталась от
+    // HTML-прототипа и спорила с зелёным CTA оплаты — два разных
+    // «главных действия» в одном продукте.
+    val ctaBg = if (isDark) SarqytGreenBright else SarqytGreen
 
     var step by remember { mutableIntStateOf(1) }
     var firstName by remember { mutableStateOf(initialFirstName) }
@@ -207,9 +210,11 @@ fun OnboardingScreen(
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ctaBg,
-                    contentColor = Color.White,
-                    disabledContainerColor = ctaBg.copy(alpha = 0.5f),
-                    disabledContentColor = Color.White.copy(alpha = 0.7f)
+                    // Белый на зелёном не держит контраст ни в одной теме
+                    // (2.5:1) — берём почти-чёрный, как на кнопках сайта.
+                    contentColor = Color(0xFF04140F),
+                    disabledContainerColor = ctaBg.copy(alpha = 0.35f),
+                    disabledContentColor = Color(0xFF04140F).copy(alpha = 0.7f)
                 )
             ) {
                 Text(
@@ -243,7 +248,7 @@ private fun StepIcon(icon: ImageVector, isDark: Boolean) {
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (isDark) SarqytGreen else SarqytGreenDark,
+                tint = sarqytAccent(),
                 modifier = Modifier.size(36.dp)
             )
         }
@@ -360,7 +365,7 @@ private fun GenderCard(
     onClick: () -> Unit
 ) {
     val iconTint = when {
-        selected -> if (isDark) SarqytGreen else SarqytGreenDark
+        selected -> sarqytAccent()
         isDark -> DarkTextMuted
         else -> SlateTextMuted
     }
@@ -368,7 +373,7 @@ private fun GenderCard(
     val containerModifier = modifier
         .clip(shape)
         .background(if (selected) selectedBg else cardBg)
-        .border(2.dp, if (selected) SarqytGreenDark else border, shape)
+        .border(2.dp, if (selected) sarqytAccent() else border, shape)
         .clickable(onClick = onClick)
         .padding(if (horizontal) 16.dp else 20.dp)
 
@@ -413,7 +418,7 @@ private fun AgeStep(
     // Крупная цифра
     Text(
         "$age",
-        color = SarqytGreenDark,
+        color = sarqytAccent(),
         fontSize = 72.sp,
         fontWeight = FontWeight.Black,
         lineHeight = 72.sp
@@ -426,8 +431,8 @@ private fun AgeStep(
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         AgeButton("−5", cardBg, muted, Modifier.weight(1f)) { onAgeChange(age - 5) }
         AgeButton("−1", cardBg, muted, Modifier.weight(1f)) { onAgeChange(age - 1) }
-        AgeButton("+1", plusBg, SarqytGreenDark, Modifier.weight(1f)) { onAgeChange(age + 1) }
-        AgeButton("+5", plusBg, SarqytGreenDark, Modifier.weight(1f)) { onAgeChange(age + 5) }
+        AgeButton("+1", plusBg, sarqytAccent(), Modifier.weight(1f)) { onAgeChange(age + 1) }
+        AgeButton("+5", plusBg, sarqytAccent(), Modifier.weight(1f)) { onAgeChange(age + 5) }
     }
     Spacer(Modifier.height(24.dp))
 
@@ -521,7 +526,7 @@ private fun SummaryRow(icon: ImageVector, label: String, value: String, onBg: Co
                 .background(SarqytGreenLight),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = SarqytGreenDark, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(16.dp))
         }
         Column {
             Text(label.uppercase(), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)

@@ -37,6 +37,7 @@ private const val REFRESH_MS = 15_000L
 
 private enum class Tab {
     OVERVIEW,
+    PAYMENTS,
     ORDERS,
     MERCHANTS,
     APPLICATIONS,
@@ -50,6 +51,7 @@ private enum class Tab {
 @Composable
 private fun Tab.title(): String = when (this) {
     Tab.OVERVIEW -> t("Обзор", "Шолу", "Overview")
+    Tab.PAYMENTS -> t("Оплаты", "Төлемдер", "Payments")
     Tab.ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
     Tab.MERCHANTS -> t("Заведения", "Мекемелер", "Venues")
     Tab.APPLICATIONS -> t("Заявки", "Өтінімдер", "Applications")
@@ -99,6 +101,7 @@ fun AdminApp(slug: String) {
     LaunchedEffect(tab, store.authorized) {
         if (!store.authorized) return@LaunchedEffect
         when (tab) {
+            Tab.PAYMENTS -> store.loadPayments()
             Tab.ORDERS -> store.loadOrders()
             Tab.MERCHANTS -> store.loadMerchants()
             Tab.APPLICATIONS -> store.loadApplications()
@@ -205,12 +208,19 @@ fun AdminApp(slug: String) {
                             val serious = store.overview?.alerts?.count { it.level != "info" } ?: 0
                             if (serious > 0) Span({ classes(PS.navCount) }) { Text(serious.toString()) }
                         }
+                        // Сколько человек ждёт счёта — видно с любой вкладки:
+                        // у каждого из них бокс снимется с витрины, если
+                        // очередь не разобрать вовремя.
+                        if (entry == Tab.PAYMENTS && store.payments.isNotEmpty()) {
+                            Span({ classes(PS.navCount) }) { Text(store.payments.size.toString()) }
+                        }
                     }
                 }
             }
 
             when (tab) {
                 Tab.OVERVIEW -> OverviewScreen(store)
+                Tab.PAYMENTS -> AdminPaymentsScreen(store)
                 Tab.ORDERS -> AdminOrdersScreen(store)
                 Tab.MERCHANTS -> MerchantsScreen(store)
                 Tab.APPLICATIONS -> ApplicationsScreen(store)

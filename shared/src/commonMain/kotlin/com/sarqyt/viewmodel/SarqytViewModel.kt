@@ -11,14 +11,24 @@ import com.sarqyt.model.Listing
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.UserProfile
+import com.sarqyt.api.KZT
+import com.sarqyt.api.PaymentStatus
+import com.sarqyt.network.CheckoutResult
 import com.sarqyt.network.SarqytApi
 import com.sarqyt.network.SarqytApiException
 import com.sarqyt.ui.AppConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Как часто спрашивать сервер, оплачен ли платёж. */
+private const val PAYMENT_POLL_INTERVAL_MS = 4_000L
+
+/** Сколько ждать оплату, если сервер не сообщил срок резерва. */
+private const val DEFAULT_PAYMENT_WAIT_MINUTES = 15
 
 data class SarqytUiState(
     val listings: List<Listing> = emptyList(),
@@ -41,6 +51,30 @@ data class SarqytUiState(
     val codeSent: Boolean = false,
     /** Сервер подтвердил, что оплата симулируется — экран оплаты скажет это честно. */
     val paymentsSimulated: Boolean = false,
+    /**
+     * Бокс зарезервирован, счёт выставляет человек через Kaspi Pay.
+     *
+     * Пока не null, экран оплаты показывает номер, на который придёт счёт,
+     * вместо кнопки «Оплатить»: платить по ссылке в этом режиме негде.
+     */
+    val pendingInvoice: PendingInvoice? = null,
+    /**
+     * Одноразовый сигнал «заказ оформлен» с его идентификатором.
+     *
+     * Экран оплаты закрывается по нему, а не сразу после нажатия: в ручном
+     * режиме между нажатием и заказом проходит время человека у Kaspi Pay,
+     * и закрывать шторку в этот момент значит терять номер для счёта
+     * с единственного места, где он показан.
+     */
+    val orderPlacedEvent: String? = null,
+    /**
+     * Одноразовый сигнал «открой страницу оплаты».
+     *
+     * Ссылку выдаёт провайдер при создании платежа, а открывает её экран:
+     * из модели браузер не позвать. Событие, а не поле состояния — иначе
+     * поворот экрана открывал бы Kaspi заново.
+     */
+    val checkoutUrlEvent: String? = null,
     // Settings
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val notificationsEnabled: Boolean = true
@@ -55,6 +89,27 @@ data class SarqytUiState(
 
     /** Бейдж на вкладке заказов: только те, что ещё ждут выдачи. */
     val activeOrderCount: Int get() = orders.count { it.status == OrderStatus.ACTIVE }
+}
+
+/**
+ * Ожидание счёта в Kaspi Pay: бокс уже зарезервирован, денег ещё нет.
+ *
+ * @param phone номер, на который человек из заведения выставит счёт
+ * @param expiresInMinutes сколько резерв бокса ещё продержится; приходит
+ *   с сервера, потому что срок зависит от режима оплаты, а не от клиента
+ */
+data class PendingInvoice(
+    val paymentId: String,
+    val amount: Int,
+    val currency: String,
+    val phone: String,
+    val expiresInMinutes: Int,
+) {
+    /**
+     * Знак валюты для показа. Берётся из ответа сервера, а не из вёрстки:
+     * при появлении второй валюты «₸» из разметки стал бы ошибкой в чеке.
+     */
+    val currencySymbol: String get() = if (currency == KZT) "₸" else currency
 }
 
 enum class ConnectionStatus { LOADING, ONLINE, OFFLINE }
@@ -329,24 +384,137 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
             _uiState.update { it.copy(isPaymentLoading = true, errorMessage = null) }
             runCatching { api.createOrder(listingId) }
                 .onSuccess { result ->
-                    val order = result.order
-                    _uiState.update { state ->
-                        state.copy(
-                            isPaymentLoading = false,
-                            selectedListing = null,
-                            orders = if (order != null) listOf(order) + state.orders else state.orders
-                        )
+                    when (result) {
+                        is CheckoutResult.Done -> orderPlaced(result.order)
+
+                        // Счёт выставляет человек: показываем номер и ждём.
+                        // Резерв бокса уже сделан, поэтому витрину
+                        // перечитываем сразу, не дожидаясь оплаты.
+                        is CheckoutResult.AwaitingInvoice -> {
+                            val intent = result.intent
+                            _uiState.update { state ->
+                                state.copy(
+                                    isPaymentLoading = false,
+                                    pendingInvoice = PendingInvoice(
+                                        paymentId = intent.paymentId,
+                                        amount = intent.amount,
+                                        currency = intent.currency,
+                                        phone = intent.invoicePhone,
+                                        expiresInMinutes = intent.expiresInMinutes,
+                                    ),
+                                )
+                            }
+                            loadListings()
+                            awaitPayment(intent.paymentId, intent.expiresInMinutes)
+                        }
+
+                        is CheckoutResult.Pending -> {
+                            // Ссылка на оплату, если она есть: по QR человек
+                            // платит сам, и без перехода экран «ждём оплату»
+                            // остался бы тупиком.
+                            _uiState.update { state ->
+                                state.copy(
+                                    isPaymentLoading = false,
+                                    checkoutUrlEvent = result.payUrl.takeIf(String::isNotBlank),
+                                )
+                            }
+                            loadListings()
+                            awaitPayment(result.paymentId, result.expiresInMinutes)
+                        }
                     }
-                    persist()
-                    // Остаток изменился на сервере — перечитываем витрину,
-                    // чтобы счётчик боксов не разъезжался с реальностью.
-                    loadListings()
                 }
                 .onFailure { e ->
                     _uiState.update { it.copy(isPaymentLoading = false, errorMessage = e.userMessage()) }
                     loadListings()
                 }
         }
+    }
+
+    /**
+     * Опрос платежа до подтверждения.
+     *
+     * Ждём столько, сколько живёт резерв бокса на сервере: раньше клиент
+     * сдавался через три минуты и говорил «оплата не подтвердилась», хотя
+     * платёж был жив ещё час с лишним, а в ручном режиме три минуты — это
+     * меньше, чем нужно человеку, чтобы выставить счёт.
+     *
+     * @param expiresInMinutes срок с сервера; ноль означает «не сообщил» —
+     *   тогда ждём столько, сколько занимает автоматическая оплата
+     */
+    private suspend fun awaitPayment(paymentId: String, expiresInMinutes: Int) {
+        val minutes = if (expiresInMinutes > 0) expiresInMinutes else DEFAULT_PAYMENT_WAIT_MINUTES
+        val attempts = minutes * 60_000L / PAYMENT_POLL_INTERVAL_MS
+        repeat(attempts.toInt()) {
+            delay(PAYMENT_POLL_INTERVAL_MS)
+            // Шторку закрыли — ждать больше некому: сервер сам снимет
+            // резерв, когда срок выйдет.
+            if (_uiState.value.pendingInvoice == null && _uiState.value.selectedListing == null) return
+            val status = runCatching { api.paymentStatus(paymentId) }.getOrNull() ?: return@repeat
+            status.order?.let { order ->
+                orderPlaced(order)
+                return
+            }
+            if (status.status == PaymentStatus.FAILED) {
+                _uiState.update {
+                    it.copy(
+                        pendingInvoice = null,
+                        errorMessage = "Оплата не прошла. Бокс вернулся на витрину, деньги не списаны.",
+                    )
+                }
+                loadListings()
+                return
+            }
+        }
+        // Срок вышел: молчать нельзя — человек остался бы смотреть
+        // на «ждём счёт», которого уже никто не выставит.
+        if (_uiState.value.pendingInvoice?.paymentId == paymentId) {
+            _uiState.update {
+                it.copy(
+                    pendingInvoice = null,
+                    errorMessage = "Счёт так и не оплатили — бокс вернулся на витрину. " +
+                        "Можно оформить заново.",
+                )
+            }
+            loadListings()
+        }
+    }
+
+    /** Оплата подтверждена: заказ есть, экран оплаты может закрыться. */
+    private suspend fun orderPlaced(order: Order) {
+        _uiState.update { state ->
+            state.copy(
+                isPaymentLoading = false,
+                pendingInvoice = null,
+                selectedListing = null,
+                orders = listOf(order) + state.orders.filterNot { it.id == order.id },
+                orderPlacedEvent = order.id,
+            )
+        }
+        persist()
+        // Остаток изменился на сервере — перечитываем витрину,
+        // чтобы счётчик боксов не разъезжался с реальностью.
+        loadListings()
+    }
+
+    /** Сигнал о оформленном заказе обработан экраном. */
+    fun consumeOrderPlaced() {
+        _uiState.update { it.copy(orderPlacedEvent = null) }
+    }
+
+    /**
+     * Человек закрыл экран ожидания счёта.
+     *
+     * Платёж при этом остаётся жить: счёт ему всё равно выставят, а заказ
+     * появится в списке после подтверждения. Отменять резерв здесь нельзя —
+     * закрытая шторка не значит «передумал».
+     */
+    /** Страница оплаты открыта — сигнал гасится, чтобы не открыться дважды. */
+    fun checkoutUrlOpened() {
+        _uiState.update { it.copy(checkoutUrlEvent = null) }
+    }
+
+    fun dismissPendingInvoice() {
+        _uiState.update { it.copy(pendingInvoice = null) }
     }
 
     fun cancelOrder(orderId: String) {

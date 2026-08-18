@@ -2,7 +2,10 @@ package com.sarqyt.server.service
 
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PaymentIntent
+import com.sarqyt.api.KZT
+import com.sarqyt.api.PaymentProvider as ProviderId
 import com.sarqyt.api.PaymentStatus
+import com.sarqyt.api.PaymentStatusResponse
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
@@ -15,18 +18,22 @@ import com.sarqyt.server.db.Payments
 import com.sarqyt.server.db.Users
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.slf4j.LoggerFactory
 import com.sarqyt.server.security.numericCode
 import com.sarqyt.server.security.randomToken
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+
+private val log = LoggerFactory.getLogger("Orders")
 
 private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(KZ_ZONE)
 
@@ -43,11 +50,16 @@ private const val ORDER_ID_TRIES = 10
 private const val PAYMENT_TTL_MINUTES = 15L
 
 /**
- * Столько же, но для ручного режима: счёт в Kaspi выставляет человек,
- * и пятнадцати минут ему не хватит — заказ может прийти ночью. Час
- * позволяет разобрать очередь утром, не потеряв покупателя.
+ * Столько же, но для ручного режима: счёт в Kaspi выставляет человек.
+ *
+ * Пять минут — сознательно короткий срок для запуска, пока заказы
+ * разбирают вручную и сразу: столько бокс держится за покупателем, не
+ * дожидаясь оплаты. Обратная сторона — заказ, пришедший ночью или мимо
+ * человека у кассы, вернётся на витрину сам, и покупателю придётся
+ * оформлять заново. Когда очередь начнут разбирать не мгновенно, срок
+ * стоит вернуть к десяткам минут.
  */
-private const val MANUAL_PAYMENT_TTL_MINUTES = 90L
+private const val MANUAL_PAYMENT_TTL_MINUTES = 5L
 
 /** Больше трёх незакрытых платежей разом не нужно и честному покупателю. */
 private const val MAX_PENDING_PER_USER = 3
@@ -61,28 +73,150 @@ private const val MAX_PENDING_PER_USER = 3
  * Раньше приложение открывало Kaspi и тут же создавало заказ — человек мог
  * закрыть Kaspi, не заплатив, и всё равно получить QR.
  */
-class OrderService(private val config: Config) {
+class OrderService(
+    private val config: Config,
+    /**
+     * Журнал платёжных событий. Необязателен: в юнит-тестах сервиса
+     * наблюдение не поднимают, а ронять оплату из-за журнала нельзя.
+     */
+    private val audit: PaymentAudit = PaymentAudit.NONE,
+    /**
+     * Кто проводит оплату. По умолчанию выбирается по конфигурации;
+     * параметром подменяется в тестах, где боевой провайдер недоступен
+     * (у него нет ни договора, ни реквизитов).
+     */
+    private val provider: PaymentProvider = paymentProvider(config, audit),
+) {
 
     /** Сколько бокс ждёт оплаты в текущем режиме. */
     val paymentTtlMinutes: Long
         get() = if (config.paymentsManual) MANUAL_PAYMENT_TTL_MINUTES else PAYMENT_TTL_MINUTES
 
-    /** Шаг 1: резерв бокса + создание платежа. */
-    fun initPayment(userId: String, listingId: Long): PaymentIntent = transaction {
-        // В ручном режиме счёт выставляется на номер телефона. Без него
-        // заказ повиснет неоплаченным, а бокс на полтора часа уйдёт
-        // с витрины — поэтому спрашиваем номер до резерва, а не после.
+    /**
+     * Шаг 1: резерв бокса + создание платежа.
+     *
+     * @param idempotencyKey ключ повтора запроса. Приложение шлёт один и тот
+     *   же ключ при ретрае на плохой сети, и второй резерв того же бокса
+     *   не создаётся — возвращается уже заведённый платёж.
+     */
+    fun initPayment(userId: String, listingId: Long, idempotencyKey: String? = null): PaymentIntent {
+        // Три фазы вместо одной транзакции, и делит их сетевой вызов.
+        //
+        // Создание QR — это запрос к чужому серверу на несколько секунд.
+        // Внутри транзакции он держал бы соединение с базой всё это время:
+        // десяток одновременных заказов в час пик выбирает весь пул, и
+        // вместе с оплатой встаёт витрина, которая ни при чём.
+        //
+        // Поэтому: транзакция резервирует бокс и заводит платёж, дальше
+        // соединение отпускается, и только потом мы идём к провайдеру.
+        val prepared = reserve(userId, listingId, idempotencyKey)
+        if (prepared is InitStep.Ready) return prepared.intent
+        val reserved = prepared as InitStep.Reserved
+
+        // Бокс уже снят с витрины, поэтому любой отказ ниже обязан его
+        // вернуть. Раньше это делал откат транзакции; теперь — явно.
+        val checkout = try {
+            provider.checkout(reserved.paymentId, reserved.amount)
+        } catch (e: Throwable) {
+            failPayment(reserved.paymentId)
+            throw e
+        }
+
+        // Ручной счёт выставляют на номер, и без номера он не выставится.
+        // Проверка здесь, а не при резерве: когда работает QR, номер не
+        // нужен вовсе, и спрашивать его у всех ради запасного пути значит
+        // ставить лишний экран между человеком и оплатой.
+        if (checkout.manual && reserved.invoicePhone.isBlank()) {
+            failPayment(reserved.paymentId)
+            throw ApiException(
+                400,
+                ErrorCode.PHONE_REQUIRED,
+                "Добавьте номер телефона — на него придёт счёт в Kaspi",
+            )
+        }
+
+        // Срок резерва: сколько назначил провайдер, а если не назначил —
+        // сколько принято в этом режиме. У QR срок ставит Kaspi, и он
+        // не обязан совпадать с нашей константой.
+        val expiresAt = checkout.expiresAt
+            ?: Instant.now().plus(checkoutTtlMinutes(checkout), ChronoUnit.MINUTES)
+
+        transaction {
+            Payments.update({ Payments.id eq reserved.paymentId }) {
+                // Провайдер записывается по факту, а не по настройке:
+                // при отказе шлюза платёж действительно ручной, и в
+                // отчётах он должен выглядеть ручным.
+                it[Payments.provider] = checkout.provider
+                it[checkoutUrl] = checkout.url.takeIf(String::isNotBlank)
+                it[providerPaymentId] = checkout.providerRef.takeIf(String::isNotBlank)
+                it[Payments.expiresAt] = expiresAt
+            }
+        }
+        if (checkout.url.isNotBlank()) {
+            audit.record(PaymentEvent.REDIRECT_CREATED, reserved.paymentId, "провайдер ${checkout.provider}")
+        }
+
+        return PaymentIntent(
+            paymentId = reserved.paymentId,
+            amount = reserved.amount,
+            kaspiUrl = checkout.url,
+            simulated = checkout.simulated,
+            manual = checkout.manual,
+            invoicePhone = if (checkout.manual) reserved.invoicePhone else "",
+            expiresInMinutes = minutesUntil(expiresAt),
+            provider = checkout.provider,
+            currency = KZT,
+        )
+    }
+
+    /** Чем кончилась первая фаза: платёж заведён или это был повтор. */
+    private sealed interface InitStep {
+        /** Повтор запроса — отвечаем тем, что уже есть. */
+        data class Ready(val intent: PaymentIntent) : InitStep
+
+        /** Бокс снят с витрины, платёж заведён, ссылки ещё нет. */
+        data class Reserved(val paymentId: String, val amount: Int, val invoicePhone: String) : InitStep
+    }
+
+    /** Фаза 1: всё, что делается в базе до похода к провайдеру. */
+    private fun reserve(userId: String, listingId: Long, idempotencyKey: String?): InitStep = transaction {
+        // Номер, на который выставят ручной счёт.
+        //
+        // Считается до проверки повтора, а не после: ответ на ретрай уходил
+        // с пустым invoicePhone, и приложение после переподключения
+        // перестраивало экран без номера, на который придёт счёт.
         val invoicePhone = if (config.paymentsManual) {
             Users.selectAll().where { Users.id eq userId }.limit(1)
                 .firstOrNull()?.get(Users.phone)
                 ?.takeIf { phone -> phone.isNotBlank() && !phone.startsWith("deleted:") }
-                ?: throw ApiException(
-                    400,
-                    ErrorCode.PHONE_REQUIRED,
-                    "Добавьте номер телефона — на него придёт счёт в Kaspi",
-                )
+                .orEmpty()
         } else {
             ""
+        }
+
+        // Когда ручной счёт — единственный способ, номера требуем сразу:
+        // отказать до резерва дешевле, чем снять бокс с витрины и вернуть
+        // его через строчку. С включённым QR так нельзя — там ручной счёт
+        // лишь запасной путь, и до ответа шлюза неизвестно, нужен ли номер.
+        if (config.paymentsManual && !config.ipayEnabled && invoicePhone.isBlank()) {
+            throw ApiException(
+                400,
+                ErrorCode.PHONE_REQUIRED,
+                "Добавьте номер телефона — на него придёт счёт в Kaspi",
+            )
+        }
+
+        // Повтор того же запроса. Проверяется до резерва: иначе ретрай
+        // съедал второй бокс, а первый висел до истечения TTL.
+        if (!idempotencyKey.isNullOrBlank()) {
+            val existing = Payments.selectAll()
+                .where { (Payments.idempotencyKey eq idempotencyKey) and (Payments.userId eq userId) }
+                .limit(1)
+                .firstOrNull()
+            if (existing != null) {
+                audit.record(PaymentEvent.DUPLICATE_EVENT, existing[Payments.id], "повтор initPayment по ключу")
+                return@transaction InitStep.Ready(existing.toIntent(invoicePhone))
+            }
         }
 
         val row = Listings
@@ -125,29 +259,85 @@ class OrderService(private val config: Config) {
         // Покупатель платит цену бокса плюс сервисный сбор Sarqyt App.
         // Заведению уходит цена целиком, сбор — наш заработок.
         val amount = row[Listings.price] + row[Merchants.serviceFee]
+        val providerId = provider.id
         Payments.insert {
             it[id] = paymentId
             it[Payments.userId] = userId
             it[Payments.listingId] = listingId
             it[Payments.amount] = amount
+            it[currency] = KZT
+            it[Payments.provider] = providerId
+            it[Payments.idempotencyKey] = idempotencyKey?.takeIf(String::isNotBlank)
             it[status] = PaymentStatus.PENDING
             it[createdAt] = Instant.now()
         }
+        audit.record(PaymentEvent.CREATED, paymentId, "сумма $amount $KZT, провайдер $providerId")
 
-        PaymentIntent(
-            paymentId = paymentId,
-            amount = amount,
-            // Ссылки для самостоятельной оплаты в ручном режиме не бывает:
-            // счёт выставляют из приложения Kaspi Pay руками.
-            kaspiUrl = when {
-                config.paymentsSimulated || config.paymentsManual -> ""
-                else -> kaspiDeeplink(paymentId, amount)
-            },
+        InitStep.Reserved(paymentId = paymentId, amount = amount, invoicePhone = invoicePhone)
+    }
+
+    /**
+     * Ответ по уже существующему платежу — для повторов запроса.
+     *
+     * Ссылка берётся из платежа, а не создаётся заново. Раньше здесь
+     * вызывался `provider.checkout()`, и с QR это означало бы новый счёт
+     * в Kaspi на каждый ретрай с плохой сети: несколько живых QR на один
+     * бокс и съеденный лимит платежей по тарифу.
+     */
+    private fun ResultRow.toIntent(invoicePhone: String): PaymentIntent {
+        val url = this[Payments.checkoutUrl].orEmpty()
+        // Ссылки нет и платёж не симулированный — значит, счёт выставляет
+        // человек. Другого способа заплатить у этого платежа не появится.
+        val manual = url.isBlank() && !config.paymentsSimulated
+        return PaymentIntent(
+            paymentId = this[Payments.id],
+            amount = this[Payments.amount],
+            kaspiUrl = url,
             simulated = config.paymentsSimulated,
-            manual = config.paymentsManual,
-            invoicePhone = invoicePhone,
+            manual = manual,
+            invoicePhone = if (manual) invoicePhone else "",
+            // Срок считается от конца резерва, а не выдаётся полным: ретрай
+            // на десятой минуте не продлевает резерв бокса, и клиент не должен
+            // обещать человеку больше времени, чем тот на самом деле имеет.
+            expiresInMinutes = minutesUntil(this.expiryOrDefault()),
+            provider = this[Payments.provider],
+            currency = this[Payments.currency],
         )
     }
+
+    /**
+     * Когда истекает резерв под этим платежом.
+     *
+     * У платежей, заведённых до появления колонки `expires_at`, её нет —
+     * для них срок по-прежнему отсчитывается от создания. Отдельная
+     * миграция ради нескольких живых строк не нужна: они истекут сами
+     * в течение получаса после выкатки.
+     */
+    private fun ResultRow.expiryOrDefault(): Instant =
+        this[Payments.expiresAt]
+            ?: this[Payments.createdAt].plus(paymentTtlMinutes, ChronoUnit.MINUTES)
+
+    /**
+     * Сколько минут осталось до [moment]; в прошлом — ноль.
+     *
+     * Округление вверх, а не вниз. Отсчёт начинается на доли секунды
+     * позже, чем назначен срок, и целочисленное деление превращало
+     * честные «пять минут» в «четыре» прямо на экране оплаты.
+     */
+    private fun minutesUntil(moment: Instant): Int {
+        val seconds = ChronoUnit.SECONDS.between(Instant.now(), moment)
+        return if (seconds <= 0) 0 else ((seconds + 59) / 60).toInt()
+    }
+
+    /**
+     * Сколько живёт резерв, если провайдер сам срока не назначил.
+     *
+     * Ручному счёту дают меньше: за ним стоит человек у кассы, и пока он
+     * не выставит счёт, бокс лежит без движения. У автоматической оплаты
+     * всё это время тратит сам покупатель, и торопить его незачем.
+     */
+    private fun checkoutTtlMinutes(checkout: Checkout): Long =
+        if (checkout.manual) MANUAL_PAYMENT_TTL_MINUTES else PAYMENT_TTL_MINUTES
 
     /**
      * Шаг 2: подтверждение оплаты. Вызывается вебхуком Kaspi, а в
@@ -156,23 +346,80 @@ class OrderService(private val config: Config) {
      * Идемпотентно: повторный вебхук по тому же платежу вернёт уже
      * созданный заказ, а не создаст второй (BACKEND_TZ.md §5).
      */
-    fun confirmPayment(paymentId: String, kaspiId: String? = null, paidAmount: Int? = null): Order = transaction {
+    fun confirmPayment(
+        paymentId: String,
+        kaspiId: String? = null,
+        paidAmount: Int? = null,
+        /** Валюта из уведомления провайдера. null — провайдер её не прислал. */
+        paidCurrency: String? = null,
+    ): Order = transaction {
         val payment = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).firstOrNull()
-            ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+            ?: run {
+                audit.record(PaymentEvent.WEBHOOK_REJECTED, paymentId, "платёж не найден")
+                throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+            }
 
         if (payment[Payments.status] == PaymentStatus.SUCCESS) {
             val existing = payment[Payments.orderId]
-            if (existing != null) return@transaction order(existing)!!
+            if (existing != null) {
+                // Повторная доставка того же события. Не ошибка: провайдер
+                // обязан повторять вебхук, пока не получит 200.
+                audit.record(PaymentEvent.DUPLICATE_EVENT, paymentId, "платёж уже подтверждён")
+                return@transaction order(existing)!!
+            }
         }
 
         // Сумму из вебхука сверяем с той, на которую заводили платёж:
         // иначе бокс за 3000 ₸ закрывается переводом на 1 ₸.
         if (paidAmount != null && paidAmount != payment[Payments.amount]) {
+            audit.record(
+                PaymentEvent.AMOUNT_MISMATCH,
+                paymentId,
+                "ожидали ${payment[Payments.amount]}, пришло $paidAmount",
+            )
             throw ApiException(
                 400,
                 ErrorCode.PAYMENT_FAILED,
                 "Сумма оплаты не совпадает с суммой заказа",
             )
+        }
+
+        // Валюта — такая же обязательная сверка, как сумма: «1550» в другой
+        // валюте закрывает заказ на 1550 ₸ по курсу, который никто не считал.
+        if (paidCurrency != null && !paidCurrency.equals(payment[Payments.currency], ignoreCase = true)) {
+            audit.record(
+                PaymentEvent.AMOUNT_MISMATCH,
+                paymentId,
+                "валюта: ожидали ${payment[Payments.currency]}, пришло $paidCurrency",
+            )
+            throw ApiException(
+                400,
+                ErrorCode.PAYMENT_FAILED,
+                "Валюта оплаты не совпадает с валютой заказа",
+            )
+        }
+
+        // Номер платежа провайдера, уже закреплённый за другим нашим
+        // платежом, — это либо повтор чужого события, либо подделка.
+        // База такое не пропустит (уникальный индекс), но упасть с 500
+        // на вставке заказа хуже, чем отказать осмысленно.
+        if (kaspiId != null) {
+            val takenBy = Payments.selectAll()
+                .where {
+                    (Payments.providerPaymentId eq kaspiId) and
+                        (Payments.provider eq payment[Payments.provider]) and
+                        (Payments.id neq paymentId)
+                }
+                .limit(1)
+                .firstOrNull()
+            if (takenBy != null) {
+                audit.record(
+                    PaymentEvent.WEBHOOK_REJECTED,
+                    paymentId,
+                    "номер провайдера уже закреплён за другим платежом",
+                )
+                throw ApiException(409, ErrorCode.PAYMENT_FAILED, "Платёж провайдера уже учтён")
+            }
         }
 
         if (payment[Payments.status] == PaymentStatus.REFUNDED ||
@@ -216,7 +463,7 @@ class OrderService(private val config: Config) {
         }) {
             it[status] = PaymentStatus.SUCCESS
             it[Payments.orderId] = orderId
-            it[kaspiPaymentId] = kaspiId
+            it[providerPaymentId] = kaspiId
             it[confirmedAt] = now
         }
         if (claimed == 0) {
@@ -228,6 +475,7 @@ class OrderService(private val config: Config) {
                 ?: throw ApiException(409, ErrorCode.PAYMENT_FAILED, "Платёж уже закрыт")
         }
 
+        audit.record(PaymentEvent.SUCCEEDED, paymentId, "заказ $orderId, сумма ${payment[Payments.amount]}")
         order(orderId)!!
     }
 
@@ -238,23 +486,81 @@ class OrderService(private val config: Config) {
      * единственным способом вернуть бокс на витрину был вебхук Kaspi —
      * то есть закрытое окно оплаты стоило заведению бокса навсегда.
      */
-    fun releaseStalePayments(): Int = transaction {
-        val deadline = Instant.now().minus(paymentTtlMinutes, ChronoUnit.MINUTES)
-        val stale = Payments.selectAll()
-            .where { (Payments.status eq PaymentStatus.PENDING) and (Payments.createdAt less deadline) }
-            .map { it[Payments.id] to it[Payments.listingId] }
+    fun releaseStalePayments(): Int {
+        val now = Instant.now()
+        val legacyDeadline = now.minus(paymentTtlMinutes, ChronoUnit.MINUTES)
 
-        stale.count { (paymentId, listingId) ->
-            // Условие по статусу обязательно: вебхук мог подтвердить платёж
-            // между выборкой выше и этой строкой, и тогда бокс уже продан.
-            val updated = Payments.update({
-                (Payments.id eq paymentId) and (Payments.status eq PaymentStatus.PENDING)
-            }) {
-                it[status] = PaymentStatus.FAILED
-            }
-            if (updated > 0) releaseBag(listingId)
-            updated > 0
+        // Выборка отдельной транзакцией: ниже идут запросы к провайдеру,
+        // и держать под них соединение с базой незачем.
+        val stale = transaction {
+            Payments.selectAll()
+                .where {
+                    (Payments.status eq PaymentStatus.PENDING) and
+                        (
+                            (Payments.expiresAt.isNotNull() and (Payments.expiresAt less now)) or
+                                (Payments.expiresAt.isNull() and (Payments.createdAt less legacyDeadline))
+                            )
+                }
+                .map { StalePayment(it[Payments.id], it[Payments.listingId], it[Payments.providerPaymentId]) }
         }
+
+        return stale.count { (paymentId, listingId, providerRef) ->
+            // Прежде чем отобрать бокс — спросить провайдера, не заплатил ли
+            // человек на самом деле.
+            //
+            // Вебхук доставляется с тремя попытками и потом сдаётся. Если все
+            // три пришлись на передеплой, деньги списаны, а заказа нет — это
+            // худший исход из возможных, и стоит он одного запроса. Тот же
+            // запрос закрывает и обычную гонку: покупатель платит на последней
+            // секунде, вебхук ещё в пути, а таймер уже сработал.
+            if (providerRef != null && provider.paymentStatus(providerRef) == ProviderPaymentStatus.PAID) {
+                audit.record(PaymentEvent.SUCCEEDED, paymentId, "оплата найдена опросом провайдера")
+                // Падение здесь не должно ронять остальную уборку: платёж
+                // остаётся PENDING и попадёт в следующий круг.
+                runCatching { confirmPayment(paymentId, kaspiId = providerRef) }
+                    .onFailure { e -> log.warn("Не удалось закрыть платёж {} по опросу: {}", paymentId, e.message) }
+                return@count false
+            }
+
+            transaction {
+                // Условие по статусу обязательно: вебхук мог подтвердить платёж
+                // между выборкой выше и этой строкой, и тогда бокс уже продан.
+                val updated = Payments.update({
+                    (Payments.id eq paymentId) and (Payments.status eq PaymentStatus.PENDING)
+                }) {
+                    it[status] = PaymentStatus.FAILED
+                }
+                if (updated > 0) releaseBag(listingId)
+                updated > 0
+            }
+        }
+    }
+
+    /** Платёж с истёкшим резервом — то, что нужно фоновой уборке. */
+    private data class StalePayment(
+        val paymentId: String,
+        val listingId: Long,
+        /** Номер у провайдера; null — спрашивать не у кого (ручной счёт). */
+        val providerRef: String?,
+    )
+
+    /**
+     * Наш платёж по номеру операции на стороне провайдера.
+     *
+     * Нужен вебхуку QR-оплаты: шлюз знает только свой номер операции —
+     * поля, куда можно было бы вписать наш идентификатор, у QR нет.
+     * Поэтому связка держится на том, что номер операции сохраняется
+     * в платёж сразу при создании ссылки, до того как её увидит покупатель.
+     *
+     * Провайдер входит в условие: пара «провайдер + его номер» уникальна,
+     * одно поле — нет, и два шлюза вправе выдать одинаковый номер.
+     */
+    fun paymentIdByProviderRef(providerId: ProviderId, ref: String): String? = transaction {
+        Payments.selectAll()
+            .where { (Payments.provider eq providerId) and (Payments.providerPaymentId eq ref) }
+            .limit(1)
+            .firstOrNull()
+            ?.get(Payments.id)
     }
 
     /** Платёж не прошёл — возвращаем зарезервированный бокс на витрину. */
@@ -265,6 +571,7 @@ class OrderService(private val config: Config) {
 
         Payments.update({ Payments.id eq paymentId }) { it[status] = PaymentStatus.FAILED }
         releaseBag(payment[Payments.listingId])
+        audit.record(PaymentEvent.FAILED, paymentId, "провайдер сообщил об отказе")
     }
 
     /**
@@ -280,6 +587,29 @@ class OrderService(private val config: Config) {
             ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
         val status = payment[Payments.status]
         status to payment[Payments.orderId]?.let { order(it) }
+    }
+
+    /**
+     * Полный ответ о платеже для владельца: статус, сумма, валюта, заказ.
+     *
+     * Сумма берётся из базы, а не из запроса — клиенту нечего показывать
+     * из своих данных, и подменять её на экране «проверяем оплату» нечем.
+     */
+    fun paymentView(userId: String, paymentId: String): PaymentStatusResponse = transaction {
+        val payment = Payments.selectAll()
+            .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+
+        PaymentStatusResponse(
+            paymentId = paymentId,
+            status = payment[Payments.status],
+            order = payment[Payments.orderId]?.let { order(it) },
+            amount = payment[Payments.amount],
+            currency = payment[Payments.currency],
+            provider = payment[Payments.provider],
+        )
     }
 
     fun orders(userId: String): List<Order> = transaction {
@@ -328,6 +658,7 @@ class OrderService(private val config: Config) {
 
         releaseBag(existing[Orders.listingId])
         Payments.update({ Payments.orderId eq orderId }) { it[status] = PaymentStatus.REFUNDED }
+        audit.record(PaymentEvent.REFUNDED, orderId, "отмена заказа покупателем")
 
         order(orderId)!!
     }
@@ -433,8 +764,6 @@ class OrderService(private val config: Config) {
         }
     }
 
-    private fun kaspiDeeplink(paymentId: String, amount: Int): String =
-        "https://kaspi.kz/pay/sarqyt?order=$paymentId&amount=$amount"
 }
 
 internal fun ResultRow.toOrder(): Order = Order(

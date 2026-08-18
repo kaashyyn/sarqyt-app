@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,12 +87,36 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val paymentSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val citySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showNotifications by remember { mutableStateOf(false) }
+    val notificationsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // Show detail when listing selected
     LaunchedEffect(uiState.selectedListing) {
         if (uiState.selectedListing != null) {
             showDetailSheet = true
             showPaymentSheet = false
+        }
+    }
+
+    // Оплата подтвердилась — закрываем шторку и уводим к заказу с кодом
+    // выдачи. Раньше это делалось сразу по нажатию «Оплатить», то есть
+    // до того, как деньги дошли.
+    LaunchedEffect(uiState.orderPlacedEvent) {
+        if (uiState.orderPlacedEvent != null) {
+            showPaymentSheet = false
+            currentTab = Tab.ORDERS
+            viewModel.consumeOrderPlaced()
+        }
+    }
+
+    // Оплата по ссылке: QR-платёж открывается в Kaspi, дальше человек
+    // платит сам, а мы ждём подтверждения. Шторку при этом не закрываем —
+    // в неё возвращаются из Kaspi, и на ней видно, что оплата ещё идёт.
+    val uriHandler = LocalUriHandler.current
+    LaunchedEffect(uiState.checkoutUrlEvent) {
+        uiState.checkoutUrlEvent?.let { url ->
+            runCatching { uriHandler.openUri(url) }
+            viewModel.checkoutUrlOpened()
         }
     }
 
@@ -138,7 +163,9 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 connectionStatus = uiState.connectionStatus,
                 selectedCity = uiState.selectedCity,
                 user = uiState.user,
+                unreadCount = uiState.activeOrderCount,
                 onCityClick = { showCitySheet = true },
+                onNotificationsClick = { showNotifications = true },
                 onProfileClick = { showProfile = true }
             )
         },
@@ -171,6 +198,19 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         }
     }
 
+    if (showNotifications) {
+        NotificationsBottomSheet(
+            orders = uiState.orders,
+            notificationsEnabled = uiState.notificationsEnabled,
+            sheetState = notificationsSheetState,
+            onDismiss = { showNotifications = false },
+            onOpenOrders = {
+                showNotifications = false
+                currentTab = Tab.ORDERS
+            }
+        )
+    }
+
     // Detail bottom sheet
     if (showDetailSheet && uiState.selectedListing != null) {
         DetailBottomSheet(
@@ -195,16 +235,21 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             // Признак приходит с сервера: он решает, симулировать ли оплату,
             // а не клиент по наличию ссылки в своей сборке.
             demoMode = uiState.paymentsSimulated,
+            pendingInvoice = uiState.pendingInvoice,
             sheetState = paymentSheetState,
             onPay = {
                 // Резерв бокса, платёж и создание заказа целиком на сервере:
                 // заказ появляется только после подтверждённой оплаты.
+                //
+                // Шторка здесь больше не закрывается: в ручном режиме
+                // счёт выставляет человек, и закрыть экран сразу значило бы
+                // спрятать номер, на который придёт счёт. Закроется сама,
+                // когда сервер подтвердит оплату (orderPlacedEvent).
                 viewModel.placeOrder(uiState.selectedListing!!.id)
-                showPaymentSheet = false
-                currentTab = Tab.ORDERS
             },
             onDismiss = {
                 showPaymentSheet = false
+                viewModel.dismissPendingInvoice()
                 viewModel.selectListing(null)
             }
         )
@@ -229,7 +274,10 @@ private fun SarqytTopBar(
     connectionStatus: ConnectionStatus,
     selectedCity: City,
     user: UserProfile,
+    /** Сколько заказов ждут человека: точка на колокольчике — про них. */
+    unreadCount: Int,
     onCityClick: () -> Unit,
+    onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
@@ -247,24 +295,23 @@ private fun SarqytTopBar(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-        shadowElevation = 1.dp
+        // Приподнятая подложка шапки — аналог `--sq-bg-elev` с сайта.
+        // Полупрозрачный surface поверх тёмного фона давал грязный
+        // серый, а не отделённую панель.
+        color = if (isDark) DarkBackgroundElevated else SlateCard,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text(
-                    "Sarqyt App",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 24.sp,
-                    color = SarqytGreenDark
-                )
+                SarqytWordmark(fontSize = 25, subtitle = false)
+                Spacer(Modifier.height(2.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -284,18 +331,53 @@ private fun SarqytTopBar(
                     Text(statusLabel, color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
             }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                    // Своя подложка, а не прозрачность: на #0E1A16 полупрозрачный
+                    // outline давал грязное пятно вместо круглой кнопки.
+                    .background(if (isDark) DarkSurfaceAlt else SlateBackground)
+                    .clickable(onClick = onNotificationsClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.NotificationsNone,
+                    contentDescription = if (unreadCount > 0) {
+                        "Уведомления, ждут заказов: $unreadCount"
+                    } else {
+                        "Уведомления"
+                    },
+                    tint = if (isDark) DarkTextMuted else SlateTextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+                if (unreadCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 9.dp, end = 9.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(sarqytAccent())
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) DarkSurfaceAlt else SlateBackground)
                     .clickable(onClick = onProfileClick),
                 contentAlignment = Alignment.Center
             ) {
                 if (user.firstName.isNotBlank()) {
                     Text(
                         user.firstName.take(1).uppercase(),
-                        color = SarqytGreenDark,
+                        color = if (isDark) SarqytGreenBright else SarqytGreenDark,
                         fontWeight = FontWeight.Black,
                         fontSize = 16.sp
                     )
@@ -307,6 +389,7 @@ private fun SarqytTopBar(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            }
             }
         }
     }
@@ -324,8 +407,11 @@ private fun SarqytBottomNav(
     orderCount: Int,
     onTabSelect: (Tab) -> Unit
 ) {
+    val isDark = LocalDarkTheme.current
     NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
+        // Та же приподнятая подложка, что и у шапки: панель должна читаться
+        // как отдельный слой над лентой, а не как её продолжение.
+        containerColor = if (isDark) DarkBackgroundElevated else SlateCard,
         tonalElevation = 0.dp,
         modifier = Modifier.navigationBarsPadding()
     ) {
@@ -353,11 +439,14 @@ private fun SarqytBottomNav(
                     Text(tab.label, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = SarqytGreenDark,
-                    selectedTextColor = SarqytGreenDark,
-                    unselectedIconColor = SlateTextMuted,
-                    unselectedTextColor = SlateTextMuted,
-                    indicatorColor = SarqytGreenExtraLight
+                    // Мятная плашка со светлой темы на ночном фоне светилась
+                    // белым пятном. В тёмной теме подложка — приподнятая
+                    // поверхность, а сам акцент светлее брендового.
+                    selectedIconColor = if (isDark) SarqytGreenBright else SarqytGreenDark,
+                    selectedTextColor = if (isDark) SarqytGreenBright else SarqytGreenDark,
+                    unselectedIconColor = if (isDark) DarkTextMuted else SlateTextMuted,
+                    unselectedTextColor = if (isDark) DarkTextMuted else SlateTextMuted,
+                    indicatorColor = if (isDark) DarkSurfaceAlt else SarqytGreenExtraLight
                 )
             )
         }

@@ -13,24 +13,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.BakeryDining
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.LunchDining
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.theme.*
@@ -61,16 +58,16 @@ fun AuthScreen(
     onChangePhone: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
-    val bg = if (isDark) DarkBackground else SlateCard
+    // Фон и карточка — те же, что на витрине: экран входа не должен
+    // выглядеть чужим по отношению к остальному приложению.
+    val bg = if (isDark) DarkBackground else SlateBackground
+    val card = if (isDark) DarkCard else SlateCard
     val onBg = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val border = if (isDark) DarkBorder else SlateBorder
     val inputBg = if (isDark) DarkBackground else SlateBackground
-    val tabTrackBg = if (isDark) DarkCard else Color(0xFFF1F5F9)
-    val tabActiveBg = if (isDark) DarkBorder else SlateCard
-    // Тёмная кнопка из прототипа (slate-900); в тёмной теме — брендовый зелёный
-    val ctaBg = if (isDark) SarqytGreen else Color(0xFF0F172A)
+    val circleBg = if (isDark) DarkSurfaceAlt else SlateBackground
 
     var email by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -93,38 +90,64 @@ fun AuthScreen(
             .verticalScroll(rememberScrollState())
     ) {
         // ── Градиентный хедер с маркетинговыми плашками ──
-        Column(
+        // Скруглён снизу и перекрывается карточкой формы — тот же приём,
+        // что у эко-карточки на витрине.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
                 .background(
-                    Brush.linearGradient(listOf(SarqytGreen, SarqytGreenDarker))
+                    Brush.linearGradient(
+                        colors = listOf(SarqytGreen, SarqytGreenDarker),
+                        start = Offset(0f, 0f),
+                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+                    )
                 )
-                .statusBarsPadding()
-                .padding(horizontal = 32.dp)
-                .padding(top = 40.dp, bottom = 40.dp)
         ) {
-            Text(
-                "Sarqyt App.",
-                fontWeight = FontWeight.Black,
-                fontSize = 36.sp,
-                color = Color.White
+            Icon(
+                Icons.Default.Eco,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.08f),
+                modifier = Modifier
+                    .size(160.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(x = 40.dp, y = 8.dp)
             )
-            Text(
-                "Спасай еду · Береги планету",
-                color = SarqytGreenLight,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(Modifier.height(28.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DiscountChip(Icons.Default.BakeryDining, "Выпечка", "−70%", Modifier.weight(1f))
-                DiscountChip(Icons.Default.LunchDining, "Фастфуд", "−68%", Modifier.weight(1f))
-                DiscountChip(Icons.Default.Restaurant, "Кафе", "−65%", Modifier.weight(1f))
+            Column(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 36.dp, bottom = 44.dp)
+            ) {
+                // Тот же локап, что и в шапке приложения и на сайте,
+                // вместо набранного вручную «Sarqyt App.».
+                SarqytWordmark(fontSize = 32, subtitle = false, onBrand = true)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Спасай еду · Береги планету",
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DiscountChip(Icons.Default.BakeryDining, "Выпечка", "−70%", Modifier.weight(1f))
+                    DiscountChip(Icons.Default.LunchDining, "Фастфуд", "−68%", Modifier.weight(1f))
+                    DiscountChip(Icons.Default.Restaurant, "Кафе", "−65%", Modifier.weight(1f))
+                }
             }
         }
 
-        // ── Форма ──
-        Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp)) {
+        // ── Форма в карточке, наезжающей на хедер ──
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .offset(y = (-24).dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(card)
+                .border(1.dp, border, RoundedCornerShape(24.dp))
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+        ) {
 
             if (!codeSent) {
                 // ── Шаг 1: адрес почты ──
@@ -150,6 +173,14 @@ fun AuthScreen(
                     // автоподстановка, и человек их не видит.
                     onValueChange = { input -> email = input.filterNot(Char::isWhitespace).take(200) },
                     placeholder = { Text("you@example.com", color = subtle) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.MailOutline,
+                            contentDescription = null,
+                            tint = if (email.isEmpty()) subtle else SarqytGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     shape = RoundedCornerShape(16.dp),
@@ -157,36 +188,14 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
-                Button(
-                    onClick = { if (emailOk) onRequestCode(email) },
+                BrandButton(
+                    text = "Получить код",
                     enabled = !isLoading && emailOk,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ctaBg,
-                        contentColor = Color.White,
-                        disabledContainerColor = ctaBg.copy(alpha = 0.5f),
-                        disabledContentColor = Color.White.copy(alpha = 0.7f)
-                    )
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.5.dp
-                        )
-                    } else {
-                        Text("Получить код", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                    isLoading = isLoading,
+                    onClick = { if (emailOk) onRequestCode(email) }
+                )
             } else {
                 // ── Шаг 2: код из письма ──
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,7 +203,7 @@ fun AuthScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(tabTrackBg)
+                            .background(circleBg)
                             .clickable(onClick = onChangePhone),
                         contentAlignment = Alignment.Center
                     ) {
@@ -244,48 +253,26 @@ fun AuthScreen(
                     ) {
                         Text(
                             "Локальный режим: код никуда не отправляется. Ваш код — $devCode",
-                            color = if (isDark) SarqytGreen else SarqytGreenDark,
+                            color = sarqytAccent(),
                             fontSize = 12.5.sp,
                             lineHeight = 17.sp
                         )
                     }
                 }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
-                Button(
-                    onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) },
+                BrandButton(
+                    text = "Войти",
                     enabled = !isLoading && code.length == CODE_LENGTH,
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ctaBg,
-                        contentColor = Color.White,
-                        disabledContainerColor = ctaBg.copy(alpha = 0.5f),
-                        disabledContentColor = Color.White.copy(alpha = 0.7f)
-                    )
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.5.dp
-                        )
-                    } else {
-                        Text("Войти", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                    isLoading = isLoading,
+                    onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) }
+                )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "Отправить код повторно",
-                    color = SarqytGreenDark,
+                    color = sarqytAccent(),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -296,24 +283,85 @@ fun AuthScreen(
                         .padding(12.dp)
                 )
             }
-
-            Spacer(Modifier.height(20.dp))
-
-            Text(
-                "Продолжая, вы соглашаетесь с Условиями использования и Политикой конфиденциальности",
-                color = subtle,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-            )
-
-            Spacer(Modifier.navigationBarsPadding().height(8.dp))
         }
+
+        // Дисклеймер — вне карточки, на фоне экрана: это сноска, а не часть формы.
+        Text(
+            "Продолжая, вы соглашаетесь с Условиями использования и Политикой конфиденциальности",
+            color = subtle,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
+        )
+
+        Spacer(Modifier.navigationBarsPadding().height(24.dp))
     }
 }
 
 // ── Вспомогательные компоненты ──
+
+/**
+ * Главная кнопка экрана: брендовый зелёный градиент, как у акцентных
+ * поверхностей витрины. Прототип рисовал её тёмной (slate-900) — в живом
+ * приложении такой кнопки нет больше нигде.
+ *
+ * Выключенная кнопка — тот же градиент с прозрачностью: серая заливка
+ * читалась как «сломано», а не как «заполни поле».
+ */
+@Composable
+private fun BrandButton(
+    text: String,
+    enabled: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit
+) {
+    // На тёмной карточке полупрозрачный зелёный гаснет сильнее, чем на белой,
+    // поэтому выключенное состояние там держим заметнее.
+    val alpha = if (enabled) 1f else if (LocalDarkTheme.current) 0.55f else 0.35f
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        SarqytGreen.copy(alpha = alpha),
+                        SarqytGreenDark.copy(alpha = alpha)
+                    )
+                )
+            )
+            .clickable(enabled = enabled && !isLoading, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = Color(0xFF04140F),
+                strokeWidth = 2.5.dp
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text,
+                    // Тот же почти-чёрный, что и на кнопках сайта: белый на
+                    // зелёном не проходит по контрасту.
+                    color = Color(0xFF04140F).copy(alpha = if (enabled) 1f else 0.75f),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = Color(0xFF04140F).copy(alpha = if (enabled) 1f else 0.75f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun DiscountChip(icon: ImageVector, label: String, discount: String, modifier: Modifier = Modifier) {
@@ -358,35 +406,3 @@ private fun authFieldColors(container: Color, border: Color, text: Color) =
         unfocusedTextColor = text,
         cursorColor = SarqytGreen
     )
-
-
-/** Форматирует 10 цифр как «700 000 00 00» (см. formatPhone в прототипе). */
-private val PhoneVisualTransformation = VisualTransformation { text ->
-    val digits = text.text
-    val formatted = buildString {
-        digits.forEachIndexed { i, c ->
-            if (i == 3 || i == 6 || i == 8) append(' ')
-            append(c)
-        }
-    }
-    androidx.compose.ui.text.input.TransformedText(
-        androidx.compose.ui.text.AnnotatedString(formatted),
-        object : androidx.compose.ui.text.input.OffsetMapping {
-            override fun originalToTransformed(offset: Int) =
-                offset + when {
-                    offset > 8 -> 3
-                    offset > 6 -> 2
-                    offset > 3 -> 1
-                    else -> 0
-                }
-
-            override fun transformedToOriginal(offset: Int) =
-                offset - when {
-                    offset > 10 -> 3
-                    offset > 7 -> 2
-                    offset > 3 -> 1
-                    else -> 0
-                }
-        }
-    )
-}

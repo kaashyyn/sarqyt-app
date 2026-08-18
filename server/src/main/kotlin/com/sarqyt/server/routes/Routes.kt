@@ -19,7 +19,9 @@ import com.sarqyt.api.PartnerAuthResponse
 import com.sarqyt.api.PartnerCodeRequest
 import com.sarqyt.api.PartnerCodeResponse
 import com.sarqyt.api.PartnerVerifyRequest
+import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentIntent
+import com.sarqyt.api.PaymentProvider as PaymentProviderId
 import com.sarqyt.api.PaymentStatusResponse
 import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
@@ -31,6 +33,10 @@ import com.sarqyt.model.Category
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
 import com.sarqyt.server.monitor.Monitoring
+import io.ktor.http.HttpHeaders
+import kotlinx.serialization.SerializationException
+import com.sarqyt.server.service.PaymentEvent
+import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.MerchantService
@@ -171,6 +177,20 @@ fun Route.catalogRoutes(catalog: CatalogService) {
 // ── Заказы и оплата ──────────────────────────────────────────
 
 fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring) {
+    val audit = PaymentAudit(monitor.security)
+
+    /**
+     * Лимит на вебхук — по IP отправителя.
+     *
+     * Потолок высокий намеренно: провайдер обязан повторять доставку, пока
+     * не получит 200, и в час пик это десятки уведомлений в минуту с одного
+     * адреса. Смысл лимита не в них, а в том, чтобы перебор по эндпоинту
+     * (чужие идентификаторы платежей, подбор подписи) упирался в стену.
+     */
+    val webhookByIp = monitor.register(
+        RateLimiter(300, Duration.ofMinutes(10), "Слишком много уведомлений, попробуйте позже"),
+    )
+
 
     // Лимит по субъекту токена, а не по IP: за одним мобильным NAT сидит
     // полгорода. За токеном тоже не «доверенный»: токен выдаётся любому,
@@ -193,11 +213,24 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
             val body = call.receive<CreateOrderRequest>()
             val userId = subject()
             orderByUser.check(userId)
-            val intent = orders.initPayment(userId, body.listingId.toLong())
+            // Ключ повтора приходит от клиента и живёт в пределах его же
+            // платежей: подставить чужой ключ бессмысленно — поиск идёт
+            // вместе с userId.
+            val idempotencyKey = call.request.headers[IDEMPOTENCY_HEADER]?.trim()?.take(80)
+            val intent = orders.initPayment(userId, body.listingId.toLong(), idempotencyKey)
 
             if (config.paymentsSimulated) {
                 val order = orders.confirmPayment(intent.paymentId, kaspiId = "sim-${intent.paymentId}")
-                call.respond(PaymentStatusResponse(intent.paymentId, com.sarqyt.api.PaymentStatus.SUCCESS, order))
+                call.respond(
+                    PaymentStatusResponse(
+                        paymentId = intent.paymentId,
+                        status = com.sarqyt.api.PaymentStatus.SUCCESS,
+                        order = order,
+                        amount = intent.amount,
+                        currency = intent.currency,
+                        provider = intent.provider,
+                    ),
+                )
             } else {
                 call.respond(HttpStatusCode.Accepted, intent)
             }
@@ -223,8 +256,8 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
 
         get(Api.Payments.status("{id}")) {
             val id = call.parameters["id"].orEmpty()
-            val (status, order) = orders.paymentStatus(subject(), id)
-            call.respond(PaymentStatusResponse(id, status, order))
+            val view = orders.paymentView(subject(), id)
+            call.respond(view)
         }
     }
 
@@ -248,15 +281,34 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
             throw ApiException(500, ErrorCode.INTERNAL, "Вебхук не сконфигурирован")
         }
 
+        // Тело вебхука — несколько сотен байт. Всё, что больше, читать
+        // незачем: распакованный мегабайтный JSON тут только съедает память.
+        webhookByIp.check(call.clientIp())
+
+        val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declared != null && declared > MAX_WEBHOOK_BODY) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "тело больше $MAX_WEBHOOK_BODY байт", call.clientIp())
+            throw ApiException(413, ErrorCode.VALIDATION, "Слишком большое тело вебхука")
+        }
+
         val raw = call.receiveText()
+        if (raw.length > MAX_WEBHOOK_BODY) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "тело больше $MAX_WEBHOOK_BODY байт", call.clientIp())
+            throw ApiException(413, ErrorCode.VALIDATION, "Слишком большое тело вебхука")
+        }
+        audit.record(PaymentEvent.WEBHOOK_RECEIVED, "?", "получено ${raw.length} байт", call.clientIp())
 
         // Метка времени в подписи. Без неё пара «тело + подпись» валидна
         // вечно: перехваченный однажды вебхук повторяется в любой момент,
         // и повтор FAILED гасит чужой платёж, заново начатый пользователем.
         val timestamp = call.request.headers[WEBHOOK_TIMESTAMP_HEADER]?.trim()?.toLongOrNull()
-            ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Нет метки времени вебхука")
+            ?: run {
+                audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "нет метки времени", call.clientIp())
+                throw ApiException(401, ErrorCode.UNAUTHORIZED, "Нет метки времени вебхука")
+            }
         val age = Duration.between(Instant.ofEpochSecond(timestamp), Instant.now()).abs()
         if (age > WEBHOOK_MAX_SKEW) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "метка времени вне окна", call.clientIp())
             throw ApiException(401, ErrorCode.UNAUTHORIZED, "Метка времени вебхука вне допустимого окна")
         }
 
@@ -265,19 +317,138 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
         val expected = hmacSha256(config.kaspiWebhookSecret, "$timestamp.$raw")
         val provided = call.request.headers["X-Kaspi-Signature"]?.trim()?.lowercase()
         if (!constantTimeEquals(provided, expected)) {
+            // В журнал не попадают ни ожидаемая подпись, ни присланная:
+            // первая — производная от секрета, вторая помогает подбирать.
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "неверная подпись", call.clientIp())
             throw ApiException(401, ErrorCode.UNAUTHORIZED, "Некорректная подпись вебхука")
         }
 
-        val body = webhookJson.decodeFromString<KaspiWebhook>(raw)
+        // Разбор после проверки подписи: неподписанному телу нечего делать
+        // даже в парсере. Кривой JSON от подписавшего — это 400, а не 500.
+        val body = try {
+            webhookJson.decodeFromString<KaspiWebhook>(raw)
+        } catch (e: SerializationException) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "нечитаемое тело", call.clientIp())
+            throw ApiException(400, ErrorCode.VALIDATION, "Некорректное тело вебхука")
+        }
+        audit.record(PaymentEvent.VERIFIED, body.paymentId, "подпись верна, статус ${body.status}", call.clientIp())
+
         when (body.status.uppercase()) {
-            "SUCCESS" -> orders.confirmPayment(body.paymentId, body.kaspiPaymentId, body.amount)
+            "SUCCESS", "SUCCEEDED", "PAID" -> orders.confirmPayment(
+                paymentId = body.paymentId,
+                kaspiId = body.kaspiPaymentId,
+                paidAmount = body.amount,
+                paidCurrency = body.currency,
+            )
             else -> orders.failPayment(body.paymentId)
+        }
+        call.respond(OkResponse())
+    }
+
+    /**
+     * Вебхук I-Pay: QR-оплата закрылась тем или иным исходом.
+     *
+     * Отличий от вебхука Kaspi два, и оба принципиальные.
+     *
+     * Первое: **метки времени в подписи нет** — схему диктует шлюз, и он
+     * подписывает голое тело. Значит, пара «тело + подпись» валидна
+     * вечно, и защита от повтора здесь одна — идемпотентность: повторный
+     * `payment.success` возвращает уже созданный заказ, а повторный
+     * `payment.failed` по закрытому платежу не делает ничего. Шлюз при
+     * этом повторяет доставку сам (до трёх раз), так что дубли — норма,
+     * а не признак атаки.
+     *
+     * Второе: **шлюз не знает нашего идентификатора платежа**. У QR нет
+     * поля, куда его вписать, поэтому он присылает свой номер операции,
+     * а мы ищем по нему свой платёж. Номер сохраняется при создании
+     * ссылки — до того, как её увидит покупатель.
+     */
+    post(Api.Payments.IPAY_WEBHOOK) {
+        if (!config.ipayEnabled) {
+            // Не 500: адрес просто не работает в этой конфигурации, и
+            // отвечать на него ошибкой сервера значит звать разбираться.
+            throw ApiException(404, ErrorCode.PAYMENT_FAILED, "QR-оплата не включена")
+        }
+        if (config.ipayWebhookSecret.isBlank()) {
+            throw ApiException(500, ErrorCode.INTERNAL, "Вебхук не сконфигурирован")
+        }
+        webhookByIp.check(call.clientIp())
+
+        val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declared != null && declared > MAX_WEBHOOK_BODY) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "тело больше $MAX_WEBHOOK_BODY байт", call.clientIp())
+            throw ApiException(413, ErrorCode.VALIDATION, "Слишком большое тело вебхука")
+        }
+        val raw = call.receiveText()
+        if (raw.length > MAX_WEBHOOK_BODY) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "тело больше $MAX_WEBHOOK_BODY байт", call.clientIp())
+            throw ApiException(413, ErrorCode.VALIDATION, "Слишком большое тело вебхука")
+        }
+        audit.record(PaymentEvent.WEBHOOK_RECEIVED, "?", "I-Pay, получено ${raw.length} байт", call.clientIp())
+
+        // Подпись — HMAC-SHA256 от сырого тела с префиксом «sha256=».
+        // Сравнивается всё значение целиком вместе с префиксом: иначе
+        // подпись, присланная без него, проходила бы наравне с честной.
+        val expected = "sha256=" + hmacSha256(config.ipayWebhookSecret, raw)
+        val provided = call.request.headers[IPAY_SIGNATURE_HEADER]?.trim()?.lowercase()
+        if (!constantTimeEquals(provided, expected)) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "неверная подпись I-Pay", call.clientIp())
+            throw ApiException(401, ErrorCode.UNAUTHORIZED, "Некорректная подпись вебхука")
+        }
+
+        val body = try {
+            webhookJson.decodeFromString<IPayWebhook>(raw)
+        } catch (e: SerializationException) {
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, "?", "нечитаемое тело I-Pay", call.clientIp())
+            throw ApiException(400, ErrorCode.VALIDATION, "Некорректное тело вебхука")
+        }
+
+        val paymentId = orders.paymentIdByProviderRef(PaymentProviderId.IPAY, body.paymentId)
+            ?: run {
+                // Подпись верна, а платежа нет. Это не атака, а расхождение:
+                // операция могла быть создана не нами (тот же проект шлюза
+                // используют и вручную). Отвечаем 200, иначе шлюз будет
+                // ретраить её до упора.
+                audit.record(
+                    PaymentEvent.DUPLICATE_EVENT,
+                    "?",
+                    "операция ${body.paymentId} не наша — пропущена",
+                    call.clientIp(),
+                )
+                call.respond(OkResponse())
+                return@post
+            }
+
+        audit.record(PaymentEvent.VERIFIED, paymentId, "I-Pay: ${body.event}", call.clientIp())
+
+        when (body.event) {
+            IPAY_EVENT_SUCCESS -> orders.confirmPayment(
+                paymentId = paymentId,
+                kaspiId = body.paymentId,
+                paidAmount = body.amount,
+                // Шлюз валюту не присылает, и присылать ему нечего:
+                // Integration API работает только в тенге. Подставляем её
+                // явно, чтобы сверка валют не выключалась молча.
+                paidCurrency = KZT,
+            )
+            // payment.failed и payment.expired — оба означают, что денег
+            // не будет и бокс пора вернуть на витрину.
+            else -> orders.failPayment(paymentId)
         }
         call.respond(OkResponse())
     }
 }
 
 private val webhookJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * Заголовок ключа идемпотентности при создании заказа. Имя стандартное —
+ * такое же, как у Stripe и прочих: клиентам не приходится его выяснять.
+ */
+private const val IDEMPOTENCY_HEADER = "Idempotency-Key"
+
+/** Потолок тела вебхука: реальные уведомления — сотни байт. */
+private const val MAX_WEBHOOK_BODY = 8 * 1024
 
 /** Заголовок с меткой времени. Точное имя согласуется с Kaspi при подключении. */
 private const val WEBHOOK_TIMESTAMP_HEADER = "X-Kaspi-Timestamp"
@@ -288,6 +459,29 @@ private val WEBHOOK_MAX_SKEW: Duration = Duration.ofMinutes(5)
 /** Общий ключ лимитера входа по коду заведения: один счётчик на все адреса. */
 private const val MERCHANT_LOGIN_KEY = "merchant-login"
 
+/** Заголовок подписи I-Pay: значение вида «sha256=<hex>». */
+private const val IPAY_SIGNATURE_HEADER = "X-Webhook-Signature"
+
+/** Событие успешной оплаты в вебхуке I-Pay. */
+private const val IPAY_EVENT_SUCCESS = "payment.success"
+
+/**
+ * Тело вебхука I-Pay.
+ *
+ * [paymentId] — номер операции **шлюза**, а не наш: по нему мы находим
+ * свой платёж. Остальные поля уведомления (`type`, `status`, `receiptUrl`,
+ * `orderNumber`, `timestamp`) здесь не описаны намеренно — решение
+ * принимается по событию и сумме, а лишние поля в модели создают
+ * впечатление, что на них кто-то опирается.
+ */
+@kotlinx.serialization.Serializable
+data class IPayWebhook(
+    val event: String,
+    val paymentId: String,
+    /** Сумма от шлюза, ₸. Сверяется с суммой заказа. */
+    val amount: Int? = null,
+)
+
 @kotlinx.serialization.Serializable
 data class KaspiWebhook(
     val paymentId: String,
@@ -295,6 +489,11 @@ data class KaspiWebhook(
     val kaspiPaymentId: String? = null,
     /** Сумма от провайдера. Сверяется с суммой заказа. */
     val amount: Int? = null,
+    /**
+     * Валюта от провайдера. Сверяется с валютой платежа: без этого
+     * «1550» в любой валюте закрывает заказ на 1550 ₸.
+     */
+    val currency: String? = null,
 )
 
 // ── Вход партнёра по телефону ────────────────────────────────

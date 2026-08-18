@@ -38,7 +38,7 @@ fun DetailBottomSheet(
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val border = if (isDark) DarkBorder else SlateBorder
-    val inputBg = if (isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val inputBg = if (isDark) DarkSurfaceAlt else SlateBackground
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -111,7 +111,15 @@ fun DetailBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(Icons.Default.Star, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
-                    Text("4.8", color = if (isDark) SarqytGreen else SarqytGreenDark, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    // Рейтинг приходит с сервера (Merchants.rating) и уже
+                    // рисуется так на сайте. Здесь стоял литерал «4.8»:
+                    // у заведения с оценкой 4.4 приложение показывало 4.8.
+                    Text(
+                        listing.rating.formatOneDecimal(),
+                        color = sarqytAccent(),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -219,7 +227,7 @@ fun DetailBottomSheet(
                         ) {
                             Text(
                                 text = "${listing.price.formatTenge()} ₸",
-                                color = SarqytGreenDark,
+                                color = sarqytAccent(),
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -241,9 +249,9 @@ fun DetailBottomSheet(
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDark) SarqytGreen else SlateText,
-                        contentColor = Color.White,
-                        disabledContainerColor = if (isDark) SarqytGreenDarker else SlateText.copy(alpha = 0.4f)
+                        containerColor = if (isDark) SarqytGreenBright else SarqytGreen,
+                        contentColor = Color(0xFF04140F),
+                        disabledContainerColor = if (isDark) SarqytGreenDarker else SarqytGreen.copy(alpha = 0.4f)
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp)
                 ) {

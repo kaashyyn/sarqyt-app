@@ -35,6 +35,25 @@ services:
       DATABASE_PASSWORD: ${DB_PASSWORD:?нужен DB_PASSWORD в .env}
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
+      # Боевая интеграция Kaspi. Со включённым KASPI_ENABLED сервер
+      # откажется стартовать без остальных четырёх значений — см. Config.validate.
+      KASPI_ENABLED: ${KASPI_ENABLED:-false}
+      KASPI_API_URL: ${KASPI_API_URL:-}
+      KASPI_MERCHANT_ID: ${KASPI_MERCHANT_ID:-}
+      KASPI_CLIENT_ID: ${KASPI_CLIENT_ID:-}
+      KASPI_CLIENT_SECRET: ${KASPI_CLIENT_SECRET:-}
+      # QR-оплата Kaspi через шлюз I-Pay — основной приём денег.
+      # Требует PAYMENTS_MANUAL=true как запасной путь — см. Config.validate.
+      IPAY_ENABLED: ${IPAY_ENABLED:-false}
+      IPAY_API_KEY: ${IPAY_API_KEY:-}
+      IPAY_CASHIER_ID: ${IPAY_CASHIER_ID:-}
+      IPAY_WEBHOOK_SECRET: ${IPAY_WEBHOOK_SECRET:-}
+      IPAY_API_URL: ${IPAY_API_URL:-https://api.ipayment.kz/int/v1}
+      # Сверка оплат с заказами Магазина на Kaspi.kz (не эквайринг):
+      # оплаченный там заказ закрывает наш платёж без кнопки в админке.
+      KASPI_SHOP_ENABLED: ${KASPI_SHOP_ENABLED:-false}
+      KASPI_SHOP_TOKEN: ${KASPI_SHOP_TOKEN:-}
+      KASPI_SHOP_API_URL: ${KASPI_SHOP_API_URL:-https://kaspi.kz/shop/api/v2}
       SMS_SIMULATED: ${SMS_SIMULATED:?задай явно в .env}
       # Боевой канал доставки кода входа: письмо через Resend. Задан —
       # SMS_SIMULATED перестаёт что-либо значить.

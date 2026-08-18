@@ -3,6 +3,7 @@ package com.sarqyt.web.net
 import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminPaths
+import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.AdminLoginRequest
 import com.sarqyt.api.AdminMerchantsResponse
 import com.sarqyt.api.AdminOrdersResponse
@@ -355,6 +356,27 @@ class WebApi(
 
     suspend fun adminCancelOrder(orderId: String) {
         checked(client.patch(url(admin.cancelOrder(orderId))) { auth() })
+    }
+
+    /**
+     * Оплаты, ждущие подтверждения.
+     *
+     * Нужны в ручном режиме: счёт выставляют из Kaspi Pay руками, и о том,
+     * что деньги пришли, серверу сообщает человек. Эндпоинты были с самого
+     * появления режима, а экрана в панели не было — подтверждать
+     * приходилось запросом из терминала.
+     */
+    suspend fun adminPendingPayments(): PendingPaymentsResponse =
+        checked(client.get(url(admin.payments)) { auth() }).body()
+
+    /** «Деньги пришли»: платёж закрывается, у покупателя появляется заказ. */
+    suspend fun adminConfirmPayment(paymentId: String) {
+        checked(client.post(url(admin.confirmPayment(paymentId))) { auth() })
+    }
+
+    /** «Не дождались»: бокс возвращается на витрину. */
+    suspend fun adminCancelPayment(paymentId: String) {
+        checked(client.post(url(admin.cancelPayment(paymentId))) { auth() })
     }
 
     suspend fun adminMerchants(): AdminMerchantsResponse =

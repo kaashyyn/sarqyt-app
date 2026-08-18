@@ -43,6 +43,22 @@ services:
       TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
       JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-secret-change-me}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
+      # Локально боевой Kaspi выключен: без договора его включить нечем.
+      KASPI_ENABLED: ${KASPI_ENABLED:-false}
+      KASPI_API_URL: ${KASPI_API_URL:-}
+      KASPI_MERCHANT_ID: ${KASPI_MERCHANT_ID:-}
+      KASPI_CLIENT_ID: ${KASPI_CLIENT_ID:-}
+      KASPI_CLIENT_SECRET: ${KASPI_CLIENT_SECRET:-}
+      # Сверка оплат с заказами Магазина на Kaspi.kz (не эквайринг):
+      # оплаченный там заказ закрывает наш платёж без кнопки в админке.
+      IPAY_ENABLED: ${IPAY_ENABLED:-false}
+      IPAY_API_KEY: ${IPAY_API_KEY:-}
+      IPAY_CASHIER_ID: ${IPAY_CASHIER_ID:-}
+      IPAY_WEBHOOK_SECRET: ${IPAY_WEBHOOK_SECRET:-}
+      IPAY_API_URL: ${IPAY_API_URL:-https://api.ipayment.kz/int/v1}
+      KASPI_SHOP_ENABLED: ${KASPI_SHOP_ENABLED:-false}
+      KASPI_SHOP_TOKEN: ${KASPI_SHOP_TOKEN:-}
+      KASPI_SHOP_API_URL: ${KASPI_SHOP_API_URL:-https://kaspi.kz/shop/api/v2}
       SEED_ON_START: ${SEED_ON_START:-false}
       CORS_HOSTS: ${CORS_HOSTS:-}
       # Админ-панель по секретному адресу /<ADMIN_PATH>. Пусто — панели нет.
