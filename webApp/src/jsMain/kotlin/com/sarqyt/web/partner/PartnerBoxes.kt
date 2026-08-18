@@ -253,10 +253,10 @@ private fun BoxForm(store: PartnerStore, editing: Listing? = null, onDone: () ->
     var date by remember(key) { mutableStateOf(todayIso()) }
     var description by remember(key) { mutableStateOf(editing?.description.orEmpty()) }
     var title by remember(key) { mutableStateOf(editing?.title.orEmpty()) }
-    // При правке пусто означает «фото не трогаем»: своё фото позиции от
-    // фото заведения на клиенте не отличить — в карточке они приходят
-    // одним полем, — и подставить сюда imageUrl значило бы намертво
-    // приклеить фасад кафе к блюду.
+    // При правке пусто означает «фото не трогаем»: своё фото позиции или
+    // бокса от фото заведения на клиенте не отличить — в карточке они
+    // приходят одним полем, — и подставить сюда imageUrl значило бы
+    // намертво приклеить фасад кафе к содержимому.
     var photoUrl by remember(key) { mutableStateOf("") }
 
     val isItem = kind == ListingKind.ITEM
@@ -339,48 +339,63 @@ private fun BoxForm(store: PartnerStore, editing: Listing? = null, onDone: () ->
             }
         }
 
-        if (isItem) {
-            Div({ style { property("margin-top", "20px") } }) {
-                Div({ classes(PS.label) }) { Text(t("Название позиции", "Позиция атауы", "Item name")) }
-                Input(InputType.Text) {
-                    classes(PS.field)
-                    attr(
-                        "placeholder",
-                        t("Например: круассан с миндалём", "Мысалы: бадаммен круассан", "For example: almond croissant"),
-                    )
-                    attr("maxlength", "120")
-                    value(title)
-                    onInput { title = it.value }
-                }
+        if (isItem) Div({ style { property("margin-top", "20px") } }) {
+            Div({ classes(PS.label) }) { Text(t("Название позиции", "Позиция атауы", "Item name")) }
+            Input(InputType.Text) {
+                classes(PS.field)
+                attr(
+                    "placeholder",
+                    t("Например: круассан с миндалём", "Мысалы: бадаммен круассан", "For example: almond croissant"),
+                )
+                attr("maxlength", "120")
+                value(title)
+                onInput { title = it.value }
+            }
+        }
+
+        // Фото есть у обоих видов, а не только у позиции. У бокса оно
+        // сначала считалось лишним — внутри же сюрприз, — но карточка
+        // без него показывает фасад кафе, и в ленте десяток боксов
+        // выглядит одинаковыми серыми дверями. Снимок вчерашнего набора
+        // на столе продаёт бокс лучше вывески, и это единственное, чем
+        // заведение может отличить свой бокс от соседнего.
+        Div({ style { property("margin-top", "20px") } }) {
+            Div({ classes(PS.label) }) {
+                Text(
+                    if (isItem) t("Фото (необязательно)", "Фото (міндетті емес)", "Photo (optional)")
+                    else t("Фото бокса (необязательно)", "Бокс фотосы (міндетті емес)", "Box photo (optional)"),
+                )
             }
 
-            Div({ style { property("margin-top", "20px") } }) {
-                Div({ classes(PS.label) }) {
-                    Text(t("Фото (необязательно)", "Фото (міндетті емес)", "Photo (optional)"))
-                }
+            PhotoPicker(store, photoUrl) { photoUrl = it }
 
-                PhotoPicker(store, photoUrl) { photoUrl = it }
-
-                // Поле со ссылкой осталось: у сетевых заведений фотографии
-                // блюд уже лежат на своём сайте, и заставлять их скачивать
-                // картинку на телефон, чтобы загрузить обратно, незачем.
-                Input(InputType.Text) {
-                    classes(PS.field)
-                    style { property("margin-top", "12px") }
-                    attr("placeholder", t("или вставьте ссылку: https://…", "немесе сілтеме қойыңыз: https://…", "or paste a link: https://…"))
-                    attr("maxlength", "500")
-                    value(photoUrl)
-                    onInput { photoUrl = it.value }
-                }
-                P({ classes(PS.sub) }) {
-                    Text(
+            // Поле со ссылкой осталось: у сетевых заведений фотографии
+            // блюд уже лежат на своём сайте, и заставлять их скачивать
+            // картинку на телефон, чтобы загрузить обратно, незачем.
+            Input(InputType.Text) {
+                classes(PS.field)
+                style { property("margin-top", "12px") }
+                attr("placeholder", t("или вставьте ссылку: https://…", "немесе сілтеме қойыңыз: https://…", "or paste a link: https://…"))
+                attr("maxlength", "500")
+                value(photoUrl)
+                onInput { photoUrl = it.value }
+            }
+            P({ classes(PS.sub) }) {
+                Text(
+                    if (isItem) {
                         t(
                             "Без фото в карточке будет фото заведения",
                             "Фотосыз карточкада мекеменің фотосы тұрады",
                             "Without a photo the card shows the venue photo",
-                        ),
-                    )
-                }
+                        )
+                    } else {
+                        t(
+                            "Снимок вчерашнего набора подойдёт: гость смотрит на него, а не на вывеску. Без фото в карточке будет фото заведения.",
+                            "Кешегі жиынтықтың суреті де жарайды: қонақ маңдайшаға емес, соған қарайды. Фотосыз карточкада мекеменің фотосы тұрады.",
+                            "A shot of yesterday’s bundle will do: the guest looks at it, not at your sign. Without a photo the card shows the venue photo.",
+                        )
+                    },
+                )
             }
         }
 
