@@ -290,6 +290,16 @@ object Nav {
     val onOrders: Boolean get() = path.trimEnd('/').endsWith("/orders")
 
     /**
+     * Текстовая страница из подвала: «О проекте», «Тарифы» и остальные.
+     *
+     * Узнаётся по последнему сегменту, как и всё в этом роутере. Слаг
+     * сверяется со списком [Page]: неизвестный адрес должен показывать
+     * витрину, а не пустую страницу без объяснений.
+     */
+    val page: Page?
+        get() = Page.bySlug(path.trimEnd('/').substringAfterLast('/'))
+
+    /**
      * Токен из QR заведения: адрес `/q/<токен>`, напечатанный на наклейке
      * у кассы. Короткий сегмент намеренно — его набирают руками, когда
      * камера не читает код.
@@ -310,6 +320,8 @@ object Nav {
     fun goOrders() = go("$base/orders")
 
     fun goHome() = go(WebConfig.BASE_PATH)
+
+    fun goPage(page: Page) = go("$base/${page.slug}")
 
     private fun go(target: String) {
         if (window.location.pathname == target) return
@@ -340,6 +352,7 @@ private fun Storefront() {
         document.title = when {
             Nav.onCart -> t("Корзина · Sarqyt App", "Себет · Sarqyt App", "Cart · Sarqyt App")
             Nav.onOrders -> t("Мои заказы · Sarqyt App", "Менің тапсырыстарым · Sarqyt App", "My orders · Sarqyt App")
+            Nav.page != null -> Nav.page!!.title()
             else -> t(
                 "Sarqyt App — спаси еду рядом с тобой",
                 "Sarqyt App — жаныңдағы тағамды құтқар",
@@ -358,6 +371,7 @@ private fun Storefront() {
             Header(state)
 
             val pickupToken = Nav.pickupToken
+            val page = Nav.page
 
             if (pickupToken != null) {
                 PickupPage(
@@ -370,6 +384,11 @@ private fun Storefront() {
                 CartPage(state.cart, state.account) { Nav.goHome() }
             } else if (Nav.onOrders) {
                 OrdersPage(state.account, onBack = { Nav.goHome() }, onLogin = { state.account.openLogin() })
+            } else if (page != null) {
+                // Текстовые страницы идут с тем же подвалом, что и витрина:
+                // из «О проекте» чаще всего уходят по соседней ссылке.
+                InfoPage(page) { Nav.goHome() }
+                Footer()
             } else {
                 Main({ classes(S.shell); style { property("padding-top", "34px") } }) {
                     LoadErrorBanner(state)

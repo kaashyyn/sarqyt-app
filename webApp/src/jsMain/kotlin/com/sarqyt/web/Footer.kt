@@ -12,7 +12,18 @@ import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 import org.jetbrains.compose.web.dom.Ul
 
-private data class FooterColumn(val title: String, val links: List<Pair<String, String>>)
+/**
+ * Ссылка подвала.
+ *
+ * [page] заполнен у внутренних страниц: по ним уходим без перезагрузки,
+ * а `href` остаётся настоящим — по нему работает «открыть в новой
+ * вкладке» и его видит поисковик.
+ */
+private data class FooterLink(val label: String, val href: String, val page: Page? = null)
+
+private fun link(label: String, page: Page) = FooterLink(label, WebConfig.BASE_PATH + page.slug, page)
+
+private data class FooterColumn(val title: String, val links: List<FooterLink>)
 
 /**
  * Подвал собирается на текущем языке при каждой отрисовке, а не один раз
@@ -23,19 +34,23 @@ private fun footerColumns(): List<FooterColumn> = listOf(
     FooterColumn(
         "Sarqyt App",
         listOf(
-            t("О проекте", "Жоба туралы", "About") to "#",
-            t("Как это работает", "Қалай жұмыс істейді", "How it works") to "#",
-            t("Карьера", "Мансап", "Careers") to "#",
-            t("Блог", "Блог", "Blog") to "#",
+            link(t("О проекте", "Жоба туралы", "About"), Page.ABOUT),
+            link(t("Как это работает", "Қалай жұмыс істейді", "How it works"), Page.HOW),
+            link(t("Карьера", "Мансап", "Careers"), Page.CAREERS),
+            link(t("Блог", "Блог", "Blog"), Page.BLOG),
         ),
     ),
     FooterColumn(
         t("Партнёрам", "Серіктестерге", "For partners"),
         listOf(
-            t("Стать партнёром", "Серіктес болу", "Become a partner") to "#",
-            t("Кабинет заведения", "Мекеме кабинеті", "Venue dashboard") to "#",
-            t("Тарифы", "Тарифтер", "Pricing") to "#",
-            t("Поддержка", "Қолдау", "Support") to "support",
+            // Партнёрский раздел уже есть — обе ссылки ведут туда, а не на
+            // копию формы внутри витрины. `#login` открывает сразу вход:
+            // кассир, который жмёт «Кабинет заведения», подключаться не
+            // собирается, он уже подключён.
+            FooterLink(t("Стать партнёром", "Серіктес болу", "Become a partner"), partnerUrl()),
+            FooterLink(t("Кабинет заведения", "Мекеме кабинеті", "Venue dashboard"), partnerUrl("#login")),
+            link(t("Тарифы", "Тарифтер", "Pricing"), Page.PRICING),
+            FooterLink(t("Поддержка", "Қолдау", "Support"), WebConfig.BASE_PATH + "support"),
         ),
     ),
     FooterColumn(
@@ -45,13 +60,13 @@ private fun footerColumns(): List<FooterColumn> = listOf(
             // отдельный файл, а не переключение внутри одной. Английской
             // версии нет: документы юридические, и переводить их «примерно»
             // нельзя — англоязычному читателю отдаём русскую.
-            t("Политика конфиденциальности", "Құпиялылық саясаты", "Privacy policy") to legalPage("privacy"),
+            FooterLink(t("Политика конфиденциальности", "Құпиялылық саясаты", "Privacy policy"), legalPage("privacy")),
             // Условия и есть публичная оферта — это один документ, и вторая
             // ссылка на него только заставляла бы искать разницу.
-            t("Условия использования", "Пайдалану шарттары", "Terms of use") to legalPage("terms"),
-            t("Удаление аккаунта", "Аккаунтты жою", "Delete account") to "delete-account",
+            FooterLink(t("Условия использования", "Пайдалану шарттары", "Terms of use"), legalPage("terms")),
+            FooterLink(t("Удаление аккаунта", "Аккаунтты жою", "Delete account"), WebConfig.BASE_PATH + "delete-account"),
             // Пока не заведены ящики на домене — контакт ведёт на рабочую почту.
-            "karaulsyngys89@gmail.com" to "mailto:karaulsyngys89@gmail.com",
+            FooterLink("karaulsyngys89@gmail.com", "mailto:karaulsyngys89@gmail.com"),
         ),
     ),
 )
@@ -85,8 +100,18 @@ fun Footer() {
                     Div {
                         H4({ classes(S.footerH) }) { Text(column.title) }
                         Ul({ classes(S.footerList) }) {
-                            column.links.forEach { (label, href) ->
-                                Li { A(href, { classes(S.footerLink) }) { Text(label) } }
+                            column.links.forEach { item ->
+                                Li {
+                                    A(item.href, {
+                                        classes(S.footerLink)
+                                        item.page?.let { target ->
+                                            onClick { event ->
+                                                event.preventDefault()
+                                                Nav.goPage(target)
+                                            }
+                                        }
+                                    }) { Text(item.label) }
+                                }
                             }
                         }
                     }

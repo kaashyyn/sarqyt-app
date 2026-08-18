@@ -2,6 +2,7 @@ package com.sarqyt.web
 
 import com.sarqyt.web.i18n.L
 import com.sarqyt.web.i18n.Lang
+import kotlinx.browser.window
 
 /**
  * Адрес правовой страницы на текущем языке.
@@ -14,3 +15,21 @@ import com.sarqyt.web.i18n.Lang
  */
 fun legalPage(name: String): String =
     WebConfig.BASE_PATH + if (L.current == Lang.KZ) "$name-kk" else name
+
+/**
+ * Адрес партнёрской части.
+ *
+ * Канонический адрес — поддомен partner.sarqytapp.com: заведение и
+ * покупатель ищут разное, и владелец кафе не должен пробираться к форме
+ * через каталог боксов. Путь /partner на витрине тоже рабочий и остаётся
+ * им — он раздан партнёрам в переписке и напечатан на памятках у касс, —
+ * но ссылки с витрины ведут на поддомен, чтобы не плодить два адреса
+ * одной страницы.
+ *
+ * Абсолютной ссылку делаем только на боевом домене. С localhost и с
+ * GitHub Pages «Стать партнёром» уводило бы на прод, и проверить правку
+ * в партнёрской части было бы негде.
+ */
+fun partnerUrl(hash: String = ""): String =
+    if (window.location.hostname.endsWith("sarqytapp.com")) "https://partner.sarqytapp.com/$hash"
+    else WebConfig.BASE_PATH + "partner" + hash
