@@ -4,6 +4,7 @@ import com.sarqyt.api.Api
 import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CitiesResponse
 import com.sarqyt.api.CreateListingRequest
+import com.sarqyt.api.UpdateListingRequest
 import com.sarqyt.api.CreateOrderRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
@@ -689,6 +690,31 @@ fun Route.merchantRoutes(
                     from = body.from,
                     to = body.to,
                     kind = body.kind,
+                    title = body.title,
+                    photoUrl = body.photoUrl,
+                ),
+            )
+        }
+
+        /**
+         * Правка позиции. PATCH, а не PUT: тело описывает новое состояние
+         * тех полей, которые заведение вправе менять, а вид и день
+         * публикации остаются прежними.
+         */
+        patch(Api.Merchant.LISTINGS + "/{id}") {
+            val id = call.parameters["id"]?.toLongOrNull()
+                ?: throw ApiException(400, ErrorCode.VALIDATION, "Некорректный идентификатор")
+            val body = call.receive<UpdateListingRequest>()
+            call.respond(
+                merchants.updateListing(
+                    merchantId = subject(),
+                    listingId = id,
+                    description = body.description,
+                    price = body.price,
+                    oldPrice = body.oldPrice,
+                    bags = body.bags,
+                    from = body.from,
+                    to = body.to,
                     title = body.title,
                     photoUrl = body.photoUrl,
                 ),

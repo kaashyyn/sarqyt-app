@@ -1,6 +1,7 @@
 package com.sarqyt.web.partner
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,6 +11,8 @@ import com.sarqyt.model.ListingKind
 import com.sarqyt.web.i18n.count
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.tenge
+import kotlinx.browser.document
+import kotlinx.browser.window
 import org.jetbrains.compose.web.attributes.InputType
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
@@ -66,6 +69,15 @@ private val WINDOWS = listOf(
  */
 @Composable
 fun BoxesScreen(store: PartnerStore) {
+    // Какую позицию правим. Форма одна: и публикация, и правка идут
+    // в одном месте экрана, чтобы не искать глазами, где что открылось.
+    var editing by remember { mutableStateOf<Listing?>(null) }
+
+    // Список перечитывается с сервера, и правимая строка приезжает новым
+    // объектом. Держим её по идентификатору, иначе после сохранения форма
+    // осталась бы со старыми числами.
+    val edited = editing?.let { current -> store.listings.find { it.id == current.id } }
+
     Section {
         H1({ classes(PS.h1) }) { Text(t("Боксы", "Бокстар", "Boxes")) }
         P({ classes(PS.sub) }) {
@@ -78,7 +90,38 @@ fun BoxesScreen(store: PartnerStore) {
             )
         }
 
-        Div({ classes(PS.sectionGap) }) { NewBoxForm(store) }
+        /*
+         * Прокрутка к форме — эффектом, а не прямо в обработчике нажатия.
+         *
+         * В обработчике она случалась до перерисовки: форма меняет высоту
+         * (при правке из неё уходят вид и день), страница после этого
+         * съезжала, и вместо формы человек оказывался ниже списка.
+         * Эффект срабатывает после того, как новая разметка уже на месте.
+         */
+        LaunchedEffect(edited?.id) {
+            if (edited == null) return@LaunchedEffect
+            val anchor = document.getElementById(FORM_ANCHOR) ?: return@LaunchedEffect
+            /*
+             * Прокрутка окна вручную, а не `scrollIntoView()`.
+             *
+             * У формы есть предок с `overflow: hidden` — для браузера это
+             * контейнер прокрутки, и `scrollIntoView` пытается прокрутить
+             * именно его. Прокрутиться тот не может, а до окна вызов уже
+             * не доходит: страница просто оставалась на списке.
+             *
+             * Вычитаем высоту липкой шапки, иначе заголовок формы уезжает
+             * под неё наполовину.
+             */
+            val top = anchor.getBoundingClientRect().top + window.scrollY - HEADER_OFFSET
+            window.scrollTo(0.0, top.coerceAtLeast(0.0))
+        }
+
+        Div({
+            classes(PS.sectionGap)
+            attr("id", FORM_ANCHOR)
+        }) {
+            BoxForm(store, editing = edited) { editing = null }
+        }
 
         Div({ classes(PS.sectionGap) }) {
             H2({ classes(PS.h2) }) { Text(t("Опубликованные", "Жарияланғандар", "Published")) }
@@ -99,7 +142,17 @@ fun BoxesScreen(store: PartnerStore) {
                         )
                     }
                 } else {
-                    active.forEach { ListingRow(store, it) }
+                    active.forEach { listing ->
+                        ListingRow(
+                            store = store,
+                            l = listing,
+                            editing = edited?.id == listing.id,
+                            // Форма выше списка, и к ней прокручивает эффект
+                            // выше: без этого нажатие «Изменить» на десятой
+                            // строке выглядит так, будто ничего не произошло.
+                            onEdit = { editing = listing },
+                        )
+                    }
                 }
             }
         }
@@ -169,25 +222,44 @@ private fun PhotoPicker(store: PartnerStore, photoUrl: String, onPicked: (String
     }
 }
 
+/**
+ * Форма товара: и публикация, и правка уже выставленного.
+ *
+ * Одна форма на два случая, а не две похожие: поля, проверки и подсчёт
+ * скидки у них общие, и разъехались бы они на первой же правке — как
+ * это уже случилось со старой ценой, которую форма публикации считала
+ * сама.
+ *
+ * @param editing что правим; null — публикуем новое
+ * @param onDone правка закончилась (сохранили или отменили)
+ */
 @Composable
-private fun NewBoxForm(store: PartnerStore) {
-    var kind by remember { mutableStateOf(ListingKind.SURPRISE_BOX) }
+private fun BoxForm(store: PartnerStore, editing: Listing? = null, onDone: () -> Unit = {}) {
+    // Ключ remember — идентификатор правимой позиции: без него нажатие
+    // «Изменить» на второй строке показывало бы поля от первой.
+    val key = editing?.id
+    var kind by remember(key) { mutableStateOf(editing?.kind ?: ListingKind.SURPRISE_BOX) }
     // Число и его текст в поле — разные состояния, и это не дубль.
     // Пока человек стирает «1200», чтобы набрать «950», поле проходит
     // через пустую строку и через «9»: если держать только число,
     // на первом же символе подставится ноль поверх набранного.
-    var price by remember { mutableStateOf(1200) }
-    var priceText by remember { mutableStateOf("1200") }
-    var bags by remember { mutableStateOf(4) }
-    var bagsText by remember { mutableStateOf("4") }
-    var from by remember { mutableStateOf(WINDOWS[2].from) }
-    var to by remember { mutableStateOf(WINDOWS[2].to) }
-    var date by remember { mutableStateOf(todayIso()) }
-    var description by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var photoUrl by remember { mutableStateOf("") }
+    var price by remember(key) { mutableStateOf(editing?.price ?: 1200) }
+    var priceText by remember(key) { mutableStateOf((editing?.price ?: 1200).toString()) }
+    var bags by remember(key) { mutableStateOf(editing?.bagsTotal ?: 4) }
+    var bagsText by remember(key) { mutableStateOf((editing?.bagsTotal ?: 4).toString()) }
+    var from by remember(key) { mutableStateOf(editing?.let { windowOf(it).first } ?: WINDOWS[2].from) }
+    var to by remember(key) { mutableStateOf(editing?.let { windowOf(it).second } ?: WINDOWS[2].to) }
+    var date by remember(key) { mutableStateOf(todayIso()) }
+    var description by remember(key) { mutableStateOf(editing?.description.orEmpty()) }
+    var title by remember(key) { mutableStateOf(editing?.title.orEmpty()) }
+    // При правке пусто означает «фото не трогаем»: своё фото позиции от
+    // фото заведения на клиенте не отличить — в карточке они приходят
+    // одним полем, — и подставить сюда imageUrl значило бы намертво
+    // приклеить фасад кафе к блюду.
+    var photoUrl by remember(key) { mutableStateOf("") }
 
     val isItem = kind == ListingKind.ITEM
+    val isEdit = editing != null
 
     /*
      * Обычная цена — та, по которой это продаётся без скидки.
@@ -202,7 +274,7 @@ private fun NewBoxForm(store: PartnerStore) {
      * большинство оставило бы как есть, и мы вернулись бы к выдумке,
      * только руками партнёра.
      */
-    var oldPriceText by remember { mutableStateOf("") }
+    var oldPriceText by remember(key) { mutableStateOf(editing?.oldPrice?.toString() ?: "") }
     val oldPrice = oldPriceText.toIntOrNull() ?: 0
 
     // Скидка считается ровно так же, как её потом покажет карточка
@@ -220,27 +292,37 @@ private fun NewBoxForm(store: PartnerStore) {
     Div({ classes(PS.card) }) {
         H2({ classes(PS.h2) }) {
             Text(
-                if (isItem) t("Выставить позицию", "Позиция қою", "Publish an item")
-                else t("Выставить бокс", "Бокс қою", "Publish a box"),
+                when {
+                    isEdit && isItem -> t("Изменить позицию", "Позицияны өзгерту", "Edit the item")
+                    isEdit -> t("Изменить бокс", "Боксты өзгерту", "Edit the box")
+                    isItem -> t("Выставить позицию", "Позиция қою", "Publish an item")
+                    else -> t("Выставить бокс", "Бокс қою", "Publish a box")
+                },
             )
         }
         P({ classes(PS.sub) }) {
             Text(
-                if (isItem) {
-                    t(
+                when {
+                    isEdit -> t(
+                        "Изменения увидят все, кто ещё не оформил заказ. Уже оплаченные заказы останутся с прежней ценой.",
+                        "Өзгерістерді тапсырыс бермегендер көреді. Төленген тапсырыстар бұрынғы бағамен қалады.",
+                        "Changes apply to everyone who has not ordered yet. Paid orders keep the price they were paid at.",
+                    )
+                    isItem -> t(
                         "Конкретное блюдо: гость видит название и знает, за чем идёт",
                         "Нақты тағам: қонақ атауын көреді және не үшін келетінін біледі",
                         "A specific dish: the guest sees the name and knows what they are coming for",
                     )
-                } else {
-                    t("Три касания: цена, количество, окно выдачи", "Үш түрту: баға, саны, беру уақыты", "Three taps: price, quantity, pickup window")
+                    else -> t("Три касания: цена, количество, окно выдачи", "Үш түрту: баға, саны, беру уақыты", "Three taps: price, quantity, pickup window")
                 },
             )
         }
 
         // Тип решает всё остальное в форме, поэтому стоит первым:
         // выбрать его после цены и описания значит переписать их заново.
-        Div({ style { property("margin-top", "22px") } }) {
+        // При правке его не показываем: бокс, ставший позицией, — это
+        // другая карточка у тех, кто его уже оплатил.
+        if (!isEdit) Div({ style { property("margin-top", "22px") } }) {
             Div({ classes(PS.label) }) { Text(t("Что выставляем", "Нені қоямыз", "What are we publishing")) }
             Div({ classes(PS.chips) }) {
                 Button({
@@ -495,7 +577,10 @@ private fun NewBoxForm(store: PartnerStore) {
             }
         }
 
-        Div({ style { property("margin-top", "20px") } }) {
+        // День правке не поддаётся: перенести бокс на завтра значит
+        // перенести его и тем, кто уже заплатил, а сказать им об этом
+        // нечем. Ошиблись днём — снять и выставить заново.
+        if (!isEdit) Div({ style { property("margin-top", "20px") } }) {
             Div({ classes(PS.label) }) { Text(t("Когда", "Қашан", "When")) }
             Div({ classes(PS.chips) }) {
                 listOf(todayIso() to t("Сегодня", "Бүгін", "Today"), tomorrowIso() to t("Завтра", "Ертең", "Tomorrow")).forEach { (iso, title) ->
@@ -597,38 +682,104 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
             }
         }
 
-        Button({
-            classes(PS.btn, PS.btnPrimary)
-            style { property("margin-top", "18px"); property("height", "52px"); property("padding", "0 24px") }
-            if (!ready) attr("disabled", "")
-            onClick {
-                store.addListing(
-                    description = description.trim().ifBlank {
+        // Меньше уже разобранного выставить нельзя: остаток на витрине
+        // считается как «выставлено минус занято», и заниженное число
+        // увело бы его в минус — то есть отобрало бы оплаченный бокс.
+        val taken = editing?.let { it.bagsTotal - it.bagsLeft } ?: 0
+        if (isEdit && bags < taken) {
+            P({ classes(PS.sub); style { property("color", "#FB7185") } }) {
+                Text(
+                    t(
+                        "Уже разобрано: $taken. Меньше этого выставить нельзя.",
+                        "Қазірдің өзінде алынды: $taken. Одан азын қоюға болмайды.",
+                        "Already taken: $taken. You cannot publish fewer than that.",
+                    ),
+                )
+            }
+        }
+
+        Div({ classes(PS.formActions) }) {
+            Button({
+                classes(PS.btn, PS.btnPrimary)
+                style { property("height", "52px"); property("padding", "0 24px") }
+                if (!ready || (isEdit && bags < taken)) attr("disabled", "")
+                onClick {
+                    val text = description.trim().ifBlank {
                         if (isItem) title.trim()
                         else defaultDescription(store.merchant?.category?.name?.lowercase() ?: "")
-                    },
-                    price = price,
-                    oldPrice = oldPrice,
-                    bags = bags,
-                    date = date,
-                    from = from,
-                    to = to,
-                    kind = kind,
-                    title = title.trim(),
-                    photoUrl = photoUrl.trim(),
+                    }
+                    if (editing != null) {
+                        store.updateListing(
+                            listingId = editing.id,
+                            description = text,
+                            price = price,
+                            oldPrice = oldPrice,
+                            bags = bags,
+                            from = from,
+                            to = to,
+                            title = title.trim(),
+                            photoUrl = photoUrl.trim(),
+                            onDone = onDone,
+                        )
+                    } else {
+                        store.addListing(
+                            description = text,
+                            price = price,
+                            oldPrice = oldPrice,
+                            bags = bags,
+                            date = date,
+                            from = from,
+                            to = to,
+                            kind = kind,
+                            title = title.trim(),
+                            photoUrl = photoUrl.trim(),
+                        )
+                        description = ""
+                        title = ""
+                        photoUrl = ""
+                        oldPriceText = ""
+                    }
+                }
+            }) {
+                Text(
+                    if (isEdit) t("Сохранить", "Сақтау", "Save")
+                    else t("Опубликовать", "Жариялау", "Publish"),
                 )
-                description = ""
-                title = ""
-                photoUrl = ""
-                oldPriceText = ""
             }
-        }) { Text(t("Опубликовать", "Жариялау", "Publish")) }
+
+            if (isEdit) {
+                Button({
+                    classes(PS.btn, PS.btnGhost)
+                    style { property("height", "52px"); property("padding", "0 24px") }
+                    onClick { onDone() }
+                }) { Text(t("Отмена", "Болдырмау", "Cancel")) }
+            }
+        }
     }
 }
 
+/**
+ * Часы окна выдачи из уже выставленной позиции.
+ *
+ * Сервер отдаёт окно строкой для показа («19:00 – 21:00»), отдельных полей
+ * с временем в карточке нет. Разбираем её обратно, чтобы форма правки
+ * открывалась с теми часами, которые стоят сейчас, а не с пресетом.
+ */
+private fun windowOf(listing: Listing): Pair<String, String> {
+    val times = Regex("""\d{1,2}:\d{2}""").findAll(listing.pickupTime).map { it.value }.toList()
+    val from = times.getOrNull(0)?.padStart(5, '0') ?: WINDOWS[2].from
+    val to = times.getOrNull(1)?.padStart(5, '0') ?: WINDOWS[2].to
+    return from to to
+}
+
 @Composable
-private fun ListingRow(store: PartnerStore, l: Listing) {
-    Div({ classes(PS.row) }) {
+private fun ListingRow(
+    store: PartnerStore,
+    l: Listing,
+    editing: Boolean = false,
+    onEdit: () -> Unit = {},
+) {
+    Div({ if (editing) classes(PS.row, PS.rowEditing) else classes(PS.row) }) {
         Div({ classes(PS.grow) }) {
             // В своём кабинете название заведения бесполезно, поэтому
             // не headline: у позиции показываем её имя, у бокса — состав.
@@ -652,12 +803,31 @@ private fun ListingRow(store: PartnerStore, l: Listing) {
             )
         }
 
+        // «Изменить» стоит перед «Снять»: до сих пор исправить опечатку
+        // в цене можно было только снятием, а вместе с боксом с витрины
+        // пропадали и оплаченные на него заказы.
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            onClick { onEdit() }
+        }) {
+            Text(
+                if (editing) t("Правим…", "Өзгертудеміз…", "Editing…")
+                else t("Изменить", "Өзгерту", "Edit"),
+            )
+        }
+
         Button({
             classes(PS.btn, PS.btnGhost, PS.btnDanger)
             onClick { store.withdraw(l.id) }
         }) { Text(t("Снять", "Алып тастау", "Withdraw")) }
     }
 }
+
+/** Якорь формы: к ней прокручивает «Изменить» из списка. */
+private const val FORM_ANCHOR = "sq-box-form"
+
+/** Высота липкой шапки кабинета — на неё поднимается прокрутка к форме. */
+private const val HEADER_OFFSET = 88.0
 
 /** Подстановка, если партнёр не стал описывать содержимое. */
 private fun defaultDescription(category: String): String = when (category) {

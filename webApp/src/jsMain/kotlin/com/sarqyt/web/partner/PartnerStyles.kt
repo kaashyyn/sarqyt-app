@@ -88,6 +88,23 @@ object PS : StyleSheet() {
 
     // ── Навигация ────────────────────────────────────────────
 
+    /**
+     * Кнопки под формой. При правке их две — «Сохранить» и «Отмена», —
+     * и на телефоне они переносятся, а не сжимаются в нечитаемые.
+     */
+    val formActions by style {
+        property("display", "flex")
+        property("flex-wrap", "wrap")
+        property("gap", "10px")
+        property("margin-top", "18px")
+    }
+
+    /** Строка, которую сейчас правят: видно, какая из десяти открыта в форме. */
+    val rowEditing by style {
+        property("border-color", Tok.green500)
+        property("background", "rgba(16,185,129,.07)")
+    }
+
     val nav by style {
         property("display", "flex")
         property("gap", "8px")

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.sarqyt.web.ui.looksLikeEmail
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.CreateListingRequest
+import com.sarqyt.api.UpdateListingRequest
 import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
@@ -241,6 +242,54 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                         "$what жарияланды — ${humanDate(date)} күні $bags дана, $from–$to",
                         "$what published — $bags for ${humanDate(date)}, $from–$to",
                     )
+                    refresh(silent = true)
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /**
+     * Правка выставленной позиции.
+     *
+     * @param onDone вызывается только при успехе — форма закрывается,
+     *   а при ошибке остаётся заполненной: набранное заново набирать
+     *   не должен никто.
+     */
+    fun updateListing(
+        listingId: Int,
+        description: String,
+        price: Int,
+        oldPrice: Int,
+        bags: Int,
+        from: String,
+        to: String,
+        title: String = "",
+        photoUrl: String = "",
+        onDone: () -> Unit = {},
+    ) {
+        scope.launch {
+            runCatching {
+                api.updateListing(
+                    listingId,
+                    UpdateListingRequest(
+                        description = description,
+                        price = price,
+                        oldPrice = oldPrice,
+                        bags = bags,
+                        from = from,
+                        to = to,
+                        title = title,
+                        photoUrl = photoUrl,
+                    ),
+                )
+            }
+                .onSuccess {
+                    toast = t(
+                        "Изменения сохранены — $bags шт., $from–$to, ${price} ₸",
+                        "Өзгерістер сақталды — $bags дана, $from–$to, ${price} ₸",
+                        "Changes saved — $bags pcs, $from–$to, ${price} ₸",
+                    )
+                    onDone()
                     refresh(silent = true)
                 }
                 .onFailure { toast = it.userMessage() }

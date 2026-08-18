@@ -94,6 +94,21 @@ class OrderServiceTest {
         Listings.selectAll().where { Listings.id eq listingId }.first()[Listings.bagsLeft]
     }
 
+    /**
+     * Двигает окно выдачи на завтра.
+     *
+     * Нужно тестам правки: день берётся у самой позиции, а проверка
+     * «окно уже прошло» смотрит на часы. С окном на сегодня такой тест
+     * зеленел бы днём и падал бы в ночном прогоне.
+     */
+    private fun moveWindowToTomorrow() = transaction {
+        val start = Instant.now().plus(1, ChronoUnit.DAYS)
+        Listings.update({ Listings.id eq listingId }) {
+            it[pickupFrom] = start
+            it[pickupTo] = start.plus(2, ChronoUnit.HOURS)
+        }
+    }
+
     private fun buy(): com.sarqyt.model.Order {
         val intent = orders.initPayment(userId, listingId)
         return orders.confirmPayment(intent.paymentId, "kaspi-${intent.paymentId}")
@@ -124,6 +139,102 @@ class OrderServiceTest {
         orders.failPayment(intent.paymentId)
         assertEquals(2, bagsLeft())
         assertTrue(orders.orders(userId).isEmpty())
+    }
+
+    @Test
+    fun `правка позиции не отбирает уже оплаченные боксы`() {
+        moveWindowToTomorrow()
+        // Из двух боксов один куплен: свободным остаётся один.
+        buy()
+        assertEquals(1, bagsLeft())
+
+        // Заведение вспоминает, что боксов на самом деле три.
+        val updated = merchants.updateListing(
+            merchantId = shopId,
+            listingId = listingId,
+            description = "Бокс",
+            price = 1100,
+            oldPrice = 3000,
+            bags = 3,
+            from = "10:00",
+            to = "23:30",
+        )
+
+        assertEquals(3, updated.bagsTotal)
+        assertEquals(2, bagsLeft(), "проданный бокс остаётся проданным: свободных 3 − 1")
+        assertEquals(1100, updated.price)
+    }
+
+    @Test
+    fun `меньше уже разобранного выставить нельзя`() {
+        moveWindowToTomorrow()
+        buy()
+        buy()
+
+        val e = assertFailsWith<ApiException> {
+            merchants.updateListing(
+                merchantId = shopId,
+                listingId = listingId,
+                description = "Бокс",
+                price = 1000,
+                oldPrice = 3000,
+                bags = 1,
+                from = "10:00",
+                to = "23:30",
+            )
+        }
+        assertEquals(400, e.status)
+        assertEquals(0, bagsLeft(), "остаток не должен уйти в минус")
+    }
+
+    @Test
+    fun `чужую позицию править нельзя`() {
+        moveWindowToTomorrow()
+        transaction {
+            Merchants.insert {
+                it[id] = "merchant-3"
+                it[name] = "Соседнее заведение"
+                it[category] = Category.CAFE
+                it[city] = "almaty"
+                it[lat] = 43.2
+                it[lng] = 76.9
+                it[address] = "Абая, 2"
+                it[imageUrl] = "https://example.invalid/z.jpg"
+                it[loginCode] = "TEST-3"
+                it[createdAt] = Instant.now()
+            }
+        }
+        val e = assertFailsWith<ApiException> {
+            merchants.updateListing(
+                merchantId = "merchant-3",
+                listingId = listingId,
+                description = "Бокс",
+                price = 100,
+                oldPrice = 3000,
+                bags = 5,
+                from = "10:00",
+                to = "23:30",
+            )
+        }
+        assertEquals(404, e.status)
+    }
+
+    @Test
+    fun `правка не пропускает старую цену ниже новой`() {
+        moveWindowToTomorrow()
+        val e = assertFailsWith<ApiException> {
+            merchants.updateListing(
+                merchantId = shopId,
+                listingId = listingId,
+                description = "Бокс",
+                price = 2000,
+                oldPrice = 1500,
+                bags = 2,
+                from = "10:00",
+                to = "23:30",
+            )
+        }
+        assertEquals(400, e.status)
     }
 
     @Test

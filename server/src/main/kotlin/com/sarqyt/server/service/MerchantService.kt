@@ -144,6 +144,109 @@ class MerchantService(private val config: Config) {
      * Снятие бокса с публикации. Уже оплаченные заказы не трогаем —
      * их всё равно придётся выдать, иначе человек придёт к закрытой двери.
      */
+    /**
+     * Правка уже выставленной позиции.
+     *
+     * Нужна потому, что до сих пор ошибку можно было исправить только
+     * одним способом — снять бокс с витрины и выставить заново. Вместе
+     * с боксом при этом пропадали и оплаченные заказы на него: снятая
+     * позиция исчезает из кабинета, а гость приходит за ней к кассе.
+     *
+     * Дата выдачи не меняется намеренно. Перенести бокс на другой день
+     * значит перенести его и для тех, кто уже заплатил, а сказать им об
+     * этом нам пока нечем: пуш о переносе не отправляется. Ошиблись днём —
+     * это снять и выставить заново, пока никто не купил.
+     */
+    fun updateListing(
+        merchantId: String,
+        listingId: Long,
+        description: String,
+        price: Int,
+        oldPrice: Int,
+        bags: Int,
+        from: String,
+        to: String,
+        title: String = "",
+        photoUrl: String = "",
+    ): Listing = transaction {
+        val row = Listings.selectAll()
+            .where { (Listings.id eq listingId) and (Listings.merchantId eq merchantId) and (Listings.active eq true) }
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(404, ErrorCode.LISTING_NOT_FOUND, "Бокс не найден")
+
+        if (price <= 0 || oldPrice < price) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Цена должна быть больше нуля и меньше старой")
+        }
+        if (bags !in 1..99) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Количество — от 1 до 99")
+        }
+
+        val kind = row[Listings.kind]
+        val cleanTitle = title.trim().take(120)
+        if (kind == ListingKind.ITEM && cleanTitle.length < 2) {
+            throw ApiException(400, ErrorCode.VALIDATION, "У позиции должно быть название")
+        }
+
+        val cleanPhoto = photoUrl.trim().take(500)
+        if (cleanPhoto.isNotEmpty() && !cleanPhoto.startsWith("https://") && !cleanPhoto.startsWith("http://")) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
+        }
+
+        // День берём у самой позиции: меняются только часы внутри него.
+        val day = row[Listings.pickupFrom].atZone(KZ_ZONE).toLocalDate()
+        val start = runCatching { day.atTime(LocalTime.parse(from)).atZone(KZ_ZONE).toInstant() }
+            .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время начала окна некорректно") }
+        val end = runCatching { day.atTime(LocalTime.parse(to)).atZone(KZ_ZONE).toInstant() }
+            .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время конца окна некорректно") }
+
+        if (!end.isAfter(start)) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи должно заканчиваться позже начала")
+        }
+        if (end.isBefore(Instant.now())) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи уже прошло")
+        }
+
+        /*
+         * Проданное вычитается из нового количества, а не затирается им.
+         *
+         * bagsLeft — это остаток, и присвоить ему новое «сколько всего»
+         * значило бы вернуть на витрину боксы, за которые уже заплатили:
+         * из пяти выставленных три купили, заведение исправляет пятёрку
+         * на шестёрку — свободных должно стать четыре, а не шесть.
+         *
+         * Занятые оплатой боксы считаются проданными наравне с купленными:
+         * пока платёж жив, бокс закреплён за покупателем.
+         */
+        val taken = row[Listings.bagsTotal] - row[Listings.bagsLeft]
+        if (bags < taken) {
+            throw ApiException(
+                400,
+                ErrorCode.VALIDATION,
+                "Уже разобрано боксов: $taken. Меньше этого числа выставить нельзя.",
+            )
+        }
+
+        Listings.update({ Listings.id eq listingId }) {
+            it[Listings.title] = if (kind == ListingKind.ITEM) cleanTitle else ""
+            it[Listings.photoUrl] = cleanPhoto
+            it[Listings.description] = description.trim().take(500)
+            it[Listings.price] = price
+            it[Listings.oldPrice] = oldPrice
+            it[bagsTotal] = bags
+            it[bagsLeft] = bags - taken
+            it[pickupFrom] = start
+            it[pickupTo] = end
+        }
+
+        Listings
+            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+            .selectAll().where { Listings.id eq listingId }
+            .limit(1)
+            .map { it.toListing() }
+            .first()
+    }
+
     fun withdrawListing(merchantId: String, listingId: Long) = transaction {
         val updated = Listings.update({
             (Listings.id eq listingId) and (Listings.merchantId eq merchantId)

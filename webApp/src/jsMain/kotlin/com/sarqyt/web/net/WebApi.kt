@@ -29,6 +29,7 @@ import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.CitiesResponse
 import com.sarqyt.api.CityDto
 import com.sarqyt.api.CreateListingRequest
+import com.sarqyt.api.UpdateListingRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
@@ -305,6 +306,11 @@ class WebApi(
 
     suspend fun createListing(request: CreateListingRequest): Listing {
         val r = client.post(url(Api.Merchant.LISTINGS)) { jsonBody(request) }
+        return checked(r).body()
+    }
+
+    suspend fun updateListing(id: Int, request: UpdateListingRequest): Listing {
+        val r = client.patch(url(Api.Merchant.listing(id))) { jsonBody(request) }
         return checked(r).body()
     }
 

@@ -408,6 +408,27 @@ data class CreateListingRequest(
 )
 
 /**
+ * Правка выставленной позиции.
+ *
+ * Даты здесь нет: у живой позиции меняются часы внутри её дня, а перенос
+ * на другой день — это снять и выставить заново (см. MerchantService.updateListing).
+ * Вида (бокс или позиция) тоже нет: он задаётся при публикации и определяет,
+ * как карточка называется у гостя.
+ */
+@Serializable
+data class UpdateListingRequest(
+    val description: String,
+    val price: Int,
+    val oldPrice: Int,
+    val bags: Int,
+    /** HH:mm. */
+    val from: String,
+    val to: String,
+    val title: String = "",
+    val photoUrl: String = ""
+)
+
+/**
  * QR заведения для выдачи. Гость сканирует его любой камерой и попадает
  * на [url], где подтверждает получение — своего сканера в приложении не
  * нужно, а код остаётся запасным путём.
