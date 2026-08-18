@@ -89,6 +89,29 @@ fun PayoutsScreen(store: PartnerStore) {
             )
         }
 
+        // Без номера Kaspi перевод сделать некуда, а сумма при этом растёт:
+        // на экране выплат это выглядит как «деньги есть, но не приходят».
+        // Пусть причина стоит рядом с суммой, а не находится случайно.
+        if (store.merchant?.payoutPhone.isNullOrBlank()) {
+            Div({ classes(PS.card, PS.sectionGap) }) {
+                H2({ classes(PS.h2) }) {
+                    Text(t("Переводить некуда", "Аударатын жер жоқ", "Nowhere to send it"))
+                }
+                P({ classes(PS.sub) }) {
+                    Text(
+                        t(
+                            "Укажите номер Kaspi во вкладке «Профиль» — заработанное копится, но без номера " +
+                                "вечерний перевод не уйдёт.",
+                            "«Профиль» бөлімінде Kaspi нөмірін көрсетіңіз — табыс жиналып жатыр, бірақ нөмірсіз " +
+                                "кешкі аударым жіберілмейді.",
+                            "Add your Kaspi number on the Profile tab — your earnings are piling up, but without " +
+                                "a number the evening transfer cannot go out.",
+                        ),
+                    )
+                }
+            }
+        }
+
         Div({ classes(PS.sectionGap, PS.stats) }) {
             // Первым — то, ради чего экран открывают вечером: сколько
             // придёт сегодня. Итог за всё время стоит дальше: он красивее,

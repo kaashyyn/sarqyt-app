@@ -31,6 +31,7 @@ import com.sarqyt.api.CitiesResponse
 import com.sarqyt.api.CityDto
 import com.sarqyt.api.CreateListingRequest
 import com.sarqyt.api.UpdateListingRequest
+import com.sarqyt.api.UpdateMerchantProfileRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
@@ -43,6 +44,7 @@ import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantLoginRequest
 import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
+import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantStateResponse
 import com.sarqyt.api.PartnerApplicationRequest
 import com.sarqyt.api.PartnerApplicationResponse
@@ -305,6 +307,12 @@ class WebApi(
 
     suspend fun merchantState(): MerchantStateResponse {
         val r = client.get(url(Api.Merchant.ME)) { auth() }
+        return checked(r).body()
+    }
+
+    /** Правка карточки заведения самим заведением. */
+    suspend fun updateMerchantProfile(request: UpdateMerchantProfileRequest): MerchantDto {
+        val r = client.patch(url(Api.Merchant.PROFILE)) { jsonBody(request) }
         return checked(r).body()
     }
 

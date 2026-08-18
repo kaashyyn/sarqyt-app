@@ -22,7 +22,7 @@ import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 
 private enum class Tab {
-    TODAY, BOXES, ORDERS, PAYOUTS;
+    TODAY, BOXES, ORDERS, PAYOUTS, PROFILE;
 
     val title: String
         get() = when (this) {
@@ -30,6 +30,7 @@ private enum class Tab {
             BOXES -> t("Боксы", "Бокстар", "Boxes")
             ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
             PAYOUTS -> t("Выплаты", "Төлемдер", "Payouts")
+            PROFILE -> t("Профиль", "Профиль", "Profile")
         }
 }
 
@@ -121,6 +122,13 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                             val waiting = store.waitingPickup.size
                             if (waiting > 0) Span({ classes(PS.navCount) }) { Text(waiting.toString()) }
                         }
+                        // Незаполненный номер Kaspi — единственное, из-за
+                        // чего заработанное не доходит до заведения. Метка
+                        // висит в навигации, потому что на экран профиля
+                        // сами по себе не заходят.
+                        if (t == Tab.PROFILE && store.merchant?.payoutPhone.isNullOrBlank()) {
+                            Span({ classes(PS.navCount) }) { Text("!") }
+                        }
                     }
                 }
             }
@@ -130,6 +138,7 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                 Tab.BOXES -> BoxesScreen(store)
                 Tab.ORDERS -> OrdersScreen(store)
                 Tab.PAYOUTS -> PayoutsScreen(store)
+                Tab.PROFILE -> ProfileScreen(store)
             }
         }
 

@@ -28,6 +28,7 @@ import com.sarqyt.api.PhotoUploadResponse
 import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
+import com.sarqyt.api.UpdateMerchantProfileRequest
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
 import com.sarqyt.api.VerifyRequest
@@ -41,6 +42,7 @@ import com.sarqyt.server.service.PaymentEvent
 import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
+import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.MediaService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
@@ -589,6 +591,7 @@ fun Route.merchantRoutes(
     auth: AuthService,
     monitor: Monitoring,
     media: MediaService,
+    geocoder: Geocoder,
 ) {
 
     /**
@@ -736,6 +739,40 @@ fun Route.merchantRoutes(
         patch(Api.Merchant.ORDERS + "/{id}/no-show") {
             val id = call.parameters["id"].orEmpty()
             call.respond(merchants.markNoShow(subject(), id))
+        }
+
+        /**
+         * Заведение правит свою карточку само.
+         *
+         * Точку на карте пересчитываем здесь, а не в сервисе: геокодер
+         * ходит в сеть, а там транзакция. Считаем только когда адрес
+         * действительно изменился — Nominatim просят не дёргать зря,
+         * а сохранение профиля ради номера Kaspi адреса не касается.
+         *
+         * Промах геокодера не мешает сохранить: заведение с прежней точкой
+         * хуже, чем с новой, но заведение, которому не дали поменять
+         * название из-за незнакомого адреса, хуже обоих.
+         */
+        patch(Api.Merchant.PROFILE) {
+            val id = subject()
+            val body = call.receive<UpdateMerchantProfileRequest>()
+            val current = merchants.merchant(id)
+                ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
+
+            val moved = body.address.trim() != current.address.trim()
+            val place = if (moved) runCatching { geocoder.find(current.city, body.address) }.getOrNull() else null
+
+            call.respond(
+                merchants.updateProfile(
+                    merchantId = id,
+                    name = body.name,
+                    address = body.address,
+                    imageUrl = body.imageUrl,
+                    payoutPhone = body.payoutPhone,
+                    lat = place?.lat,
+                    lng = place?.lng,
+                ),
+            )
         }
 
         get(Api.Merchant.PAYOUTS) {

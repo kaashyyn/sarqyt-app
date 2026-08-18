@@ -387,6 +387,66 @@ class MerchantService(private val config: Config) {
     }
 
     /**
+     * Правка карточки самим заведением.
+     *
+     * Раньше всё это заводилось один раз при одобрении заявки и менялось
+     * только через нас: заведение переезжало, меняло вывеску или номер
+     * Kaspi — и писало в поддержку, если вообще вспоминало. Витрина при
+     * этом продолжала звать людей по старому адресу.
+     *
+     * Координаты приходят готовыми: геокодер живёт в маршруте, потому что
+     * ходит в сеть, а здесь транзакция. Не нашлось — оставляем прежнюю
+     * точку: заведение без точки не находят вовсе, и это хуже, чем точка
+     * с прошлого адреса.
+     */
+    fun updateProfile(
+        merchantId: String,
+        name: String,
+        address: String,
+        imageUrl: String,
+        payoutPhone: String,
+        lat: Double? = null,
+        lng: Double? = null,
+    ): MerchantDto = transaction {
+        val cleanName = name.trim().take(150)
+        if (cleanName.length < 2) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Название заведения не может быть пустым")
+        }
+
+        val cleanAddress = address.trim().take(300)
+        if (cleanAddress.length < 4) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Укажите адрес: по нему покупатель идёт ногами")
+        }
+
+        // Ссылку проверяем по схеме, как и у фото позиции: в карточку она
+        // попадает как есть, и javascript: оттуда в вебе отработает ровно
+        // так, как выглядит.
+        val cleanPhoto = imageUrl.trim().take(500)
+        if (cleanPhoto.isNotEmpty() && !cleanPhoto.startsWith("https://") && !cleanPhoto.startsWith("http://")) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
+        }
+
+        // Номер приводится к одному виду здесь же: в панели перевод делают
+        // копированием этой строки, и «8 700…» рядом с «+7 700…» означает
+        // лишнюю секунду сомнения на каждом переводе.
+        val cleanPayout = payoutPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
+
+        val updated = Merchants.update({ Merchants.id eq merchantId }) {
+            it[Merchants.name] = cleanName
+            it[Merchants.address] = cleanAddress
+            it[Merchants.imageUrl] = cleanPhoto
+            it[Merchants.payoutPhone] = cleanPayout
+            if (lat != null && lng != null) {
+                it[Merchants.lat] = lat
+                it[Merchants.lng] = lng
+            }
+        }
+        if (updated == 0) throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
+
+        Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).first().toMerchantDto()
+    }
+
+    /**
      * Выплаты. Считаются по выданным боксам и неявкам: неявка для заведения
      * — такая же выручка, еда была собрана и списана.
      *
@@ -455,6 +515,9 @@ private fun ResultRow.toMerchantDto() = MerchantDto(
     city = this[Merchants.city],
     address = this[Merchants.address],
     serviceFee = this[Merchants.serviceFee],
+    imageUrl = this[Merchants.imageUrl],
+    payoutPhone = this[Merchants.payoutPhone].orEmpty(),
+    ownerEmail = this[Merchants.ownerEmail].orEmpty(),
 )
 
 private fun ResultRow.toMerchantOrder(): MerchantOrderDto {

@@ -356,7 +356,7 @@ fun Application.module(config: Config) {
         authRoutes(authService, orderService, monitor)
         catalogRoutes(catalogService)
         orderRoutes(orderService, config, monitor)
-        merchantRoutes(merchantService, authService, monitor, mediaService)
+        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder)
         mediaRoutes(config)
         partnerRoutes(partnerService, monitor)
         adminRoutes(adminService, authService, monitor, config, orderService, geocoder)

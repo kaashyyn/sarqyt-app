@@ -11,6 +11,7 @@ import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.MerchantUserDto
+import com.sarqyt.api.UpdateMerchantProfileRequest
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
@@ -203,6 +204,48 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 .onFailure { toast = it.userMessage() }
             photoUploading = false
+        }
+    }
+
+    // ── Профиль заведения ────────────────────────────────────
+
+    /** Идёт сохранение профиля — на это время кнопка занята. */
+    var profileSaving by mutableStateOf(false)
+        private set
+
+    /**
+     * Сохранить карточку заведения.
+     *
+     * Ответ подставляется в состояние целиком: сервер нормализует номер
+     * Kaspi и подрезает строки, и показать в форме то, что человек набрал,
+     * вместо того, что сохранилось, значит соврать ему о результате.
+     */
+    fun saveProfile(
+        name: String,
+        address: String,
+        imageUrl: String,
+        payoutPhone: String,
+        onDone: () -> Unit = {},
+    ) {
+        scope.launch {
+            profileSaving = true
+            runCatching {
+                api.updateMerchantProfile(
+                    UpdateMerchantProfileRequest(
+                        name = name,
+                        address = address,
+                        imageUrl = imageUrl,
+                        payoutPhone = payoutPhone,
+                    ),
+                )
+            }
+                .onSuccess {
+                    merchant = it
+                    toast = t("Профиль сохранён", "Профиль сақталды", "Profile saved")
+                    onDone()
+                }
+                .onFailure { toast = it.userMessage() }
+            profileSaving = false
         }
     }
 

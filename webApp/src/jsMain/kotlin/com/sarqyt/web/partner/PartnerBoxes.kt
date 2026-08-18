@@ -168,7 +168,7 @@ fun BoxesScreen(store: PartnerStore) {
  * чужого интерфейса. Кнопка же — та же, что и остальные в кабинете.
  */
 @Composable
-private fun PhotoPicker(store: PartnerStore, photoUrl: String, onPicked: (String) -> Unit) {
+internal fun PhotoPicker(store: PartnerStore, photoUrl: String, onPicked: (String) -> Unit) {
     var input by remember { mutableStateOf<HTMLInputElement?>(null) }
 
     Div({ classes(PS.photoRow) }) {
