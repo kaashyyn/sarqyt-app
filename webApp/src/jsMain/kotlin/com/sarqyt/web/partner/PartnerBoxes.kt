@@ -36,6 +36,9 @@ private val BAG_PRESETS = listOf(2, 3, 4, 5, 6, 8, 10)
 private const val MIN_PRICE = 100
 private const val MAX_PRICE = 200_000
 
+/** Столько же принимает сервер: больше 99 боксов за вечер не бывает. */
+private const val MAX_BAGS = 99
+
 private data class Window(val from: String, val to: String, val title: String)
 
 private val WINDOWS = listOf(
@@ -161,9 +164,16 @@ private fun PhotoPicker(store: PartnerStore, photoUrl: String, onPicked: (String
 @Composable
 private fun NewBoxForm(store: PartnerStore) {
     var kind by remember { mutableStateOf(ListingKind.SURPRISE_BOX) }
+    // Число и его текст в поле — разные состояния, и это не дубль.
+    // Пока человек стирает «1200», чтобы набрать «950», поле проходит
+    // через пустую строку и через «9»: если держать только число,
+    // на первом же символе подставится ноль поверх набранного.
     var price by remember { mutableStateOf(1200) }
+    var priceText by remember { mutableStateOf("1200") }
     var bags by remember { mutableStateOf(4) }
-    var window by remember { mutableStateOf(WINDOWS[2]) }
+    var bagsText by remember { mutableStateOf("4") }
+    var from by remember { mutableStateOf(WINDOWS[2].from) }
+    var to by remember { mutableStateOf(WINDOWS[2].to) }
     var date by remember { mutableStateOf(todayIso()) }
     var description by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -267,7 +277,7 @@ private fun NewBoxForm(store: PartnerStore) {
                 PRICE_PRESETS.forEach { p ->
                     Button({
                         if (p == price) classes(PS.chip, PS.chipOn) else classes(PS.chip)
-                        onClick { price = p }
+                        onClick { price = p; priceText = p.toString() }
                     }) { Text(p.tenge()) }
                 }
             }
@@ -277,20 +287,23 @@ private fun NewBoxForm(store: PartnerStore) {
             // и без своей цены его пришлось бы округлять до чужой.
             Div({ classes(PS.priceOwn) }) {
                 Span({ classes(PS.sub) }) { Text(t("или своя", "немесе өз бағаң", "or your own")) }
-                Input(InputType.Number) {
+                Input(InputType.Text) {
                     classes(PS.field)
-                    style { property("max-width", "160px") }
-                    attr("min", "$MIN_PRICE")
-                    attr("max", "$MAX_PRICE")
-                    attr("step", "50")
+                    style { property("max-width", "150px") }
                     attr("inputmode", "numeric")
+                    attr("maxlength", "6")
                     attr("aria-label", t("Своя цена", "Өз бағаң", "Custom price"))
-                    value(price.toString())
+                    value(priceText)
                     onInput { event ->
-                        // Пустое поле не сбрасываем в ноль: человек стирает
-                        // цену целиком, чтобы набрать новую, и подставленный
-                        // ноль ему пришлось бы стирать тоже.
-                        event.value?.toInt()?.let { price = it.coerceIn(MIN_PRICE, MAX_PRICE) }
+                        priceText = event.value.filter(Char::isDigit).take(6)
+                        priceText.toIntOrNull()?.let { price = it }
+                    }
+                    // Проверяем на выходе из поля, а не на каждой букве:
+                    // «9» по дороге к «950» иначе превращалось бы в сотню
+                    // прямо под пальцами.
+                    onBlur {
+                        price = price.coerceIn(MIN_PRICE, MAX_PRICE)
+                        priceText = price.toString()
                     }
                 }
                 Span({ classes(PS.sub) }) { Text("₸") }
@@ -308,8 +321,33 @@ private fun NewBoxForm(store: PartnerStore) {
                 BAG_PRESETS.forEach { b ->
                     Button({
                         if (b == bags) classes(PS.chip, PS.chipOn) else classes(PS.chip)
-                        onClick { bags = b }
+                        onClick { bags = b; bagsText = b.toString() }
                     }) { Text(b.toString()) }
+                }
+            }
+
+            Div({ classes(PS.priceOwn) }) {
+                Span({ classes(PS.sub) }) { Text(t("или своё", "немесе өзіңдікі", "or your own")) }
+                Input(InputType.Text) {
+                    classes(PS.field)
+                    style { property("max-width", "110px") }
+                    attr("inputmode", "numeric")
+                    attr("maxlength", "2")
+                    attr("aria-label", t("Своё количество", "Өз саны", "Custom quantity"))
+                    value(bagsText)
+                    onInput { event ->
+                        bagsText = event.value.filter(Char::isDigit).take(2)
+                        bagsText.toIntOrNull()?.let { bags = it }
+                    }
+                    // Потолок 99 — тот же, что у сервера: больше он не примет,
+                    // и узнать об этом после нажатия «Опубликовать» обидно.
+                    onBlur {
+                        bags = bags.coerceIn(1, MAX_BAGS)
+                        bagsText = bags.toString()
+                    }
+                }
+                Span({ classes(PS.sub) }) {
+                    Text(if (isItem) t("порций", "порция", "portions") else t("боксов", "бокс", "boxes"))
                 }
             }
         }
@@ -319,10 +357,32 @@ private fun NewBoxForm(store: PartnerStore) {
             Div({ classes(PS.chips) }) {
                 WINDOWS.forEach { w ->
                     Button({
-                        if (w == window) classes(PS.chip, PS.chipOn) else classes(PS.chip)
+                        if (w.from == from && w.to == to) classes(PS.chip, PS.chipOn) else classes(PS.chip)
                         attr("title", w.title)
-                        onClick { window = w }
+                        onClick { from = w.from; to = w.to }
                     }) { Text("${w.from}–${w.to}") }
+                }
+            }
+
+            // Пресеты собраны под вечер пекарни, а обед столовой в них не
+            // попадает вовсе. Свои часы — обычные input[type=time]: на
+            // телефоне это родной барабан выбора времени.
+            Div({ classes(PS.priceOwn) }) {
+                Span({ classes(PS.sub) }) { Text(t("или своё: с", "немесе өзіңдікі:", "or your own: from")) }
+                Input(InputType.Time) {
+                    classes(PS.field)
+                    style { property("max-width", "130px") }
+                    attr("aria-label", t("Начало окна", "Терезенің басы", "Window start"))
+                    value(from)
+                    onInput { event -> event.value.takeIf { it.isNotBlank() }?.let { from = it } }
+                }
+                Span({ classes(PS.sub) }) { Text(t("до", "дейін", "to")) }
+                Input(InputType.Time) {
+                    classes(PS.field)
+                    style { property("max-width", "130px") }
+                    attr("aria-label", t("Конец окна", "Терезенің соңы", "Window end"))
+                    value(to)
+                    onInput { event -> event.value.takeIf { it.isNotBlank() }?.let { to = it } }
                 }
             }
         }
@@ -392,7 +452,22 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
 
         // Позиция без названия — это бокс, который в приложении выглядит
         // сломанным: сервер её всё равно отклонит, но лучше не дать нажать.
-        val ready = !isItem || title.trim().length >= 2
+        // Перевёрнутое окно выдачи он отклонит тоже — «с 21:00 до 20:00»
+        // легко получить, поправив только один из двух часов.
+        val windowOk = to > from
+        val ready = (!isItem || title.trim().length >= 2) && windowOk
+
+        if (!windowOk) {
+            P({ classes(PS.sub); style { property("color", "#FB7185") } }) {
+                Text(
+                    t(
+                        "Окно выдачи должно заканчиваться позже начала",
+                        "Беру уақыты басталғаннан кеш аяқталуы керек",
+                        "The pickup window must end after it starts",
+                    ),
+                )
+            }
+        }
 
         Button({
             classes(PS.btn, PS.btnPrimary)
@@ -408,8 +483,8 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
                     oldPrice = oldPrice,
                     bags = bags,
                     date = date,
-                    from = window.from,
-                    to = window.to,
+                    from = from,
+                    to = to,
                     kind = kind,
                     title = title.trim(),
                     photoUrl = photoUrl.trim(),
