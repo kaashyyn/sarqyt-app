@@ -5,6 +5,7 @@ import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.Listing
 import com.sarqyt.server.db.KZ_ZONE
+import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import org.jetbrains.exposed.sql.*
@@ -127,7 +128,10 @@ internal fun ResultRow.toListing(): Listing = Listing(
     // фасадом кафе выглядит как бокс и так же плохо продаётся.
     imageUrl = this[Listings.photoUrl].ifBlank { this[Merchants.imageUrl] },
     rating = this[Merchants.rating],
-    serviceFee = this[Merchants.serviceFee],
+    // Цена за сервис зависит от цены бокса, поэтому считается на каждый
+    // бокс, а не берётся у заведения как есть: у заведения лежит только
+    // её постоянная часть.
+    serviceFee = serviceFeeFor(this[Listings.price], this[Merchants.serviceFee]),
 )
 
 /** Расстояние по большому кругу, км. */

@@ -115,11 +115,15 @@ fun PaymentBottomSheet(
             ) {
                 PriceRow("Стоимость", "${listing.price.formatTenge()} ₸", onSurface, muted)
                 Spacer(Modifier.height(8.dp))
-                PriceRow("Эко-сбор", "0 ₸", sarqytAccent(), muted)
+                // Цена за сервис приходит вместе с боксом и уже посчитана
+                // сервером от его цены. Раньше здесь стоял «Эко-сбор 0 ₸»,
+                // а итог равнялся цене бокса — человек видел одну сумму,
+                // а списывалась другая, больше.
+                PriceRow("Цена за сервис", "${listing.serviceFee.formatTenge()} ₸", sarqytAccent(), muted)
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = border)
                 PriceRow(
                     label = if (demoMode) "Итого за пакет" else "Итого к оплате",
-                    value = "${listing.price.formatTenge()} ₸",
+                    value = "${listing.totalPrice.formatTenge()} ₸",
                     valueColor = sarqytAccent(),
                     labelColor = onSurface,
                     labelBold = true,

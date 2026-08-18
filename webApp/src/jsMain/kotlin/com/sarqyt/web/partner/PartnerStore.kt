@@ -412,7 +412,12 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         list.filter { it.status == OrderStatus.PICKED_UP || it.status == OrderStatus.NO_SHOW }
             .sumOf { it.pricePaid }
 
-    /** Сервисный сбор Sarqyt App: его платит покупатель сверх цены бокса. */
+    /**
+     * Постоянная часть цены за сервис у этого заведения.
+     *
+     * Полная цена за сервис считается от цены бокса
+     * ([com.sarqyt.api.serviceFeeFor]) и в карточке заведения не хранится.
+     */
     val serviceFee: Int get() = merchant?.serviceFee ?: DEFAULT_SERVICE_FEE
 
     /**

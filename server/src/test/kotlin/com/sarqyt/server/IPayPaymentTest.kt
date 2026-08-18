@@ -78,7 +78,7 @@ class IPayPaymentTest {
         const val NO_PHONE = "user-no-phone"
 
         /** Цена бокса плюс сервисный сбор — столько платит покупатель. */
-        const val TOTAL = 1200 + 350
+        const val TOTAL = 1200 + 350 + 36 // цена за сервис: 350 + 3% от 1200
     }
 
     private lateinit var gateway: FakeIPay

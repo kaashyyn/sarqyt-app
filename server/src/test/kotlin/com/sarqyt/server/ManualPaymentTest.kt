@@ -112,7 +112,7 @@ class ManualPaymentTest {
         assertTrue(intent.manual, "клиент должен знать, что платить самому негде")
         assertEquals("", intent.kaspiUrl, "ссылки для самостоятельной оплаты не существует")
         assertEquals("+77001234567", intent.invoicePhone)
-        assertEquals(1350, intent.amount, "цена бокса плюс сервисный сбор")
+        assertEquals(1380, intent.amount, "1000 за бокс + цена за сервис 350 + 3% от 1000")
     }
 
     @Test
@@ -167,7 +167,7 @@ class ManualPaymentTest {
         val order = orders.confirmPayment(intent.paymentId, kaspiId = "manual")
 
         assertTrue(order.pickupCode.isNotBlank())
-        assertEquals(1350, order.pricePaid)
+        assertEquals(1380, order.pricePaid)
         assertEquals(1, bagsLeft())
     }
 
@@ -181,7 +181,7 @@ class ManualPaymentTest {
         val p = pending.first()
         assertEquals("+77001234567", p.customerPhone, "номер нужен целиком: по нему выставляют счёт")
         assertEquals("Таир", p.customerName)
-        assertEquals(1350, p.amount)
+        assertEquals(1380, p.amount)
         assertEquals("Пекарня", p.merchant)
         assertTrue(p.expiresInMinutes > 0, "должно быть видно, сколько осталось до возврата бокса")
     }

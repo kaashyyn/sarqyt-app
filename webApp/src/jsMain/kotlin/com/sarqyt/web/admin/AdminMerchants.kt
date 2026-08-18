@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.web.i18n.count
+import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PS
 import com.sarqyt.web.tenge
@@ -115,9 +116,9 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
             Row(
                 t("Оборот", "Айналым", "Revenue"),
                 merchant.revenue.tenge() + " · " + t(
-                    "сервисный сбор ${merchant.serviceFee.tenge()} с бокса",
-                    "бокс үшін ${merchant.serviceFee.tenge()} қызмет ақысы",
-                    "service fee ${merchant.serviceFee.tenge()} per box",
+                    "цена за сервис ${merchant.serviceFee.tenge()} + $SERVICE_FEE_PERCENT% с бокса",
+                    "бокс үшін сервис бағасы ${merchant.serviceFee.tenge()} + $SERVICE_FEE_PERCENT%",
+                    "service price ${merchant.serviceFee.tenge()} + $SERVICE_FEE_PERCENT% per box",
                 ),
             )
             Row(

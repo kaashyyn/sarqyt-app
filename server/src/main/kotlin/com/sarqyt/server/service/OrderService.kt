@@ -6,6 +6,7 @@ import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentProvider as ProviderId
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.api.PaymentStatusResponse
+import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
@@ -258,7 +259,7 @@ class OrderService(
         val paymentId = UUID.randomUUID().toString()
         // Покупатель платит цену бокса плюс сервисный сбор Sarqyt App.
         // Заведению уходит цена целиком, сбор — наш заработок.
-        val amount = row[Listings.price] + row[Merchants.serviceFee]
+        val amount = row[Listings.price] + serviceFeeFor(row[Listings.price], row[Merchants.serviceFee])
         val providerId = provider.id
         Payments.insert {
             it[id] = paymentId
@@ -448,7 +449,10 @@ class OrderService(
             it[status] = OrderStatus.ACTIVE
             it[pickupCode] = uniquePickupCode(merchantId)
             it[pricePaid] = payment[Payments.amount]
-            it[Orders.serviceFee] = row[Merchants.serviceFee]
+            // Записываем посчитанную цену за сервис, а не постоянную часть
+            // из карточки заведения: в выплатах и в отчётах должно стоять
+            // то, что человек заплатил на самом деле.
+            it[Orders.serviceFee] = serviceFeeFor(row[Listings.price], row[Merchants.serviceFee])
             // Экономия считается от того, что человек заплатил на самом
             // деле — вместе со сбором, а не от одной цены бокса.
             it[savedMoney] = (listing.oldPrice - payment[Payments.amount]).coerceAtLeast(0)

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
 import com.sarqyt.web.i18n.count
@@ -285,9 +286,11 @@ private fun BoxForm(store: PartnerStore, editing: Listing? = null, onDone: () ->
         0
     }
     val oldPriceOk = oldPrice >= price
-    // Сервисный сбор платит покупатель сверх цены, поэтому заведению
-    // достаётся цена бокса целиком — вычитать нечего.
-    val fee = store.serviceFee
+    // Цену за сервис платит покупатель сверх цены бокса, поэтому заведению
+    // достаётся цена целиком — вычитать нечего. Считаем её от той цены,
+    // которую партнёр набирает прямо сейчас: в ней есть процент, и на
+    // разных ценах она разная.
+    val fee = serviceFeeFor(price, store.serviceFee)
 
     Div({ classes(PS.card) }) {
         H2({ classes(PS.h2) }) {
@@ -636,9 +639,9 @@ private fun BoxForm(store: PartnerStore, editing: Listing? = null, onDone: () ->
             }
             Text(
                 t(
-                    " (из них ${fee.tenge()} — сервисный сбор Sarqyt App). Вам придёт ",
-                    " (оның ${fee.tenge()} — Sarqyt App сервистік алымы). Сізге түседі ",
-                    " (of which ${fee.tenge()} is the Sarqyt App service fee). You receive ",
+                    " (сверху ${fee.tenge()} — цена за сервис Sarqyt App). Вам придёт ",
+                    " (үстіне ${fee.tenge()} — Sarqyt App сервис бағасы). Сізге түседі ",
+                    " (plus ${fee.tenge()} service price for Sarqyt App). You receive ",
                 ),
             )
             Span({ classes(PS.accent) }) { Text(price.tenge()) }

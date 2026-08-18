@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PSS
 import com.sarqyt.web.partner.SERVICE_FEE
+import com.sarqyt.web.partner.SERVICE_PERCENT
 import org.jetbrains.compose.web.dom.A
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
@@ -333,7 +334,11 @@ private fun AboutPage() {
         Div({ classes(PSS.cardsGrid) }) {
             Feature(
                 Ic.shield(22),
-                t("Сервисный сбор $SERVICE_FEE ₸", "Сервистік алым $SERVICE_FEE ₸", "A $SERVICE_FEE ₸ service fee"),
+                t(
+                    "Цена за сервис $SERVICE_FEE ₸ + $SERVICE_PERCENT%",
+                    "Сервис бағасы $SERVICE_FEE ₸ + $SERVICE_PERCENT%",
+                    "Service price: $SERVICE_FEE ₸ + $SERVICE_PERCENT%",
+                ),
                 t(
                     "Его платит покупатель сверх цены бокса — это и есть наш доход. Заведению уходит вся " +
                         "цена, которую оно поставило.",
@@ -442,11 +447,11 @@ private fun HowPage() {
                 2,
                 t("Бронируете и платите", "Брондап, төлейсіз", "Reserve and pay"),
                 t(
-                    "Оплата проходит в Kaspi. Сверх цены бокса добавляется сервисный сбор $SERVICE_FEE ₸ — " +
+                    "Оплата проходит в Kaspi. Сверх цены бокса добавляется цена за сервис — $SERVICE_FEE ₸ плюс $SERVICE_PERCENT% от цены бокса — " +
                         "это наша работа, заведению уходит полная цена бокса.",
-                    "Төлем Kaspi арқылы өтеді. Бокс бағасының үстіне $SERVICE_FEE ₸ сервистік алым қосылады — " +
+                    "Төлем Kaspi арқылы өтеді. Бокс бағасының үстіне сервис бағасы қосылады — $SERVICE_FEE ₸ плюс бокс бағасының $SERVICE_PERCENT%-ы — " +
                         "бұл біздің жұмысымыз, мекемеге бокстың толық бағасы түседі.",
-                    "Payment goes through Kaspi. A $SERVICE_FEE ₸ service fee is added on top of the box price — " +
+                    "Payment goes through Kaspi. A service price of $SERVICE_FEE ₸ plus $SERVICE_PERCENT% of the box price is added on top — " +
                         "that is our work; the venue receives the full box price.",
                 ),
             )
@@ -556,12 +561,15 @@ private fun PricingPage() {
         t("Для заведений", "Мекемелерге", "For venues"),
         t("Тарифы", "Тарифтер", "Pricing"),
         t(
-            "Тариф один, и он бесплатный. С заведения мы не берём ни абонплаты, ни процента с продаж: " +
-                "Sarqyt App живёт на сервисном сборе $SERVICE_FEE ₸, который платит покупатель сверх цены бокса.",
-            "Тариф біреу, әрі тегін. Мекемеден абоненттік төлем де, сатылымнан пайыз да алмаймыз: " +
-                "Sarqyt App сатып алушы бокс бағасының үстіне төлейтін $SERVICE_FEE ₸ сервистік алыммен жұмыс істейді.",
-            "There is one plan, and it is free. We take no subscription and no cut of sales from venues: " +
-                "Sarqyt App lives on the $SERVICE_FEE ₸ service fee the buyer pays on top of the box price.",
+            "Тариф один, и он бесплатный. С заведения мы не берём ни абонплаты, ни процента с его выручки: " +
+                "Sarqyt App живёт на цене за сервис — $SERVICE_FEE ₸ плюс $SERVICE_PERCENT% от цены бокса, — " +
+                "и платит её покупатель сверх вашей цены.",
+            "Тариф біреу, әрі тегін. Мекемеден абоненттік төлем де, табысынан пайыз да алмаймыз: " +
+                "Sarqyt App сервис бағасымен жұмыс істейді — $SERVICE_FEE ₸ плюс бокс бағасының " +
+                "$SERVICE_PERCENT%-ы, — оны сатып алушы сіздің бағаңыздың үстіне төлейді.",
+            "There is one plan, and it is free. We take no subscription and no cut of venue revenue: " +
+                "Sarqyt App lives on the service price — $SERVICE_FEE ₸ plus $SERVICE_PERCENT% of the box " +
+                "price — and the buyer pays it on top of yours.",
         ),
     )
 
@@ -583,11 +591,11 @@ private fun PricingPage() {
             ),
         )
         Figure(
-            "$SERVICE_FEE ₸",
+            "$SERVICE_FEE ₸ + $SERVICE_PERCENT%",
             t(
-                "сервисный сбор, его платит покупатель сверх цены бокса",
-                "сервистік алым, оны сатып алушы бокс бағасының үстіне төлейді",
-                "service fee, paid by the buyer on top of the box price",
+                "цена за сервис, её платит покупатель сверх цены бокса",
+                "сервис бағасы, оны сатып алушы бокс бағасының үстіне төлейді",
+                "service price, paid by the buyer on top of the box price",
             ),
         )
     }
@@ -651,15 +659,21 @@ private fun PricingPage() {
         P({ classes(PSS.sectionLead); style { property("max-width", "760px"); property("margin-top", "0") } }) {
             Text(
                 t(
-                    "Бесплатно не значит «пока не вырастем». Экономика устроена так, что наш доход не зависит от " +
-                        "цены бокса: сбор $SERVICE_FEE ₸ одинаковый и для бокса за 900 ₸, и за 3000 ₸. Поэтому нам " +
-                        "невыгодно давить на вас скидками — выгодно, чтобы боксы разбирали.",
-                    "Тегін дегеніміз «өскенше ғана» деген сөз емес. Экономика біздің табысымыз бокс бағасына " +
-                        "тәуелді болмайтындай құрылған: $SERVICE_FEE ₸ алым 900 ₸ бокске де, 3000 ₸ бокске де бірдей. " +
-                        "Сондықтан бізге жеңілдікпен қысу тиімсіз — бокстардың таралуы тиімді.",
-                    "Free does not mean “until we grow”. The economics are built so our income does not depend on the " +
-                        "box price: the $SERVICE_FEE ₸ fee is the same for a 900 ₸ box and a 3000 ₸ one. So we have no " +
-                        "reason to push you on discounts — only to see the boxes sell.",
+                    "Бесплатно не значит «пока не вырастем». С вашей выручки мы не берём ничего и брать не " +
+                        "собираемся: наш доход — цена за сервис, и платит её покупатель. Она складывается из " +
+                        "$SERVICE_FEE ₸ и $SERVICE_PERCENT% от цены бокса: постоянная часть покрывает работу вокруг " +
+                        "заказа, процент — то, что растёт вместе с суммой платежа, вроде комиссии банка. Цену бокса " +
+                        "вы получаете целиком в любом случае.",
+                    "Тегін дегеніміз «өскенше ғана» деген сөз емес. Табысыңыздан ештеңе алмаймыз және алмақ емеспіз: " +
+                        "біздің табысымыз — сервис бағасы, оны сатып алушы төлейді. Ол $SERVICE_FEE ₸ мен бокс " +
+                        "бағасының $SERVICE_PERCENT%-ынан құралады: тұрақты бөлігі тапсырыс айналасындағы жұмысты " +
+                        "өтейді, пайызы — банк комиссиясы сияқты төлем сомасымен бірге өсетінін. Бокс бағасы кез " +
+                        "келген жағдайда сізге толық түседі.",
+                    "Free does not mean “until we grow”. We take nothing from your revenue and do not intend to: our " +
+                        "income is the service price, and the buyer pays it. It is $SERVICE_FEE ₸ plus " +
+                        "$SERVICE_PERCENT% of the box price — the flat part covers the work around an order, the " +
+                        "percentage covers what grows with the payment itself, like the bank’s cut. You keep the full " +
+                        "box price either way.",
                 ),
             )
         }

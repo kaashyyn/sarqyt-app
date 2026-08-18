@@ -169,11 +169,29 @@ private fun Summary(cart: CartStore, account: AccountStore) {
         if (cart.fees > 0) {
             Div({ classes(CS.row) }) {
                 Span {
-                    Text(t("Сервисный сбор", "Сервистік алым", "Service fee"))
-                    // Из чего сбор складывается, видно сразу: иначе строка
-                    // выглядит как случайная надбавка.
+                    Text(t("Цена за сервис", "Сервис бағасы", "Service price"))
+                    /*
+                     * Из чего складывается, видно сразу: иначе строка выглядит
+                     * как случайная надбавка.
+                     *
+                     * Разбивку «столько × столько» показываем, только когда
+                     * у всех боксов в корзине она одинаковая: цена за сервис
+                     * зависит от цены бокса, и у корзины из бокса за 700 ₸
+                     * и торта за 4 300 ₸ среднее не сходится ни с одним из них.
+                     */
+                    val perBox = cart.lines.map { it.listing.serviceFee }.distinct()
                     Div({ classes(CS.feeHint) }) {
-                        Text("${(cart.fees / cart.count).tenge()} × ${cart.count}")
+                        if (perBox.size == 1) {
+                            Text("${perBox.first().tenge()} × ${cart.count}")
+                        } else {
+                            val boxes = count(
+                                cart.count,
+                                "бокс", "бокса", "боксов",
+                                "бокс",
+                                "box", "boxes",
+                            )
+                            Text(t("за $boxes", "$boxes үшін", "for $boxes"))
+                        }
                     }
                 }
                 Span { Text(cart.fees.tenge()) }
@@ -297,7 +315,7 @@ private fun Summary(cart: CartStore, account: AccountStore) {
         P({ classes(CS.fine) }) {
             Text(
                 t(
-                    "Оплата в Kaspi. Сервисный сбор — это работа Sarqyt App: заведению уходит " +
+                    "Оплата в Kaspi. Цена за сервис — это работа Sarqyt App: заведению уходит " +
                         "полная цена бокса. После оплаты у каждого бокса появится свой код выдачи.",
                     "Төлем Kaspi арқылы. Сервистік алым — Sarqyt App жұмысы: мекемеге бокстың толық " +
                         "бағасы түседі. Төлемнен кейін әр бокстың өз коды пайда болады.",

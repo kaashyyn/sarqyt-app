@@ -45,7 +45,7 @@ data class CartLine(val listing: Listing, val qty: Int) {
     /** Цена боксов без сервисного сбора — она уходит заведению. */
     val sum: Int get() = listing.price * qty
 
-    /** Сервисный сбор Sarqyt App по этой строке. */
+    /** Цена за сервис Sarqyt App по этой строке. */
     val fee: Int get() = listing.serviceFee * qty
 
     /** Сколько заплатит покупатель за строку. */
@@ -152,7 +152,7 @@ class CartStore(
     /** Стоимость самих боксов. */
     val total: Int get() = lines.sumOf { it.sum }
 
-    /** Сервисный сбор по всей корзине. */
+    /** Цена за сервис по всей корзине. */
     val fees: Int get() = lines.sumOf { it.fee }
 
     /** Итог к оплате: боксы плюс сбор. */

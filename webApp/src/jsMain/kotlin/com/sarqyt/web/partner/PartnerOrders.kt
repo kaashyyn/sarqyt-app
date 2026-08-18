@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.web.i18n.t
+import com.sarqyt.web.partner.SERVICE_PERCENT
 import com.sarqyt.web.i18n.title
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.dom.Button
@@ -93,9 +94,9 @@ fun PayoutsScreen(store: PartnerStore) {
             StatCard(
                 "−${commission.tenge()}",
                 t(
-                    "сервисный сбор, ${fee.tenge()} с бокса",
-                    "сервистік алым, бокске ${fee.tenge()}",
-                    "service fee, ${fee.tenge()} per box",
+                    "цена за сервис, ${fee.tenge()} + $SERVICE_PERCENT% с бокса",
+                    "сервис бағасы, бокске ${fee.tenge()} + $SERVICE_PERCENT%",
+                    "service price, ${fee.tenge()} + $SERVICE_PERCENT% per box",
                 ),
             )
             StatCard((summary?.net ?: 0).tenge(), t("к перечислению", "аударуға", "to be transferred"))
