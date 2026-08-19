@@ -2,6 +2,7 @@ package com.sarqyt.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
@@ -52,8 +53,14 @@ actual fun PlatformMap(
     ) {
         listings.forEach { listing ->
             val active = listing.id == selected?.id
+            // Состояние метки держим между перерисовками: новый MarkerState
+            // на каждый кадр снимал метку с карты и ставил заново — на
+            // десятке булавок это заметно морганием.
+            val markerState = remember(listing.id, listing.lat, listing.lng) {
+                MarkerState(position = LatLng(listing.lat, listing.lng))
+            }
             Marker(
-                state = MarkerState(position = LatLng(listing.lat, listing.lng)),
+                state = markerState,
                 title = listing.name,
                 snippet = "${listing.price.formatTenge()} ₸",
                 // Выбранная метка выделяется цветом: без этого на десятке
