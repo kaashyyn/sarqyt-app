@@ -97,7 +97,7 @@ fun FeedScreen(
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
                     items(categories, key = { it.name }) { cat ->
-                        CategoryBubble(
+                        CategoryTile(
                             category = cat,
                             isSelected = cat == selectedCategory,
                             onClick = { onCategorySelect(cat) }
@@ -113,6 +113,11 @@ fun FeedScreen(
                 savedCo2 = savedCo2,
             )
         }
+
+        // Лента о сервисе — сразу под эко-вкладом, до самих боксов: это
+        // первое, что человек читает о Сарқыте, и внизу витрины, за
+        // десятком карточек, до неё доходили единицы.
+        item(key = "news", contentType = "news") { NewsFeed() }
 
         // Content
         if (isLoading) {
@@ -144,10 +149,6 @@ fun FeedScreen(
                 )
             }
         }
-
-        // О сервисе — под витриной: сначала еда рядом, потом рассказ о том,
-        // куда человек попал и кому платит.
-        item(key = "news", contentType = "news") { NewsRail() }
     }
 }
 
@@ -225,90 +226,120 @@ private fun StatPill(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun CategoryBubble(category: Category, isSelected: Boolean, onClick: () -> Unit) {
+private fun CategoryTile(category: Category, isSelected: Boolean, onClick: () -> Unit) {
     val isDark = LocalDarkTheme.current
-    val surface = if (isDark) DarkCard else SlateCard
-    val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val border = if (isDark) DarkBorder else SlateBorder
-    // Круглые фильтры легче просматривать большим пальцем: иконка остаётся
-    // узнаваемой, а подпись не превращает всю ленту в набор длинных кнопок.
-    val bg = if (isSelected) {
-        Brush.horizontalGradient(listOf(SarqytGreenBright, SarqytGreenDark))
-    } else {
-        SolidColor(surface)
+    val accent = sarqytAccent()
+    // Плитка со скруглением вместо круга: в квадрат помещается больше
+    // цвета, и ряд читается как набор разделов, а не как набор точек.
+    // Цвет у каждой категории свой — по нему её узнают раньше, чем
+    // прочитают подпись.
+    val (top, bottom) = categoryColors(category, isDark)
+    val icon = when (category) {
+        Category.ALL -> SqIcons.Explore
+        Category.BAKERY -> SqIcons.BakeryDining
+        Category.CAFE -> SqIcons.Restaurant
+        Category.FASTFOOD -> SqIcons.LunchDining
+        Category.SUSHI -> SqIcons.SetMeal
+        Category.COFFEE -> SqIcons.LocalCafe
+        Category.GROCERY -> SqIcons.ShoppingBasket
+        Category.DESSERT -> SqIcons.Cake
+        Category.NATIONAL -> SqIcons.DinnerDining
+        Category.PIZZA -> SqIcons.LocalPizza
+        Category.HEALTHY -> SqIcons.Spa
+        Category.DRINKS -> SqIcons.LocalDrink
+        Category.VEGAN -> SqIcons.Eco
+        Category.MARKET -> SqIcons.Storefront
     }
-    // Тёмный цвет — только для иконки внутри яркого круга. Подпись
-    // лежит под кругом, на фоне экрана: тем же цветом она пропадала
-    // в тёмной теме совсем, и выбранная категория оставалась без имени.
-    val textColor = if (isSelected) sarqytAccent() else muted
-    val bubbleTint = when (category) {
-        Category.BAKERY -> Color(0xFFFFEDD5)
-        Category.CAFE, Category.COFFEE -> Color(0xFFFEF3C7)
-        Category.FASTFOOD, Category.PIZZA -> Color(0xFFFEE2E2)
-        Category.SUSHI -> Color(0xFFE0F2FE)
-        Category.GROCERY, Category.MARKET -> Color(0xFFDCFCE7)
-        Category.DESSERT -> Color(0xFFFCE7F3)
-        Category.NATIONAL -> Color(0xFFEDE9FE)
-        Category.HEALTHY, Category.VEGAN -> Color(0xFFD1FAE5)
-        Category.DRINKS -> Color(0xFFCFFAFE)
-        Category.ALL -> if (isDark) DarkSurfaceAlt else SlateSurfaceAlt
-    }
-    val idleBg = if (isDark) {
-        bubbleTint.copy(alpha = 0.18f)
-    } else {
-        bubbleTint
-    }
+
     Column(
         modifier = Modifier
-            .width(72.dp)
+            .width(78.dp)
             .clickable(onClick = onClick)
             .padding(bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val icon = when (category) {
-            Category.ALL -> SqIcons.Explore
-            Category.BAKERY -> SqIcons.BakeryDining
-            Category.CAFE -> SqIcons.Restaurant
-            Category.FASTFOOD -> SqIcons.LunchDining
-            Category.SUSHI -> SqIcons.SetMeal
-            Category.COFFEE -> SqIcons.LocalCafe
-            Category.GROCERY -> SqIcons.ShoppingBasket
-            Category.DESSERT -> SqIcons.Cake
-            Category.NATIONAL -> SqIcons.DinnerDining
-            Category.PIZZA -> SqIcons.LocalPizza
-            Category.HEALTHY -> SqIcons.Spa
-            Category.DRINKS -> SqIcons.LocalDrink
-            Category.VEGAN -> SqIcons.Eco
-            Category.MARKET -> SqIcons.Storefront
-        }
+        // Выбранная категория получает кольцо вокруг плитки, а не другой
+        // цвет самой плитки: цвет здесь принадлежит категории, и менять
+        // его на зелёный значило бы терять то, по чему её узнают.
         Box(
             modifier = Modifier
-                .size(58.dp)
-                .clip(CircleShape)
-                .background(if (isSelected) bg else SolidColor(idleBg))
-                .border(1.dp, if (isSelected) Color.Transparent else border, CircleShape),
+                .size(72.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .then(
+                    if (isSelected) {
+                        Modifier.border(2.dp, accent, RoundedCornerShape(26.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(3.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                icon,
-                contentDescription = category.title(),
-                tint = if (isSelected) Color(0xFF04140F) else muted,
-                modifier = Modifier.size(24.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(21.dp))
+                    .background(Brush.verticalGradient(listOf(top, bottom)))
+                    // Тонкий блик сверху: без него плитка выглядит плоской
+                    // заливкой, с ним — объёмной, как иконка приложения.
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
+                        )
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(21.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = category.title(),
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         }
         Text(
             category.title(),
-            color = textColor,
-            fontSize = 10.sp,
+            color = if (isSelected) accent else muted,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = 8.dp),
         )
     }
 }
+
+/**
+ * Цвета плитки категории: верх и низ градиента.
+ *
+ * Насыщенные, а не пастельные: подписи под плитками и так серые, и
+ * единственное, что отличает ряд от полосы одинаковых квадратов, — цвет.
+ * «Все» намеренно нейтральные: это не категория еды, а снятый фильтр.
+ */
+private fun categoryColors(category: Category, isDark: Boolean): Pair<Color, Color> = when (category) {
+    Category.ALL -> if (isDark) {
+        Color(0xFF3C4A44) to Color(0xFF232F2A)
+    } else {
+        Color(0xFF94A3B8) to Color(0xFF64748B)
+    }
+    Category.BAKERY -> Color(0xFFFBBF24) to Color(0xFFD97706)
+    Category.CAFE -> Color(0xFF34D399) to Color(0xFF059669)
+    Category.FASTFOOD -> Color(0xFFFB7185) to Color(0xFFE11D48)
+    Category.SUSHI -> Color(0xFF38BDF8) to Color(0xFF0284C7)
+    Category.COFFEE -> Color(0xFFD6A77A) to Color(0xFF92400E)
+    Category.GROCERY -> Color(0xFF4ADE80) to Color(0xFF16A34A)
+    Category.DESSERT -> Color(0xFFF9A8D4) to Color(0xFFDB2777)
+    Category.NATIONAL -> Color(0xFFA78BFA) to Color(0xFF7C3AED)
+    Category.PIZZA -> Color(0xFFFB923C) to Color(0xFFEA580C)
+    Category.HEALTHY -> Color(0xFF86EFAC) to Color(0xFF22C55E)
+    Category.DRINKS -> Color(0xFF67E8F9) to Color(0xFF0891B2)
+    Category.VEGAN -> Color(0xFFA3E635) to Color(0xFF65A30D)
+    Category.MARKET -> Color(0xFF93C5FD) to Color(0xFF2563EB)
+}
+
 
 @Composable
 private fun ListingCard(listing: Listing, origin: City, onClick: () -> Unit) {
