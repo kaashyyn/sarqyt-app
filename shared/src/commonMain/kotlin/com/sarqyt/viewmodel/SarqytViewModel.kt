@@ -12,6 +12,7 @@ import com.sarqyt.model.Listing
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.UserProfile
+import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.network.CheckoutResult
@@ -398,6 +399,19 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     // ── Orders ────────────────────────────────────────────
 
+    /**
+     * Перечитать заказы.
+     *
+     * Сеть отвалилась — оставляем то, что лежит в кэше: это единственный
+     * способ показать человеку его код выдачи в подвале без интернета.
+     *
+     * А вот отказ по сессии — другое дело. Раньше он обрабатывался так же
+     * («не получилось — покажем старое»), и приложение годами показывало
+     * заказы, которых на сервере уже нет: чужой аккаунт после смены
+     * токена, накрученный эко-вклад, QR-код, который на кассе не сработает.
+     * Сессия недействительна — значит человек не вошёл, и показывать ему
+     * чужую историю нельзя.
+     */
     fun refreshOrders() {
         if (token == null) return
         viewModelScope.launch {
@@ -405,6 +419,9 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 .onSuccess { list ->
                     _uiState.update { it.copy(orders = list) }
                     persist()
+                }
+                .onFailure { e ->
+                    if (e is SarqytApiException && e.code == ErrorCode.UNAUTHORIZED) logout()
                 }
         }
     }
