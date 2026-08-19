@@ -6,6 +6,7 @@ import com.sarqyt.data.PersistedState
 import com.sarqyt.data.SarqytStore
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
+import com.sarqyt.ui.i18n.Lang
 import com.sarqyt.model.Gender
 import com.sarqyt.model.Listing
 import com.sarqyt.model.Order
@@ -77,6 +78,8 @@ data class SarqytUiState(
     val checkoutUrlEvent: String? = null,
     // Settings
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Язык интерфейса. Меняется в профиле и переживает перезапуск. */
+    val language: Lang = Lang.RU,
     val notificationsEnabled: Boolean = true
 ) {
     /**
@@ -163,6 +166,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 user = saved.user,
                 selectedCity = City.ALL.find { c -> c.id == saved.cityId } ?: City.DEFAULT,
                 themeMode = runCatching { ThemeMode.valueOf(saved.themeMode) }.getOrDefault(ThemeMode.SYSTEM),
+                language = runCatching { Lang.valueOf(saved.language) }.getOrDefault(Lang.RU),
                 notificationsEnabled = saved.notificationsEnabled,
                 orders = saved.orders
             )
@@ -180,6 +184,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     user = s.user,
                     cityId = s.selectedCity.id,
                     themeMode = s.themeMode.name,
+                    language = s.language.name,
                     notificationsEnabled = s.notificationsEnabled,
                     orders = s.orders,
                     savedMoney = s.totalSavedMoney,
@@ -309,6 +314,18 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     fun setThemeMode(mode: ThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
+        persist()
+    }
+
+    /**
+     * Язык интерфейса.
+     *
+     * Сохраняется сразу: человек меняет язык один раз и ждёт, что при
+     * следующем запуске приложение откроется на нём же, а не на русском.
+     */
+    fun setLanguage(lang: Lang) {
+        if (lang == _uiState.value.language) return
+        _uiState.update { it.copy(language = lang) }
         persist()
     }
 

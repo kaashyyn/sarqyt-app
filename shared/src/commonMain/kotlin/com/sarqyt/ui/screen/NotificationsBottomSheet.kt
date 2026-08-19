@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 
 /**
@@ -70,7 +71,7 @@ fun NotificationsBottomSheet(
                 .padding(bottom = 32.dp)
         ) {
             Text(
-                "Уведомления",
+                t("Уведомления", "Хабарламалар", "Notifications"),
                 color = onSurface,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.ExtraBold
@@ -78,9 +79,17 @@ fun NotificationsBottomSheet(
             Spacer(Modifier.height(4.dp))
             Text(
                 if (notificationsEnabled) {
-                    "Напоминания о заказах, которые пора забрать."
+                    t(
+                        "Напоминания о заказах, которые пора забрать.",
+                        "Алатын уақыты келген тапсырыстар туралы еске салу.",
+                        "Reminders about orders it is time to pick up.",
+                    )
                 } else {
-                    "Уведомления выключены в профиле — здесь остаются только напоминания о заказах."
+                    t(
+                        "Уведомления выключены в профиле — здесь остаются только напоминания о заказах.",
+                        "Хабарламалар профильде өшірілген — мұнда тек тапсырыс еске салулары қалады.",
+                        "Notifications are off in your profile — only order reminders stay here.",
+                    )
                 },
                 color = muted,
                 fontSize = 13.sp,
@@ -95,8 +104,16 @@ fun NotificationsBottomSheet(
                     NotificationRow(
                         icon = Icons.Default.Schedule,
                         accent = true,
-                        title = "Заберите заказ из ${order.listing.name}",
-                        body = "Сегодня с ${order.listing.pickupTime} · код ${order.id}",
+                        title = t(
+                            "Заберите заказ из ${order.listing.name}",
+                            "${order.listing.name} тапсырысын алыңыз",
+                            "Pick up your order from ${order.listing.name}",
+                        ),
+                        body = t(
+                            "Сегодня с ${order.listing.pickupTime} · код ${order.id}",
+                            "Бүгін ${order.listing.pickupTime} бастап · код ${order.id}",
+                            "Today from ${order.listing.pickupTime} · code ${order.id}",
+                        ),
                         nested = nested,
                         onSurface = onSurface,
                         muted = muted,
@@ -109,9 +126,17 @@ fun NotificationsBottomSheet(
                         icon = Icons.Default.Storefront,
                         accent = false,
                         title = if (order.status == OrderStatus.PICKED_UP) {
-                            "Заказ получен: ${order.listing.name}"
+                            t(
+                                "Заказ получен: ${order.listing.name}",
+                                "Тапсырыс алынды: ${order.listing.name}",
+                                "Order picked up: ${order.listing.name}",
+                            )
                         } else {
-                            "Заказ не забрали: ${order.listing.name}"
+                            t(
+                                "Заказ не забрали: ${order.listing.name}",
+                                "Тапсырыс алынбады: ${order.listing.name}",
+                                "Order not collected: ${order.listing.name}",
+                            )
                         },
                         body = order.date,
                         nested = nested,
@@ -135,7 +160,7 @@ fun NotificationsBottomSheet(
                             contentColor = Color(0xFF04140F)
                         )
                     ) {
-                        Text("Открыть билеты", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text(t("Открыть билеты", "Билеттерді ашу", "Open tickets"), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                     }
                 }
             }
@@ -215,10 +240,14 @@ private fun EmptyNotifications(nested: Color, onSurface: Color, muted: Color, su
             )
         }
         Spacer(Modifier.height(14.dp))
-        Text("Пока тихо", color = onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(t("Пока тихо", "Әзірге тыныш", "All quiet"), color = onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Забронируйте бокс — напомним, когда придёт время его забрать.",
+            t(
+                "Забронируйте бокс — напомним, когда придёт время его забрать.",
+                "Бокс брондаңыз — алатын уақыты келгенде еске саламыз.",
+                "Reserve a box — we will remind you when it is time to collect it.",
+            ),
             color = subtle,
             fontSize = 13.sp,
             lineHeight = 18.sp,

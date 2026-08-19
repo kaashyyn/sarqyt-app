@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 
 /**
@@ -124,16 +125,16 @@ fun AuthScreen(
                 SarqytWordmark(fontSize = 32, subtitle = false, onBrand = true)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Спасай еду · Береги планету",
+                    t("Спасай еду · Береги планету", "Тағамды құтқар · Планетаны сақта", "Save food · Save the planet"),
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.height(24.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DiscountChip(Icons.Default.BakeryDining, "Выпечка", "−70%", Modifier.weight(1f))
-                    DiscountChip(Icons.Default.LunchDining, "Фастфуд", "−68%", Modifier.weight(1f))
-                    DiscountChip(Icons.Default.Restaurant, "Кафе", "−65%", Modifier.weight(1f))
+                    DiscountChip(Icons.Default.BakeryDining, t("Выпечка", "Наубайхана", "Bakery"), "−70%", Modifier.weight(1f))
+                    DiscountChip(Icons.Default.LunchDining, t("Фастфуд", "Фастфуд", "Fast food"), "−68%", Modifier.weight(1f))
+                    DiscountChip(Icons.Default.Restaurant, t("Кафе", "Кафе", "Cafés"), "−65%", Modifier.weight(1f))
                 }
             }
         }
@@ -152,21 +153,25 @@ fun AuthScreen(
             if (!codeSent) {
                 // ── Шаг 1: адрес почты ──
                 Text(
-                    "Вход и регистрация",
+                    t("Вход и регистрация", "Кіру және тіркелу", "Sign in or sign up"),
                     color = onBg,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Отправим код на почту. Отдельный пароль придумывать не нужно.",
+                    t(
+                        "Отправим код на почту. Отдельный пароль придумывать не нужно.",
+                        "Кодты поштаға жібереміз. Бөлек құпиясөз ойлап табудың қажеті жоқ.",
+                        "We will email you a code. No password to invent.",
+                    ),
                     color = muted,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
                 )
                 Spacer(Modifier.height(24.dp))
 
-                FieldLabel("Почта", muted)
+                FieldLabel(t("Почта", "Пошта", "Email"), muted)
                 OutlinedTextField(
                     value = email,
                     // Пробелы режем на вводе, а не при отправке: их приносит
@@ -191,7 +196,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(20.dp))
 
                 BrandButton(
-                    text = "Получить код",
+                    text = t("Получить код", "Кодты алу", "Get the code"),
                     enabled = !isLoading && emailOk,
                     isLoading = isLoading,
                     onClick = { if (emailOk) onRequestCode(email) }
@@ -209,15 +214,15 @@ fun AuthScreen(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Изменить адрес",
+                            contentDescription = t("Изменить адрес", "Мекенжайды өзгерту", "Change address"),
                             tint = muted,
                             modifier = Modifier.size(16.dp)
                         )
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Введите код", color = onBg, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("Отправили письмо на $email", color = muted, fontSize = 13.sp)
+                        Text(t("Введите код", "Кодты енгізіңіз", "Enter the code"), color = onBg, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(t("Отправили письмо на $email", "$email мекенжайына хат жібердік", "We sent an email to $email"), color = muted, fontSize = 13.sp)
                     }
                 }
 
@@ -252,7 +257,11 @@ fun AuthScreen(
                             .padding(12.dp)
                     ) {
                         Text(
-                            "Локальный режим: код никуда не отправляется. Ваш код — $devCode",
+                            t(
+                                "Локальный режим: код никуда не отправляется. Ваш код — $devCode",
+                                "Жергілікті режим: код ешқайда жіберілмейді. Сіздің кодыңыз — $devCode",
+                                "Local mode: the code is sent nowhere. Your code is $devCode",
+                            ),
                             color = sarqytAccent(),
                             fontSize = 12.5.sp,
                             lineHeight = 17.sp
@@ -263,7 +272,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(20.dp))
 
                 BrandButton(
-                    text = "Войти",
+                    text = t("Войти", "Кіру", "Sign in"),
                     enabled = !isLoading && code.length == CODE_LENGTH,
                     isLoading = isLoading,
                     onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) }
@@ -271,7 +280,7 @@ fun AuthScreen(
 
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Отправить код повторно",
+                    t("Отправить код повторно", "Кодты қайта жіберу", "Send the code again"),
                     color = sarqytAccent(),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -287,7 +296,11 @@ fun AuthScreen(
 
         // Дисклеймер — вне карточки, на фоне экрана: это сноска, а не часть формы.
         Text(
-            "Продолжая, вы соглашаетесь с Условиями использования и Политикой конфиденциальности",
+            t(
+                "Продолжая, вы соглашаетесь с Условиями использования и Политикой конфиденциальности",
+                "Жалғастыра отырып, сіз Пайдалану шарттары мен Құпиялық саясатына келісесіз",
+                "By continuing you agree to the Terms of Use and the Privacy Policy",
+            ),
             color = subtle,
             fontSize = 11.sp,
             lineHeight = 16.sp,

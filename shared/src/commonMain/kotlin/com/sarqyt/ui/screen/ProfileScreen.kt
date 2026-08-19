@@ -13,6 +13,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Receipt
@@ -29,6 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.theme.*
 import com.sarqyt.viewmodel.ThemeMode
+import com.sarqyt.model.City
+import com.sarqyt.ui.i18n.Lang
+import com.sarqyt.ui.i18n.t
+import com.sarqyt.ui.i18n.title
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.UserProfile
@@ -45,6 +51,12 @@ fun ProfileScreen(
     totalSavedCo2: Float,
     themeMode: ThemeMode,
     notificationsEnabled: Boolean,
+    /** Город витрины. Переехал сюда из шапки: его меняют раз в жизни. */
+    selectedCity: City,
+    onCityClick: () -> Unit,
+    /** Язык интерфейса: тремя кнопками, как и тема. */
+    language: Lang,
+    onLanguageChange: (Lang) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onNotificationsChange: (Boolean) -> Unit,
     onOpenOrders: () -> Unit,
@@ -53,7 +65,6 @@ fun ProfileScreen(
     onBack: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
-    val bg = if (isDark) DarkBackground else SlateBackground
     val surface = if (isDark) DarkCard else SlateCard
     val onBg = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -66,7 +77,9 @@ fun ProfileScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(bg)
+            // Тот же фон, что и на остальных экранах: профиль — не отдельное
+            // приложение, и плоская заливка выдавала бы его переходом.
+            .sarqytBackground()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
@@ -87,9 +100,9 @@ fun ProfileScreen(
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = muted, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(18.dp))
             }
-            Text("Профиль", fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = onBg)
+            Text(t("Профиль", "Профиль", "Profile"), fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = onBg)
         }
 
         // Аватар + имя
@@ -128,7 +141,11 @@ fun ProfileScreen(
                 if (user.age != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.Default.Cake, contentDescription = null, tint = subtle, modifier = Modifier.size(12.dp))
-                        Text("${user.age} лет", color = muted, fontSize = 13.sp)
+                        Text(
+                            t("${user.age} лет", "${user.age} жаста", "${user.age} years old"),
+                            color = muted,
+                            fontSize = 13.sp,
+                        )
                     }
                 }
             }
@@ -138,22 +155,35 @@ fun ProfileScreen(
 
         // Эко-статистика
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Сэкономлено", "${totalSavedMoney.formatTenge()} ₸", surface, border, onBg, subtle, Modifier.weight(1f))
-            StatCard("CO₂ предотвращено", "${totalSavedCo2.formatOneDecimal()} кг", surface, border, onBg, subtle, Modifier.weight(1f))
+            StatCard(t("Сэкономлено", "Үнемделді", "Saved"), "${totalSavedMoney.formatTenge()} ₸", surface, border, onBg, subtle, Modifier.weight(1f))
+            StatCard(
+                t("CO₂ предотвращено", "CO₂ болдырмалды", "CO₂ prevented"),
+                t(
+                    "${totalSavedCo2.formatOneDecimal()} кг",
+                    "${totalSavedCo2.formatOneDecimal()} кг",
+                    "${totalSavedCo2.formatOneDecimal()} kg",
+                ), surface, border, onBg, subtle, Modifier.weight(1f))
         }
 
         Spacer(Modifier.height(24.dp))
 
         // История заказов
-        SectionTitle("Заказы", muted)
+        SectionTitle(t("Заказы", "Тапсырыстар", "Orders"), muted)
         SettingsCard(surface, border) {
             val pastCount = orders.count { it.status != OrderStatus.ACTIVE }
             val activeCount = orders.count { it.status == OrderStatus.ACTIVE }
             SettingsRow(
                 icon = Icons.Default.Receipt,
-                title = "История заказов",
-                subtitle = if (orders.isEmpty()) "Пока нет заказов"
-                else "Активных: $activeCount · Завершённых: $pastCount",
+                title = t("История заказов", "Тапсырыс тарихы", "Order history"),
+                subtitle = if (orders.isEmpty()) {
+                    t("Пока нет заказов", "Әзірге тапсырыс жоқ", "No orders yet")
+                } else {
+                    t(
+                        "Активных: $activeCount · Завершённых: $pastCount",
+                        "Белсенді: $activeCount · Аяқталған: $pastCount",
+                        "Active: $activeCount · Completed: $pastCount",
+                    )
+                },
                 onBg = onBg, subtle = subtle,
                 onClick = onOpenOrders
             )
@@ -163,7 +193,7 @@ fun ProfileScreen(
 
         // Sarqyt App Plus: подписка ещё не запущена. Кнопки оплаты здесь сознательно нет —
         // платная подписка на функции внутри приложения потребует Google Play Billing.
-        SectionTitle("Подписка", muted)
+        SectionTitle(t("Подписка", "Жазылым", "Subscription"), muted)
         SettingsCard(surface, border) {
             Row(
                 modifier = Modifier
@@ -181,7 +211,11 @@ fun ProfileScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Sarqyt App Plus", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
                     Text(
-                        "Фиксированные пакеты и ранний доступ — скоро",
+                        t(
+                            "Фиксированные пакеты и ранний доступ — скоро",
+                            "Тұрақты бокстар мен ерте қолжетімділік — жақында",
+                            "Fixed boxes and early access — coming soon",
+                        ),
                         color = subtle,
                         fontSize = 12.sp
                     )
@@ -193,7 +227,7 @@ fun ProfileScreen(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        "СКОРО",
+                        t("СКОРО", "ЖАҚЫНДА", "SOON"),
                         color = sarqytAccent(),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -205,8 +239,78 @@ fun ProfileScreen(
 
         Spacer(Modifier.height(24.dp))
 
+        // Город
+        SectionTitle(t("Город", "Қала", "City"), muted)
+        SettingsCard(surface, border) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onCityClick)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.Default.LocationOn, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(20.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(selectedCity.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
+                    Text(
+                        t(
+                            "Витрина показывает еду этого города",
+                            "Витрина осы қаланың тағамын көрсетеді",
+                            "The storefront shows food from this city",
+                        ),
+                        color = subtle,
+                        fontSize = 12.sp,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        // Язык
+        SectionTitle(t("Язык", "Тіл", "Language"), muted)
+        SettingsCard(surface, border) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Lang.entries.forEach { lang ->
+                    val active = lang == language
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (active) {
+                                    if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight
+                                } else Color.Transparent,
+                            )
+                            .clickable { onLanguageChange(lang) }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // Название языка всегда на нём самом: человек,
+                        // открывший приложение на незнакомом языке, ищет
+                        // глазами «Русский», а не перевод этого слова.
+                        Text(
+                            lang.title,
+                            fontSize = 13.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) sarqytAccent() else muted,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
         // Тема
-        SectionTitle("Тема оформления", muted)
+        SectionTitle(t("Тема оформления", "Безендіру тақырыбы", "Appearance"), muted)
         SettingsCard(surface, border) {
             Row(
                 modifier = Modifier
@@ -230,7 +334,7 @@ fun ProfileScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            mode.displayName,
+                            mode.title(),
                             fontSize = 13.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             color = if (active) {
@@ -245,7 +349,7 @@ fun ProfileScreen(
         Spacer(Modifier.height(24.dp))
 
         // Уведомления
-        SectionTitle("Уведомления", muted)
+        SectionTitle(t("Уведомления", "Хабарламалар", "Notifications"), muted)
         SettingsCard(surface, border) {
             Row(
                 modifier = Modifier
@@ -256,8 +360,21 @@ fun ProfileScreen(
             ) {
                 Icon(Icons.Default.Notifications, contentDescription = null, tint = subtle, modifier = Modifier.size(20.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Push-уведомления", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
-                    Text("Новые пакеты и статус заказов", color = subtle, fontSize = 12.sp)
+                    Text(
+                        t("Push-уведомления", "Push-хабарламалар", "Push notifications"),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = onBg,
+                    )
+                    Text(
+                        t(
+                            "Новые пакеты и статус заказов",
+                            "Жаңа бокстар және тапсырыс күйі",
+                            "New boxes and order updates",
+                        ),
+                        color = subtle,
+                        fontSize = 12.sp,
+                    )
                 }
                 Switch(
                     checked = notificationsEnabled,
@@ -276,7 +393,7 @@ fun ProfileScreen(
         SettingsCard(surface, border) {
             SettingsRow(
                 icon = Icons.AutoMirrored.Filled.Logout,
-                title = "Выйти из аккаунта",
+                title = t("Выйти из аккаунта", "Аккаунттан шығу", "Sign out"),
                 subtitle = null,
                 onBg = Color(0xFFEF4444), subtle = subtle,
                 iconTint = Color(0xFFEF4444),
@@ -291,8 +408,12 @@ fun ProfileScreen(
         SettingsCard(surface, border) {
             SettingsRow(
                 icon = Icons.Filled.DeleteForever,
-                title = "Удалить аккаунт",
-                subtitle = "Профиль и данные будут стёрты без возможности восстановить",
+                title = t("Удалить аккаунт", "Аккаунтты жою", "Delete account"),
+                subtitle = t(
+                    "Профиль и данные будут стёрты без возможности восстановить",
+                    "Профиль мен деректер қалпына келтірусіз өшіріледі",
+                    "Your profile and data are erased with no way back",
+                ),
                 onBg = Color(0xFFEF4444), subtle = subtle,
                 iconTint = Color(0xFFEF4444),
                 onClick = { showDeleteDialog = true }
@@ -306,10 +427,14 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
             containerColor = surface,
-            title = { Text("Выйти из аккаунта?", fontWeight = FontWeight.Bold, color = onBg) },
+            title = { Text(t("Выйти из аккаунта?", "Аккаунттан шығасыз ба?", "Sign out?"), fontWeight = FontWeight.Bold, color = onBg) },
             text = {
                 Text(
-                    "Заказы и статистика хранятся только на этом устройстве и будут удалены при выходе.",
+                    t(
+                        "Заказы и статистика хранятся только на этом устройстве и будут удалены при выходе.",
+                        "Тапсырыстар мен статистика тек осы құрылғыда сақталады және шыққанда өшіріледі.",
+                        "Orders and stats live only on this device and are removed when you sign out.",
+                    ),
                     color = muted
                 )
             },
@@ -318,12 +443,12 @@ fun ProfileScreen(
                     showLogoutDialog = false
                     onLogout()
                 }) {
-                    Text("Выйти", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                    Text(t("Выйти", "Шығу", "Sign out"), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("Отмена", color = muted)
+                    Text(t("Отмена", "Болдырмау", "Cancel"), color = muted)
                 }
             }
         )
@@ -333,11 +458,17 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             containerColor = surface,
-            title = { Text("Удалить аккаунт?", fontWeight = FontWeight.Bold, color = onBg) },
+            title = { Text(t("Удалить аккаунт?", "Аккаунтты жоясыз ба?", "Delete account?"), fontWeight = FontWeight.Bold, color = onBg) },
             text = {
                 Text(
-                    "Имя, телефон и профиль будут удалены с сервера, а история заказов " +
-                        "обезличена. Действие необратимо: восстановить аккаунт нельзя.",
+                    t(
+                        "Имя, телефон и профиль будут удалены с сервера, а история заказов обезличена. " +
+                            "Действие необратимо: восстановить аккаунт нельзя.",
+                        "Аты, телефоны және профилі серверден өшіріледі, тапсырыс тарихы иесіздендіріледі. " +
+                            "Әрекет қайтарылмайды: аккаунтты қалпына келтіру мүмкін емес.",
+                        "Your name, phone and profile are deleted from the server and order history is anonymised. " +
+                            "This cannot be undone.",
+                    ),
                     color = muted
                 )
             },
@@ -346,12 +477,12 @@ fun ProfileScreen(
                     showDeleteDialog = false
                     onDeleteAccount()
                 }) {
-                    Text("Удалить", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                    Text(t("Удалить", "Жою", "Delete"), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Отмена", color = muted)
+                    Text(t("Отмена", "Болдырмау", "Cancel"), color = muted)
                 }
             }
         )

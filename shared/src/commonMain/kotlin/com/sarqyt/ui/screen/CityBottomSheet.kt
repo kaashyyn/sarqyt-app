@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.City
 
@@ -52,14 +53,14 @@ fun CityBottomSheet(
                 .padding(bottom = 32.dp)
         ) {
             Text(
-                text = "Выберите город",
+                text = t("Выберите город", "Қаланы таңдаңыз", "Choose your city"),
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 24.sp,
                 color = onSurface
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Показываем заведения поблизости",
+                text = t("Показываем заведения поблизости", "Маңайдағы мекемелерді көрсетеміз", "We show venues near you"),
                 color = muted,
                 fontSize = 14.sp
             )
@@ -113,7 +114,7 @@ fun CityBottomSheet(
                         ) {
                             Icon(
                                 Icons.Default.Check,
-                                contentDescription = "Выбран",
+                                contentDescription = t("Выбран", "Таңдалды", "Selected"),
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -131,7 +132,11 @@ fun CityBottomSheet(
 
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Скоро в других городах Казахстана",
+                text = t(
+                    "Скоро в других городах Казахстана",
+                    "Жақында Қазақстанның басқа қалаларында",
+                    "Coming soon to other cities of Kazakhstan",
+                ),
                 color = subtle,
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth(),

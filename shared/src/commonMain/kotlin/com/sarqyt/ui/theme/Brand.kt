@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.sarqyt.ui.i18n.t
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -214,7 +215,7 @@ fun SarqytWordmark(
         if (subtitle) {
             Spacer(Modifier.height(3.dp))
             Text(
-                "СПАСИ ЕДУ · QAZAQSTAN",
+                t("СПАСИ ЕДУ · QAZAQSTAN", "ТАҒАМДЫ ҚҰТҚАР · QAZAQSTAN", "SAVE FOOD · QAZAQSTAN"),
                 color = if (onBrand) Color.White.copy(alpha = 0.75f)
                     else if (isDark) DarkTextLight else SlateTextLight,
                 fontSize = (fontSize * 0.36f).sp,

@@ -39,6 +39,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.sarqyt.platform.QrCodeImage
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
@@ -75,7 +76,7 @@ fun OrdersScreen(
             .padding(horizontal = 20.dp)
     ) {
         Text(
-            text = "Мои спасения",
+            text = t("Мои спасения", "Менің құтқаруларым", "My rescues"),
             fontWeight = FontWeight.ExtraBold,
             fontSize = 30.sp,
             color = onBg,
@@ -92,7 +93,7 @@ fun OrdersScreen(
                         modifier = Modifier.size(64.dp)
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text("У вас пока нет активных заказов.", color = muted, fontWeight = FontWeight.Medium)
+                    Text(t("У вас пока нет активных заказов.", "Әзірге белсенді тапсырыс жоқ.", "No active orders yet."), color = muted, fontWeight = FontWeight.Medium)
                 }
             }
         } else {
@@ -106,7 +107,7 @@ fun OrdersScreen(
                 if (pastOrders.isNotEmpty()) {
                     item(key = "past-header") {
                         Text(
-                            "ПРОШЛЫЕ ЗАКАЗЫ",
+                            t("ПРОШЛЫЕ ЗАКАЗЫ", "ӨТКЕН ТАПСЫРЫСТАР", "PAST ORDERS"),
                             color = subtle,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -165,7 +166,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Заказ ${order.id}",
+                            text = t("Заказ ${order.id}", "Тапсырыс ${order.id}", "Order ${order.id}"),
                             color = subtle,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -211,7 +212,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                         Icon(Icons.Default.AccessTime, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(20.dp))
                     }
                     Column {
-                        Text("Заберите сегодня в интервале:", color = subtle, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(t("Заберите сегодня в интервале:", "Бүгін мына аралықта алыңыз:", "Pick up today between:"), color = subtle, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         Text(order.listing.pickupTime, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = onSurface)
                     }
                 }
@@ -234,7 +235,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                         modifier = Modifier.size(48.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Покажите QR на кассе", color = muted, fontSize = 12.sp)
+                        Text(t("Покажите QR на кассе", "Кассада QR-ды көрсетіңіз", "Show the QR at the till"), color = muted, fontSize = 12.sp)
                         Spacer(Modifier.height(6.dp))
                         Box(
                             modifier = Modifier
@@ -249,7 +250,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    "Открыть билет",
+                                    t("Открыть билет", "Билетті ашу", "Open ticket"),
                                     color = sarqytAccent(),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -273,8 +274,8 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                     Text(order.date, color = subtle, fontSize = 12.sp)
                     Text(
                         when (order.status) {
-                            OrderStatus.PICKED_UP -> "Пакет получен"
-                            OrderStatus.CANCELLED -> "Заказ отменён"
+                            OrderStatus.PICKED_UP -> t("Пакет получен", "Бокс алынды", "Box picked up")
+                            OrderStatus.CANCELLED -> t("Заказ отменён", "Тапсырыс тоқтатылды", "Order cancelled")
                             else -> ""
                         },
                         color = muted, fontSize = 12.sp, fontWeight = FontWeight.Medium
@@ -289,22 +290,22 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
 private fun StatusBadge(status: OrderStatus, isDark: Boolean, compact: Boolean = false) {
     val (label, fg, bgColor) = when (status) {
         OrderStatus.ACTIVE -> Triple(
-            "АКТИВЕН",
+            t("АКТИВЕН", "БЕЛСЕНДІ", "ACTIVE"),
             sarqytAccent(),
             if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight
         )
         OrderStatus.PICKED_UP -> Triple(
-            "ПОЛУЧЕН",
+            t("ПОЛУЧЕН", "АЛЫНДЫ", "PICKED UP"),
             if (isDark) Color(0xFF93C5FD) else Color(0xFF2563EB),
             if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.4f) else Color(0xFFDBEAFE)
         )
         OrderStatus.NO_SHOW -> Triple(
-            "НЕ ЗАБРАЛИ",
+            t("НЕ ЗАБРАЛИ", "АЛЫНБАДЫ", "NOT COLLECTED"),
             if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
             if (isDark) Color(0xFF78350F).copy(alpha = 0.45f) else Color(0xFFFEF3C7)
         )
         OrderStatus.CANCELLED -> Triple(
-            "ОТМЕНЁН",
+            t("ОТМЕНЁН", "ТОҚТАТЫЛДЫ", "CANCELLED"),
             if (isDark) DarkTextMuted else SlateTextMuted,
             if (isDark) DarkBorder.copy(alpha = 0.5f) else Color(0xFFF1F5F9)
         )
@@ -357,7 +358,7 @@ private fun TicketDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Билет", fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = onSurface)
+                Text(t("Билет", "Билет", "Ticket"), fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = onSurface)
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -366,7 +367,7 @@ private fun TicketDialog(
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = muted, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Close, contentDescription = t("Закрыть", "Жабу", "Close"), tint = muted, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -406,13 +407,13 @@ private fun TicketDialog(
                     when {
                         isPickedUp -> Icon(
                             Icons.Default.CheckCircle,
-                            contentDescription = "Пакет получен",
+                            contentDescription = t("Пакет получен", "Бокс алынды", "Box picked up"),
                             tint = SarqytGreen,
                             modifier = Modifier.size(96.dp)
                         )
                         isCancelled -> Icon(
                             Icons.Default.Cancel,
-                            contentDescription = "Заказ отменён",
+                            contentDescription = t("Заказ отменён", "Тапсырыс тоқтатылды", "Order cancelled"),
                             tint = Color(0xFF94A3B8),
                             modifier = Modifier.size(96.dp)
                         )
@@ -423,7 +424,7 @@ private fun TicketDialog(
                 Spacer(Modifier.height(16.dp))
 
                 // Человекочитаемый код — если сканер не сработал
-                Text("КОД ЗАКАЗА", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text(t("КОД ЗАКАЗА", "ТАПСЫРЫС КОДЫ", "ORDER CODE"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text(
                     order.id,
                     color = if (isCancelled) subtle else sarqytAccent(),
@@ -439,11 +440,11 @@ private fun TicketDialog(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
-                        Text("ВРЕМЯ ЗАБОРА", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(t("ВРЕМЯ ЗАБОРА", "АЛУ УАҚЫТЫ", "PICKUP TIME"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Text(order.listing.pickupTime, color = onSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("ДАТА", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(t("ДАТА", "КҮНІ", "DATE"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Text(order.date, color = onSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
@@ -454,7 +455,11 @@ private fun TicketDialog(
             when (order.status) {
                 OrderStatus.ACTIVE -> {
                     Text(
-                        "Покажите QR-код или назовите код заказа сотруднику заведения",
+                        t(
+                            "Покажите QR-код или назовите код заказа сотруднику заведения",
+                            "QR-кодты көрсетіңіз немесе тапсырыс кодын мекеме қызметкеріне айтыңыз",
+                            "Show the QR code or tell the order code to the staff",
+                        ),
                         color = muted, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp
                     )
                     Spacer(Modifier.height(16.dp))
@@ -472,7 +477,7 @@ private fun TicketDialog(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    "КОД ВЫДАЧИ",
+                                    t("КОД ВЫДАЧИ", "БЕРУ КОДЫ", "PICKUP CODE"),
                                     color = sarqytAccent(),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -493,19 +498,31 @@ private fun TicketDialog(
                         onClick = { onCancelOrder(order.id) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Отменить заказ", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(t("Отменить заказ", "Тапсырыстан бас тарту", "Cancel order"), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
                 OrderStatus.PICKED_UP -> Text(
-                    "Пакет получен — спасибо, что спасаете еду!",
+                    t(
+                        "Пакет получен — спасибо, что спасаете еду!",
+                        "Бокс алынды — тағамды құтқарғаныңыз үшін рақмет!",
+                        "Box picked up — thank you for saving food!",
+                    ),
                     color = muted, fontSize = 13.sp, textAlign = TextAlign.Center
                 )
                 OrderStatus.NO_SHOW -> Text(
-                    "Заказ не забрали до конца окна выдачи. Деньги остаются заведению — еда была собрана.",
+                    t(
+                        "Заказ не забрали до конца окна выдачи. Деньги остаются заведению — еда была собрана.",
+                        "Тапсырыс беру уақыты аяқталғанша алынбады. Ақша мекемеде қалады — тағам жиналған болатын.",
+                        "The order was not collected before the window closed. The money stays with the venue — the food was packed.",
+                    ),
                     color = muted, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp
                 )
                 OrderStatus.CANCELLED -> Text(
-                    "Заказ отменён. Деньги вернутся в течение 3 рабочих дней.",
+                    t(
+                        "Заказ отменён. Деньги вернутся в течение 3 рабочих дней.",
+                        "Тапсырыс тоқтатылды. Ақша 3 жұмыс күні ішінде қайтарылады.",
+                        "Order cancelled. The money comes back within 3 business days.",
+                    ),
                     color = muted, fontSize = 13.sp, textAlign = TextAlign.Center
                 )
             }

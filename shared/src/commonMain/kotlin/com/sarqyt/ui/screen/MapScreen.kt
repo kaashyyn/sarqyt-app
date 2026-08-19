@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.platform.MapFocus
 import com.sarqyt.platform.PlatformMap
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
 
@@ -132,7 +133,15 @@ private fun NearbyCounter(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (count == 0) "Рядом пока пусто" else "$count ${venueWord(count)} рядом",
+                if (count == 0) {
+                    t("Рядом пока пусто", "Маңайда әзірге бос", "Nothing nearby yet")
+                } else {
+                    t(
+                        "$count ${venueWord(count)} рядом",
+                        "Маңайда $count мекеме",
+                        "$count ${if (count == 1) "venue" else "venues"} nearby",
+                    )
+                },
                 color = onSurface,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
@@ -158,11 +167,14 @@ private fun EmptyHint(
             modifier = Modifier.padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Сегодня боксов нет", color = onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            Text(t("Сегодня боксов нет", "Бүгін бокс жоқ", "No boxes today"), color = onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Заведения выставляют их ближе к вечеру — загляните позже " +
-                    "или выберите другой город.",
+                t(
+                    "Заведения выставляют их ближе к вечеру — загляните позже или выберите другой город.",
+                    "Мекемелер оларды кешке қарай шығарады — кейінірек қараңыз немесе басқа қаланы таңдаңыз.",
+                    "Venues put them out closer to the evening — check later or pick another city.",
+                ),
                 color = muted,
                 fontSize = 13.sp,
                 lineHeight = 18.sp
@@ -229,7 +241,7 @@ private fun VenuePin(
             if (active) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Нажмите ещё раз, чтобы открыть",
+                    t("Нажмите ещё раз, чтобы открыть", "Ашу үшін тағы бір рет басыңыз", "Tap again to open"),
                     color = muted,
                     fontSize = 11.sp
                 )
@@ -238,7 +250,12 @@ private fun VenuePin(
     }
 }
 
-/** «1 заведение», «3 заведения», «7 заведений». */
+/**
+ * «1 заведение», «3 заведения», «7 заведений».
+ *
+ * Только для русского: в казахском и английском счётное слово не
+ * склоняется, и там строка собирается без этой функции.
+ */
 private fun venueWord(count: Int): String {
     val tens = count % 100
     if (tens in 11..14) return "заведений"

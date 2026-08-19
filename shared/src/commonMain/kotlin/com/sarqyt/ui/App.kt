@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +23,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sarqyt.ui.screen.*
+import com.sarqyt.ui.i18n.LocalLang
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.viewmodel.AppStage
 import com.sarqyt.viewmodel.ConnectionStatus
@@ -52,7 +55,10 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
+    // Язык раздаётся всему дереву отсюда: строка сама решает, на каком
+    // языке ей показаться, и прокидывать его через каждый экран не нужно.
     SarqytTheme(darkTheme = darkTheme) {
+        CompositionLocalProvider(LocalLang provides uiState.language) {
         when (uiState.appStage) {
             AppStage.AUTH -> AuthScreen(
                 isLoading = uiState.isAuthLoading,
@@ -68,6 +74,7 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
                 onSkip = viewModel::skipOnboarding
             )
             AppStage.MAIN -> SarqytApp(viewModel)
+        }
         }
     }
 }
@@ -132,6 +139,10 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     if (showProfile) {
         ProfileScreen(
             user = uiState.user,
+            selectedCity = uiState.selectedCity,
+            onCityClick = { showCitySheet = true },
+            language = uiState.language,
+            onLanguageChange = viewModel::setLanguage,
             orders = uiState.orders,
             totalSavedMoney = uiState.totalSavedMoney,
             totalSavedCo2 = uiState.totalSavedCo2,
@@ -153,18 +164,30 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             },
             onBack = { showProfile = false }
         )
+        // Шторка города живёт и здесь: выбор города переехал из шапки
+        // в профиль, а профиль — отдельный экран, который выходит из
+        // composable раньше, чем доходит очередь до шторок ниже.
+        if (showCitySheet) {
+            CityBottomSheet(
+                selectedCity = uiState.selectedCity,
+                sheetState = citySheetState,
+                onCitySelect = { city ->
+                    viewModel.selectCity(city)
+                    showCitySheet = false
+                },
+                onDismiss = { showCitySheet = false },
+            )
+        }
         return
     }
 
+    SarqytBackground {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SarqytTopBar(
-                connectionStatus = uiState.connectionStatus,
-                selectedCity = uiState.selectedCity,
                 user = uiState.user,
                 unreadCount = uiState.activeOrderCount,
-                onCityClick = { showCitySheet = true },
                 onNotificationsClick = { showNotifications = true },
                 onProfileClick = { showProfile = true }
             )
@@ -175,7 +198,10 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 orderCount = uiState.activeOrderCount,
                 onTabSelect = { currentTab = it }
             )
-        }
+        },
+        // Фон рисуется под всем экраном, поэтому Scaffold своей заливки
+        // не кладёт: иначе свечение оказалось бы под ней и не было видно.
+        containerColor = Color.Transparent,
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             when (currentTab) {
@@ -195,7 +221,13 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                     onRefresh = viewModel::refreshOrders
                 )
             }
+
+            // Про связь говорим только тогда, когда её нет. Постоянная
+            // надпись «на связи» сообщала ровно то, что человек и так
+            // видит по работающему экрану, и занимала место в шапке.
+            ConnectionBanner(uiState.connectionStatus)
         }
+    }
     }
 
     if (showNotifications) {
@@ -269,30 +301,23 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     }
 }
 
+/**
+ * Шапка: знак слева, колокольчик и профиль справа.
+ *
+ * Города и надписи «на связи» здесь больше нет. Статус связи повторял
+ * то, что человек и так видит по работающему экрану, а выбор города
+ * переехал в профиль: его меняют раз в жизни, а место в шапке он занимал
+ * постоянно — рядом со знаком, то есть на самом видном месте экрана.
+ */
 @Composable
 private fun SarqytTopBar(
-    connectionStatus: ConnectionStatus,
-    selectedCity: City,
     user: UserProfile,
     /** Сколько заказов ждут человека: точка на колокольчике — про них. */
     unreadCount: Int,
-    onCityClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
-    val subtle = if (isDark) DarkTextLight else SlateTextLight
-
-    val dotColor = when (connectionStatus) {
-        ConnectionStatus.ONLINE -> SarqytGreen
-        ConnectionStatus.LOADING -> Color(0xFFF59E0B)
-        ConnectionStatus.OFFLINE -> Color(0xFFEF4444)
-    }
-    val statusLabel = when (connectionStatus) {
-        ConnectionStatus.ONLINE -> "на связи"
-        ConnectionStatus.LOADING -> "подключение…"
-        ConnectionStatus.OFFLINE -> "нет соединения"
-    }
 
     Surface(
         // Приподнятая подложка шапки — аналог `--sq-bg-elev` с сайта.
@@ -309,28 +334,7 @@ private fun SarqytTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                SarqytWordmark(fontSize = 25, subtitle = false)
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCityClick)
-                ) {
-                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(12.dp))
-                    Text(selectedCity.name, color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Выбрать город", tint = subtle, modifier = Modifier.size(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Text(statusLabel, color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                }
-            }
+            SarqytWordmark(fontSize = 25, subtitle = false)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -348,9 +352,9 @@ private fun SarqytTopBar(
                 Icon(
                     Icons.Default.NotificationsNone,
                     contentDescription = if (unreadCount > 0) {
-                        "Уведомления, ждут заказов: $unreadCount"
+                        t("Уведомления, ждут заказов: $unreadCount", "Хабарламалар, күтудегі тапсырыс: $unreadCount", "Notifications, $unreadCount waiting")
                     } else {
-                        "Уведомления"
+                        t("Уведомления", "Хабарламалар", "Notifications")
                     },
                     tint = if (isDark) DarkTextMuted else SlateTextMuted,
                     modifier = Modifier.size(20.dp)
@@ -384,7 +388,7 @@ private fun SarqytTopBar(
                 } else {
                     Icon(
                         Icons.Default.Person,
-                        contentDescription = "Профиль",
+                        contentDescription = t("Профиль", "Профиль", "Profile"),
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier.size(20.dp)
                     )
@@ -395,10 +399,19 @@ private fun SarqytTopBar(
     }
 }
 
-enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    FEED("Витрина", Icons.Default.Store, Icons.Default.Store),
-    MAP("Карта", Icons.Default.Map, Icons.Default.Map),
-    ORDERS("Билеты", Icons.Default.Receipt, Icons.Default.Receipt)
+enum class Tab(val icon: ImageVector, val selectedIcon: ImageVector) {
+    FEED(Icons.Default.Store, Icons.Default.Store),
+    MAP(Icons.Default.Map, Icons.Default.Map),
+    ORDERS(Icons.Default.Receipt, Icons.Default.Receipt)
+}
+
+/** Подпись вкладки. Не в самом enum: перевод бывает только внутри composable. */
+@Composable
+@ReadOnlyComposable
+private fun Tab.label(): String = when (this) {
+    Tab.FEED -> t("Витрина", "Витрина", "Storefront")
+    Tab.MAP -> t("Карта", "Карта", "Map")
+    Tab.ORDERS -> t("Билеты", "Билеттер", "Tickets")
 }
 
 @Composable
@@ -430,13 +443,13 @@ private fun SarqytBottomNav(
                     ) {
                         Icon(
                             if (selected) tab.selectedIcon else tab.icon,
-                            contentDescription = tab.label,
+                            contentDescription = tab.label(),
                             modifier = Modifier.size(24.dp)
                         )
                     }
                 },
                 label = {
-                    Text(tab.label, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(tab.label(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 },
                 colors = NavigationBarItemDefaults.colors(
                     // Мятная плашка со светлой темы на ночном фоне светилась
@@ -450,5 +463,47 @@ private fun SarqytBottomNav(
                 )
             )
         }
+    }
+}
+
+/**
+ * Полоска о потерянной связи.
+ *
+ * Показывается только тогда, когда есть о чём сказать. Пока всё работает,
+ * человеку не нужно сообщать, что всё работает: он это видит. А вот
+ * пустая лента без объяснения выглядит как «еды рядом нет» — хотя дело
+ * в сети.
+ */
+@Composable
+private fun BoxScope.ConnectionBanner(status: ConnectionStatus) {
+    if (status == ConnectionStatus.ONLINE) return
+
+    val isDark = LocalDarkTheme.current
+    val (dot, label) = when (status) {
+        ConnectionStatus.LOADING -> Color(0xFFF59E0B) to t("Подключаемся…", "Қосылудамыз…", "Connecting…")
+        else -> Color(0xFFEF4444) to t(
+            "Нет соединения — показываем, что успели загрузить",
+            "Байланыс жоқ — жүктелгенін көрсетіп тұрмыз",
+            "No connection — showing what we already loaded",
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isDark) DarkBackgroundElevated else SlateCard)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dot))
+        Text(
+            label,
+            color = if (isDark) DarkTextMuted else SlateTextMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }

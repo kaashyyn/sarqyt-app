@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
@@ -162,7 +163,7 @@ fun DetailBottomSheet(
                 }
                 Column {
                     Text(
-                        if (listing.kind == ListingKind.ITEM) listing.title else "Пакет-Сюрприз",
+                        if (listing.kind == ListingKind.ITEM) listing.title else t("Пакет-Сюрприз", "Сюрприз-бокс", "Surprise box"),
                         fontWeight = FontWeight.Bold,
                         color = if (isDark) Color(0xFFFCD34D) else Color(0xFF78350F),
                         fontSize = 14.sp,
@@ -191,12 +192,12 @@ fun DetailBottomSheet(
                         Icon(Icons.Default.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
                     }
                     Column {
-                        Text("ВРЕМЯ ЗАБОРА", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(t("ВРЕМЯ ЗАБОРА", "АЛУ УАҚЫТЫ", "PICKUP TIME"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Text(listing.pickupTime, color = onSurface, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("ОСТАЛОСЬ", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text(t("ОСТАЛОСЬ", "ҚАЛДЫ", "LEFT"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text(
                         text = "${listing.bagsLeft} шт",
                         color = Color(0xFFDC2626),
@@ -220,7 +221,7 @@ fun DetailBottomSheet(
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Column {
-                        Text("К ОПЛАТЕ", color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(t("К ОПЛАТЕ", "ТӨЛЕУГЕ", "TO PAY"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Row(
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -256,7 +257,11 @@ fun DetailBottomSheet(
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp)
                 ) {
                     Text(
-                        text = if (listing.bagsLeft > 0) "Забронировать" else "Распродано",
+                        text = if (listing.bagsLeft > 0) {
+                            t("Забронировать", "Брондау", "Reserve")
+                        } else {
+                            t("Распродано", "Сатылып кетті", "Sold out")
+                        },
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp
                     )

@@ -30,6 +30,8 @@ data class PersistedState(
     val user: UserProfile = UserProfile(),
     val cityId: String = City.DEFAULT.id,
     val themeMode: String = "SYSTEM",
+    /** Язык интерфейса: RU, KZ или EN. */
+    val language: String = "RU",
     val notificationsEnabled: Boolean = true,
     /** Кэш заказов: показать список сразу, не дожидаясь сети. */
     val orders: List<Order> = emptyList(),
@@ -63,6 +65,7 @@ class SarqytStore(filePath: String) {
             user = p[KEY_USER]?.let { decode(it, UserProfile()) } ?: UserProfile(),
             cityId = p[KEY_CITY] ?: City.DEFAULT.id,
             themeMode = p[KEY_THEME] ?: "SYSTEM",
+            language = p[KEY_LANG] ?: "RU",
             notificationsEnabled = p[KEY_NOTIFICATIONS] ?: true,
             orders = p[KEY_ORDERS]?.let { decode(it, emptyList()) } ?: emptyList(),
             savedMoney = p[KEY_SAVED_MONEY] ?: 0,
@@ -79,6 +82,7 @@ class SarqytStore(filePath: String) {
             p[KEY_USER] = json.encodeToString(state.user)
             p[KEY_CITY] = state.cityId
             p[KEY_THEME] = state.themeMode
+            p[KEY_LANG] = state.language
             p[KEY_NOTIFICATIONS] = state.notificationsEnabled
             p[KEY_ORDERS] = json.encodeToString(state.orders)
             p[KEY_SAVED_MONEY] = state.savedMoney
@@ -104,6 +108,7 @@ class SarqytStore(filePath: String) {
         val KEY_USER = stringPreferencesKey("user")
         val KEY_CITY = stringPreferencesKey("city")
         val KEY_THEME = stringPreferencesKey("theme_mode")
+        val KEY_LANG = stringPreferencesKey("language")
         val KEY_NOTIFICATIONS = booleanPreferencesKey("notifications")
         val KEY_ORDERS = stringPreferencesKey("orders")
         val KEY_SAVED_MONEY = intPreferencesKey("saved_money")

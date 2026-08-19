@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.sarqyt.ui.theme.*
+import com.sarqyt.ui.i18n.t
+import com.sarqyt.ui.i18n.title
 import com.sarqyt.viewmodel.ConnectionStatus
 import com.sarqyt.viewmodel.SarqytUiState
 import com.sarqyt.model.Category
@@ -49,30 +51,34 @@ fun FeedScreen(
             .background(bg),
         contentPadding = PaddingValues(bottom = 100.dp)
     ) {
-        // Eco stats card
-        item {
-            EcoStatsCard(
-                savedMoney = uiState.totalSavedMoney,
-                savedCo2 = uiState.totalSavedCo2
-            )
-        }
-
-        // Category filters
+        // В мобильной витрине сначала выбор еды, затем личная статистика:
+        // пользователь сразу понимает, что доступно рядом, и только потом
+        // видит свой накопленный вклад.
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text(
-                    text = "Что спасаем сегодня?",
+                    text = t("Что спасаем сегодня?", "Бүгін нені құтқарамыз?", "What are we saving today?"),
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                     color = if (isDark) DarkText else SlateText,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
+                Text(
+                    text = t(
+                        "Сюрприз-боксы из заведений рядом — со скидкой до 70%",
+                        "Маңайдағы мекемелердің сюрприз-бокстары — 70%-ға дейін жеңілдікпен",
+                        "Surprise boxes from venues nearby — up to 70% off",
+                    ),
+                    fontSize = 13.sp,
+                    color = if (isDark) DarkTextMuted else SlateTextMuted,
+                    modifier = Modifier.padding(bottom = 18.dp)
+                )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
-                    items(Category.entries.filter { it != Category.ALL } + listOf(Category.ALL)) { cat ->
-                        CategoryChip(
+                    items(listOf(Category.ALL) + Category.REAL) { cat ->
+                        CategoryBubble(
                             category = cat,
                             isSelected = cat == uiState.selectedCategory,
                             onClick = { onCategorySelect(cat) }
@@ -80,6 +86,13 @@ fun FeedScreen(
                     }
                 }
             }
+        }
+
+        item {
+            EcoStatsCard(
+                savedMoney = uiState.totalSavedMoney,
+                savedCo2 = uiState.totalSavedCo2,
+            )
         }
 
         // Content
@@ -94,7 +107,11 @@ fun FeedScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "В этой категории пока ничего нет.",
+                        text = t(
+                            "В этой категории пока ничего нет.",
+                            "Бұл санатта әзірге ештеңе жоқ.",
+                            "Nothing in this category yet.",
+                        ),
                         color = if (isDark) DarkTextMuted else SlateTextMuted
                     )
                 }
@@ -137,20 +154,24 @@ private fun EcoStatsCard(savedMoney: Int, savedCo2: Float) {
         )
         Column {
             Text(
-                "Твой эко-вклад",
+                t("Твой эко-вклад", "Сіздің эко-үлесіңіз", "Your eco impact"),
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 20.sp
             )
             Text(
-                "Спасая еду, ты бережёшь планету.",
+                t(
+                    "Спасая еду, ты бережёшь планету.",
+                    "Тағамды құтқара отырып, сіз планетаны сақтайсыз.",
+                    "Saving food, you are saving the planet.",
+                ),
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatPill(
-                    label = "Сэкономлено",
+                    label = t("Сэкономлено", "Үнемделді", "Saved"),
                     value = "${savedMoney.formatTenge()} ₸",
                     modifier = Modifier.weight(1f)
                 )
@@ -180,30 +201,46 @@ private fun StatPill(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () -> Unit) {
+private fun CategoryBubble(category: Category, isSelected: Boolean, onClick: () -> Unit) {
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val border = if (isDark) DarkBorder else SlateBorder
-    // Выбранная категория заливается брендовым градиентом, как акцентные
-    // элементы сайта. Раньше это была заливка цветом текста — почти белая
-    // плашка, спорившая по весу с эко-карточкой над лентой.
+    // Круглые фильтры легче просматривать большим пальцем: иконка остаётся
+    // узнаваемой, а подпись не превращает всю ленту в набор длинных кнопок.
     val bg = if (isSelected) {
         Brush.horizontalGradient(listOf(SarqytGreenBright, SarqytGreenDark))
     } else {
         SolidColor(surface)
     }
-    val textColor = if (isSelected) Color(0xFF04140F) else muted
-    Row(
+    // Тёмный цвет — только для иконки внутри яркого круга. Подпись
+    // лежит под кругом, на фоне экрана: тем же цветом она пропадала
+    // в тёмной теме совсем, и выбранная категория оставалась без имени.
+    val textColor = if (isSelected) sarqytAccent() else muted
+    val bubbleTint = when (category) {
+        Category.BAKERY -> Color(0xFFFFEDD5)
+        Category.CAFE, Category.COFFEE -> Color(0xFFFEF3C7)
+        Category.FASTFOOD, Category.PIZZA -> Color(0xFFFEE2E2)
+        Category.SUSHI -> Color(0xFFE0F2FE)
+        Category.GROCERY, Category.MARKET -> Color(0xFFDCFCE7)
+        Category.DESSERT -> Color(0xFFFCE7F3)
+        Category.NATIONAL -> Color(0xFFEDE9FE)
+        Category.HEALTHY, Category.VEGAN -> Color(0xFFD1FAE5)
+        Category.DRINKS -> Color(0xFFCFFAFE)
+        Category.ALL -> if (isDark) DarkSurfaceAlt else SlateSurfaceAlt
+    }
+    val idleBg = if (isDark) {
+        bubbleTint.copy(alpha = 0.18f)
+    } else {
+        bubbleTint
+    }
+    Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(bg)
-            .border(1.dp, if (isSelected) Color.Transparent else border, RoundedCornerShape(20.dp))
+            .width(72.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(bottom = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val icon = when (category) {
             Category.ALL -> Icons.Default.Explore
@@ -221,8 +258,31 @@ private fun CategoryChip(category: Category, isSelected: Boolean, onClick: () ->
             Category.VEGAN -> Icons.Default.Eco
             Category.MARKET -> Icons.Default.Storefront
         }
-        Icon(icon, contentDescription = null, tint = if (isSelected) Color(0xFF04140F) else muted, modifier = Modifier.size(14.dp))
-        Text(category.displayName, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(CircleShape)
+                .background(if (isSelected) bg else SolidColor(idleBg))
+                .border(1.dp, if (isSelected) Color.Transparent else border, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = category.title(),
+                tint = if (isSelected) Color(0xFF04140F) else muted,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Text(
+            category.title(),
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 
@@ -278,7 +338,11 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                 )
                 // Bags left badge (top-right)
                 Text(
-                    text = "Осталось: ${listing.bagsLeft}",
+                    text = t(
+                        "Осталось: ${listing.bagsLeft}",
+                        "Қалды: ${listing.bagsLeft}",
+                        "Left: ${listing.bagsLeft}",
+                    ),
                     color = Color.White,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,

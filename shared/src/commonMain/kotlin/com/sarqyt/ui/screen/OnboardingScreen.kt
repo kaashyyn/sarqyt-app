@@ -35,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.i18n.t
+import com.sarqyt.ui.i18n.title
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Gender
 
@@ -69,10 +71,10 @@ fun OnboardingScreen(
     var age by remember { mutableIntStateOf(25) }
 
     val stepTitle = when (step) {
-        1 -> "Как вас зовут?"
-        2 -> "Ваш пол"
-        3 -> "Ваш возраст"
-        else -> "Всё готово!"
+        1 -> t("Как вас зовут?", "Атыңыз кім?", "What is your name?")
+        2 -> t("Ваш пол", "Жынысыңыз", "Your gender")
+        3 -> t("Ваш возраст", "Жасыңыз", "Your age")
+        else -> t("Всё готово!", "Бәрі дайын!", "All set!")
     }
     val progress by animateFloatAsState(targetValue = step / 4f, label = "onboardProgress")
 
@@ -114,14 +116,14 @@ fun OnboardingScreen(
                         .clickable { step-- },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = muted, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(16.dp))
                 }
             } else {
                 Spacer(Modifier.size(36.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "ШАГ $step ИЗ 4",
+                    t("ШАГ $step ИЗ 4", "4 ҚАДАМНЫҢ $step-і", "STEP $step OF 4"),
                     color = subtle,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -131,7 +133,7 @@ fun OnboardingScreen(
             }
             if (step < 4) {
                 Text(
-                    "Пропустить",
+                    t("Пропустить", "Өткізіп жіберу", "Skip"),
                     color = subtle,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -218,7 +220,11 @@ fun OnboardingScreen(
                 )
             ) {
                 Text(
-                    if (step == 4) "Начать спасать еду" else "Далее",
+                    if (step == 4) {
+                        t("Начать спасать еду", "Тағам құтқаруды бастау", "Start saving food")
+                    } else {
+                        t("Далее", "Әрі қарай", "Next")
+                    },
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 17.sp
                 )
@@ -268,13 +274,17 @@ private fun NameStep(
 ) {
     StepIcon(Icons.Default.Person, isDark)
     Spacer(Modifier.height(20.dp))
-    Text("Ваше имя", color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
+    Text(t("Ваше имя", "Атыңыз", "Your name"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
     Spacer(Modifier.height(8.dp))
-    Text("Как вас называть в приложении?", color = muted, fontSize = 14.sp)
+    Text(
+        t("Как вас называть в приложении?", "Қосымшада сізді қалай атайық?", "What should we call you in the app?"),
+        color = muted,
+        fontSize = 14.sp,
+    )
     Spacer(Modifier.height(28.dp))
-    OnboardField(firstName, onFirstNameChange, "Введите имя", cardBg, border, onBg, subtle)
+    OnboardField(firstName, onFirstNameChange, t("Введите имя", "Атыңызды енгізіңіз", "Enter your first name"), cardBg, border, onBg, subtle)
     Spacer(Modifier.height(16.dp))
-    OnboardField(lastName, onLastNameChange, "Введите фамилию", cardBg, border, onBg, subtle)
+    OnboardField(lastName, onLastNameChange, t("Введите фамилию", "Тегіңізді енгізіңіз", "Enter your last name"), cardBg, border, onBg, subtle)
 }
 
 @Composable
@@ -315,10 +325,14 @@ private fun GenderStep(
 ) {
     StepIcon(Icons.Default.Groups, isDark)
     Spacer(Modifier.height(20.dp))
-    Text("Ваш пол", color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
+    Text(t("Ваш пол", "Жынысыңыз", "Your gender"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
     Spacer(Modifier.height(8.dp))
     Text(
-        "Необязательно — помогает персонализировать опыт",
+        t(
+            "Необязательно — помогает персонализировать опыт",
+            "Міндетті емес — ұсыныстарды жеке ыңғайлауға көмектеседі",
+            "Optional — helps us tailor what you see",
+        ),
         color = muted, fontSize = 14.sp, textAlign = TextAlign.Center
     )
     Spacer(Modifier.height(28.dp))
@@ -326,20 +340,20 @@ private fun GenderStep(
     val selectedBg = if (isDark) SarqytGreenDarker.copy(alpha = 0.4f) else SarqytGreenExtraLight
 
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        GenderCard(Icons.Default.Male, "Мужской", selected == Gender.MALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
+        GenderCard(Icons.Default.Male, Gender.MALE.title(), selected == Gender.MALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
             onSelect(Gender.MALE)
         }
-        GenderCard(Icons.Default.Female, "Женский", selected == Gender.FEMALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
+        GenderCard(Icons.Default.Female, Gender.FEMALE.title(), selected == Gender.FEMALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
             onSelect(Gender.FEMALE)
         }
     }
     Spacer(Modifier.height(12.dp))
-    GenderCard(Icons.Default.Transgender, "Другое", selected == Gender.OTHER, cardBg, selectedBg, border, onBg, isDark, Modifier.fillMaxWidth(), horizontal = true) {
+    GenderCard(Icons.Default.Transgender, Gender.OTHER.title(), selected == Gender.OTHER, cardBg, selectedBg, border, onBg, isDark, Modifier.fillMaxWidth(), horizontal = true) {
         onSelect(Gender.OTHER)
     }
     Spacer(Modifier.height(12.dp))
     Text(
-        "Предпочитаю не указывать",
+        t("Предпочитаю не указывать", "Көрсеткім келмейді", "Prefer not to say"),
         color = subtle,
         fontSize = 14.sp,
         fontWeight = FontWeight.Medium,
@@ -410,9 +424,18 @@ private fun AgeStep(
 ) {
     StepIcon(Icons.Default.Cake, isDark)
     Spacer(Modifier.height(20.dp))
-    Text("Ваш возраст", color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
+    Text(t("Ваш возраст", "Жасыңыз", "Your age"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
     Spacer(Modifier.height(8.dp))
-    Text("Поможет показывать подходящие предложения", color = muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+    Text(
+        t(
+            "Поможет показывать подходящие предложения",
+            "Қолайлы ұсыныстарды көрсетуге көмектеседі",
+            "Helps us show offers that fit you",
+        ),
+        color = muted,
+        fontSize = 14.sp,
+        textAlign = TextAlign.Center,
+    )
     Spacer(Modifier.height(32.dp))
 
     // Крупная цифра
@@ -423,7 +446,7 @@ private fun AgeStep(
         fontWeight = FontWeight.Black,
         lineHeight = 72.sp
     )
-    Text("лет", color = muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    Text(t("лет", "жаста", "years old"), color = muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(24.dp))
 
     // Кнопки −5 / −1 / +1 / +5
@@ -491,12 +514,20 @@ private fun DoneStep(
     }
     Spacer(Modifier.height(24.dp))
     Text(
-        "Привет, ${firstName.ifBlank { "друг" }}!",
+        t(
+            "Привет, ${firstName.ifBlank { "друг" }}!",
+            "Сәлем, ${firstName.ifBlank { "дос" }}!",
+            "Hi, ${firstName.ifBlank { "friend" }}!",
+        ),
         color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center
     )
     Spacer(Modifier.height(12.dp))
     Text(
-        "Профиль создан. Теперь вы можете спасать еду\nи беречь планету вместе с Sarqyt App",
+        t(
+            "Профиль создан. Теперь вы можете спасать еду\nи беречь планету вместе с Sarqyt App",
+            "Профиль жасалды. Енді Sarqyt App-пен бірге тағам құтқарып,\nпланетаны сақтай аласыз",
+            "Your profile is ready. Now you can save food\nand the planet together with Sarqyt App",
+        ),
         color = muted, fontSize = 14.sp, textAlign = TextAlign.Center, lineHeight = 20.sp
     )
     Spacer(Modifier.height(28.dp))
@@ -510,9 +541,15 @@ private fun DoneStep(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        SummaryRow(Icons.Default.Person, "Имя", listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "), onBg, subtle)
-        SummaryRow(Icons.Default.Groups, "Пол", gender?.displayName ?: "Не указан", onBg, subtle)
-        SummaryRow(Icons.Default.Cake, "Возраст", "$age лет", onBg, subtle)
+        SummaryRow(Icons.Default.Person, t("Имя", "Аты", "Name"), listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "), onBg, subtle)
+        SummaryRow(Icons.Default.Groups, t("Пол", "Жынысы", "Gender"), (gender ?: Gender.UNSPECIFIED).title(), onBg, subtle)
+        SummaryRow(
+            Icons.Default.Cake,
+            t("Возраст", "Жасы", "Age"),
+            t("$age лет", "$age жаста", "$age years old"),
+            onBg,
+            subtle,
+        )
     }
 }
 
