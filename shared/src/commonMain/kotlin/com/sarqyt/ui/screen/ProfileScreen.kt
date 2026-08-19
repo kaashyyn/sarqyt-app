@@ -8,17 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Cake
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Receipt
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.theme.*
 import com.sarqyt.viewmodel.ThemeMode
 import com.sarqyt.model.City
@@ -100,7 +90,7 @@ fun ProfileScreen(
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(18.dp))
+                Icon(SqIcons.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(18.dp))
             }
             Text(t("Профиль", "Профиль", "Profile"), fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = onBg)
         }
@@ -134,13 +124,13 @@ fun ProfileScreen(
                 Text(user.displayName, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = onBg)
                 if (user.phone.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.Phone, contentDescription = null, tint = subtle, modifier = Modifier.size(12.dp))
+                        Icon(SqIcons.Phone, contentDescription = null, tint = subtle, modifier = Modifier.size(12.dp))
                         Text(user.phone, color = muted, fontSize = 13.sp)
                     }
                 }
                 if (user.age != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.Cake, contentDescription = null, tint = subtle, modifier = Modifier.size(12.dp))
+                        Icon(SqIcons.Cake, contentDescription = null, tint = subtle, modifier = Modifier.size(12.dp))
                         Text(
                             t("${user.age} лет", "${user.age} жаста", "${user.age} years old"),
                             color = muted,
@@ -173,7 +163,7 @@ fun ProfileScreen(
             val pastCount = orders.count { it.status != OrderStatus.ACTIVE }
             val activeCount = orders.count { it.status == OrderStatus.ACTIVE }
             SettingsRow(
-                icon = Icons.Default.Receipt,
+                icon = SqIcons.Receipt,
                 title = t("История заказов", "Тапсырыс тарихы", "Order history"),
                 subtitle = if (orders.isEmpty()) {
                     t("Пока нет заказов", "Әзірге тапсырыс жоқ", "No orders yet")
@@ -203,7 +193,7 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    Icons.Default.Star,
+                    SqIcons.Star,
                     contentDescription = null,
                     tint = SarqytGreen,
                     modifier = Modifier.size(20.dp)
@@ -250,7 +240,7 @@ fun ProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(Icons.Default.LocationOn, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(20.dp))
+                Icon(SqIcons.LocationOn, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(20.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(selectedCity.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
                     Text(
@@ -263,7 +253,7 @@ fun ProfileScreen(
                         fontSize = 12.sp,
                     )
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
+                Icon(SqIcons.KeyboardArrowRight, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
             }
         }
 
@@ -358,7 +348,7 @@ fun ProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Notifications, contentDescription = null, tint = subtle, modifier = Modifier.size(20.dp))
+                Icon(SqIcons.Notifications, contentDescription = null, tint = subtle, modifier = Modifier.size(20.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         t("Push-уведомления", "Push-хабарламалар", "Push notifications"),
@@ -392,7 +382,7 @@ fun ProfileScreen(
         // Выход
         SettingsCard(surface, border) {
             SettingsRow(
-                icon = Icons.AutoMirrored.Filled.Logout,
+                icon = SqIcons.Logout,
                 title = t("Выйти из аккаунта", "Аккаунттан шығу", "Sign out"),
                 subtitle = null,
                 onBg = Color(0xFFEF4444), subtle = subtle,
@@ -407,7 +397,7 @@ fun ProfileScreen(
         // сделать из самого приложения, а не письмом в поддержку.
         SettingsCard(surface, border) {
             SettingsRow(
-                icon = Icons.Filled.DeleteForever,
+                icon = SqIcons.DeleteForever,
                 title = t("Удалить аккаунт", "Аккаунтты жою", "Delete account"),
                 subtitle = t(
                     "Профиль и данные будут стёрты без возможности восстановить",

@@ -6,9 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.City
@@ -113,7 +111,7 @@ fun CityBottomSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Default.Check,
+                                SqIcons.Check,
                                 contentDescription = t("Выбран", "Таңдалды", "Selected"),
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp)
@@ -121,7 +119,7 @@ fun CityBottomSheet(
                         }
                     } else {
                         Icon(
-                            Icons.Default.ChevronRight,
+                            SqIcons.ChevronRight,
                             contentDescription = null,
                             tint = subtle,
                             modifier = Modifier.size(18.dp)

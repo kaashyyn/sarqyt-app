@@ -6,8 +6,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.ReadOnlyComposable
@@ -22,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.screen.*
 import com.sarqyt.ui.i18n.LocalLang
 import com.sarqyt.ui.i18n.t
@@ -350,7 +349,7 @@ private fun SarqytTopBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Default.NotificationsNone,
+                    SqIcons.NotificationsNone,
                     contentDescription = if (unreadCount > 0) {
                         t("Уведомления, ждут заказов: $unreadCount", "Хабарламалар, күтудегі тапсырыс: $unreadCount", "Notifications, $unreadCount waiting")
                     } else {
@@ -387,7 +386,7 @@ private fun SarqytTopBar(
                     )
                 } else {
                     Icon(
-                        Icons.Default.Person,
+                        SqIcons.Person,
                         contentDescription = t("Профиль", "Профиль", "Profile"),
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier.size(20.dp)
@@ -400,9 +399,9 @@ private fun SarqytTopBar(
 }
 
 enum class Tab(val icon: ImageVector, val selectedIcon: ImageVector) {
-    FEED(Icons.Default.Store, Icons.Default.Store),
-    MAP(Icons.Default.Map, Icons.Default.Map),
-    ORDERS(Icons.Default.Receipt, Icons.Default.Receipt)
+    FEED(SqIcons.Store, SqIcons.Store),
+    MAP(SqIcons.Map, SqIcons.Map),
+    ORDERS(SqIcons.Receipt, SqIcons.Receipt)
 }
 
 /** Подпись вкладки. Не в самом enum: перевод бывает только внутри composable. */

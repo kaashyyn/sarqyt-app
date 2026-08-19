@@ -4,8 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import coil3.compose.AsyncImage
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
@@ -111,7 +110,7 @@ fun DetailBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.Star, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
+                    Icon(SqIcons.Star, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(16.dp))
                     // Рейтинг приходит с сервера (Merchants.rating) и уже
                     // рисуется так на сайте. Здесь стоял литерал «4.8»:
                     // у заведения с оценкой 4.4 приложение показывало 4.8.
@@ -130,7 +129,7 @@ fun DetailBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(Icons.Default.LocationOn, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
+                Icon(SqIcons.LocationOn, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
                 // Заголовок у позиции занят её названием, поэтому заведение
                 // подставляется к адресу: иначе непонятно, к кому идти.
                 Text(
@@ -159,7 +158,7 @@ fun DetailBottomSheet(
                         .background(if (isDark) Color(0xFF291A00) else Color(0xFFFEF3C7)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(24.dp))
+                    Icon(SqIcons.CardGiftcard, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(24.dp))
                 }
                 Column {
                     Text(
@@ -189,7 +188,7 @@ fun DetailBottomSheet(
                         modifier = Modifier.size(40.dp).clip(CircleShape).background(inputBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
+                        Icon(SqIcons.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(20.dp))
                     }
                     Column {
                         Text(t("ВРЕМЯ ЗАБОРА", "АЛУ УАҚЫТЫ", "PICKUP TIME"), color = subtle, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)

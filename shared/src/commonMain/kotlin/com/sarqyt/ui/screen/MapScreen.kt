@@ -8,8 +8,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.platform.MapFocus
 import com.sarqyt.platform.PlatformMap
 import com.sarqyt.ui.i18n.t
@@ -126,7 +125,7 @@ private fun NearbyCounter(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                Icons.Filled.LocationOn,
+                SqIcons.LocationOn,
                 contentDescription = null,
                 tint = SarqytGreen,
                 modifier = Modifier.size(16.dp)

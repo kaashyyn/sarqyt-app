@@ -11,15 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.sarqyt.ui.icons.SqIcons
 import coil3.compose.AsyncImage
 import com.sarqyt.platform.QrCodeImage
 import com.sarqyt.ui.i18n.t
@@ -87,7 +79,7 @@ fun OrdersScreen(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        Icons.Default.ConfirmationNumber,
+                        SqIcons.ConfirmationNumber,
                         contentDescription = null,
                         tint = subtle,
                         modifier = Modifier.size(64.dp)
@@ -209,7 +201,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                             .background(Color(0xFFDC2626).copy(alpha = if (isDark) 0.2f else 0.1f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(20.dp))
+                        Icon(SqIcons.AccessTime, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(20.dp))
                     }
                     Column {
                         Text(t("Заберите сегодня в интервале:", "Бүгін мына аралықта алыңыз:", "Pick up today between:"), color = subtle, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -229,7 +221,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Icon(
-                        Icons.Default.QrCode2,
+                        SqIcons.QrCode2,
                         contentDescription = "QR код",
                         tint = onSurface,
                         modifier = Modifier.size(48.dp)
@@ -256,7 +248,7 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                                     fontSize = 13.sp
                                 )
                                 Icon(
-                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    SqIcons.ArrowForward,
                                     contentDescription = null,
                                     tint = sarqytAccent(),
                                     modifier = Modifier.size(14.dp)
@@ -367,7 +359,7 @@ private fun TicketDialog(
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = t("Закрыть", "Жабу", "Close"), tint = muted, modifier = Modifier.size(18.dp))
+                    Icon(SqIcons.Close, contentDescription = t("Закрыть", "Жабу", "Close"), tint = muted, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -406,13 +398,13 @@ private fun TicketDialog(
                 ) {
                     when {
                         isPickedUp -> Icon(
-                            Icons.Default.CheckCircle,
+                            SqIcons.CheckCircle,
                             contentDescription = t("Пакет получен", "Бокс алынды", "Box picked up"),
                             tint = SarqytGreen,
                             modifier = Modifier.size(96.dp)
                         )
                         isCancelled -> Icon(
-                            Icons.Default.Cancel,
+                            SqIcons.Cancel,
                             contentDescription = t("Заказ отменён", "Тапсырыс тоқтатылды", "Order cancelled"),
                             tint = Color(0xFF94A3B8),
                             modifier = Modifier.size(96.dp)

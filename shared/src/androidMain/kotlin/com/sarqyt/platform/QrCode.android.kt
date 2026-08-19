@@ -1,8 +1,6 @@
 package com.sarqyt.platform
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -10,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import com.sarqyt.ui.icons.SqIcons
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
@@ -30,7 +29,7 @@ actual fun QrCodeImage(payload: String, modifier: Modifier) {
     if (matrix == null) {
         // Кодирование не должно ломать экран билета — человекочитаемый код ниже всё равно работает.
         Icon(
-            Icons.Default.QrCode2,
+            SqIcons.QrCode2,
             contentDescription = "QR недоступен",
             tint = Color(0xFF94A3B8),
             modifier = modifier

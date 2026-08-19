@@ -13,16 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Cake
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Female
-import androidx.compose.material.icons.filled.Male
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Transgender
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.i18n.title
 import com.sarqyt.ui.theme.*
@@ -116,7 +107,7 @@ fun OnboardingScreen(
                         .clickable { step-- },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(16.dp))
+                    Icon(SqIcons.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(16.dp))
                 }
             } else {
                 Spacer(Modifier.size(36.dp))
@@ -229,7 +220,7 @@ fun OnboardingScreen(
                     fontSize = 17.sp
                 )
                 Spacer(Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(SqIcons.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -272,7 +263,7 @@ private fun NameStep(
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color,
     isDark: Boolean
 ) {
-    StepIcon(Icons.Default.Person, isDark)
+    StepIcon(SqIcons.Person, isDark)
     Spacer(Modifier.height(20.dp))
     Text(t("Ваше имя", "Атыңыз", "Your name"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
     Spacer(Modifier.height(8.dp))
@@ -298,7 +289,7 @@ private fun OnboardField(
         value = value,
         onValueChange = onValueChange,
         placeholder = { Text(placeholder, color = subtle) },
-        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = subtle) },
+        leadingIcon = { Icon(SqIcons.Person, contentDescription = null, tint = subtle) },
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
@@ -323,7 +314,7 @@ private fun GenderStep(
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color,
     isDark: Boolean
 ) {
-    StepIcon(Icons.Default.Groups, isDark)
+    StepIcon(SqIcons.Groups, isDark)
     Spacer(Modifier.height(20.dp))
     Text(t("Ваш пол", "Жынысыңыз", "Your gender"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
     Spacer(Modifier.height(8.dp))
@@ -340,15 +331,15 @@ private fun GenderStep(
     val selectedBg = if (isDark) SarqytGreenDarker.copy(alpha = 0.4f) else SarqytGreenExtraLight
 
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        GenderCard(Icons.Default.Male, Gender.MALE.title(), selected == Gender.MALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
+        GenderCard(SqIcons.Male, Gender.MALE.title(), selected == Gender.MALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
             onSelect(Gender.MALE)
         }
-        GenderCard(Icons.Default.Female, Gender.FEMALE.title(), selected == Gender.FEMALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
+        GenderCard(SqIcons.Female, Gender.FEMALE.title(), selected == Gender.FEMALE, cardBg, selectedBg, border, onBg, isDark, Modifier.weight(1f)) {
             onSelect(Gender.FEMALE)
         }
     }
     Spacer(Modifier.height(12.dp))
-    GenderCard(Icons.Default.Transgender, Gender.OTHER.title(), selected == Gender.OTHER, cardBg, selectedBg, border, onBg, isDark, Modifier.fillMaxWidth(), horizontal = true) {
+    GenderCard(SqIcons.Transgender, Gender.OTHER.title(), selected == Gender.OTHER, cardBg, selectedBg, border, onBg, isDark, Modifier.fillMaxWidth(), horizontal = true) {
         onSelect(Gender.OTHER)
     }
     Spacer(Modifier.height(12.dp))
@@ -422,7 +413,7 @@ private fun AgeStep(
     cardBg: Color, onBg: Color, muted: Color, subtle: Color,
     isDark: Boolean
 ) {
-    StepIcon(Icons.Default.Cake, isDark)
+    StepIcon(SqIcons.Cake, isDark)
     Spacer(Modifier.height(20.dp))
     Text(t("Ваш возраст", "Жасыңыз", "Your age"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
     Spacer(Modifier.height(8.dp))
@@ -510,7 +501,7 @@ private fun DoneStep(
             .background(Brush.linearGradient(listOf(SarqytGreen, SarqytGreenDark))),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
+        Icon(SqIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
     }
     Spacer(Modifier.height(24.dp))
     Text(
@@ -541,10 +532,10 @@ private fun DoneStep(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        SummaryRow(Icons.Default.Person, t("Имя", "Аты", "Name"), listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "), onBg, subtle)
-        SummaryRow(Icons.Default.Groups, t("Пол", "Жынысы", "Gender"), (gender ?: Gender.UNSPECIFIED).title(), onBg, subtle)
+        SummaryRow(SqIcons.Person, t("Имя", "Аты", "Name"), listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "), onBg, subtle)
+        SummaryRow(SqIcons.Groups, t("Пол", "Жынысы", "Gender"), (gender ?: Gender.UNSPECIFIED).title(), onBg, subtle)
         SummaryRow(
-            Icons.Default.Cake,
+            SqIcons.Cake,
             t("Возраст", "Жасы", "Age"),
             t("$age лет", "$age жаста", "$age years old"),
             onBg,

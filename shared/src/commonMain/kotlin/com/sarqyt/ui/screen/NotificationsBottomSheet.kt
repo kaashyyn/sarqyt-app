@@ -5,10 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -20,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.ui.i18n.t
@@ -102,7 +99,7 @@ fun NotificationsBottomSheet(
             } else {
                 active.forEach { order ->
                     NotificationRow(
-                        icon = Icons.Default.Schedule,
+                        icon = SqIcons.Schedule,
                         accent = true,
                         title = t(
                             "Заберите заказ из ${order.listing.name}",
@@ -123,7 +120,7 @@ fun NotificationsBottomSheet(
                 }
                 closed.forEach { order ->
                     NotificationRow(
-                        icon = Icons.Default.Storefront,
+                        icon = SqIcons.Storefront,
                         accent = false,
                         title = if (order.status == OrderStatus.PICKED_UP) {
                             t(
@@ -233,7 +230,7 @@ private fun EmptyNotifications(nested: Color, onSurface: Color, muted: Color, su
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                Icons.Default.NotificationsNone,
+                SqIcons.NotificationsNone,
                 contentDescription = null,
                 tint = muted,
                 modifier = Modifier.size(26.dp)

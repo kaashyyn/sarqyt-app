@@ -9,14 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.BakeryDining
-import androidx.compose.material.icons.filled.Eco
-import androidx.compose.material.icons.filled.LunchDining
-import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 
@@ -106,7 +99,7 @@ fun AuthScreen(
                 )
         ) {
             Icon(
-                Icons.Default.Eco,
+                SqIcons.Eco,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.08f),
                 modifier = Modifier
@@ -132,9 +125,9 @@ fun AuthScreen(
                 )
                 Spacer(Modifier.height(24.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DiscountChip(Icons.Default.BakeryDining, t("Выпечка", "Наубайхана", "Bakery"), "−70%", Modifier.weight(1f))
-                    DiscountChip(Icons.Default.LunchDining, t("Фастфуд", "Фастфуд", "Fast food"), "−68%", Modifier.weight(1f))
-                    DiscountChip(Icons.Default.Restaurant, t("Кафе", "Кафе", "Cafés"), "−65%", Modifier.weight(1f))
+                    DiscountChip(SqIcons.BakeryDining, t("Выпечка", "Наубайхана", "Bakery"), "−70%", Modifier.weight(1f))
+                    DiscountChip(SqIcons.LunchDining, t("Фастфуд", "Фастфуд", "Fast food"), "−68%", Modifier.weight(1f))
+                    DiscountChip(SqIcons.Restaurant, t("Кафе", "Кафе", "Cafés"), "−65%", Modifier.weight(1f))
                 }
             }
         }
@@ -180,7 +173,7 @@ fun AuthScreen(
                     placeholder = { Text("you@example.com", color = subtle) },
                     leadingIcon = {
                         Icon(
-                            Icons.Default.MailOutline,
+                            SqIcons.MailOutline,
                             contentDescription = null,
                             tint = if (email.isEmpty()) subtle else SarqytGreen,
                             modifier = Modifier.size(20.dp)
@@ -213,7 +206,7 @@ fun AuthScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            SqIcons.ArrowBack,
                             contentDescription = t("Изменить адрес", "Мекенжайды өзгерту", "Change address"),
                             tint = muted,
                             modifier = Modifier.size(16.dp)
@@ -366,7 +359,7 @@ private fun BrandButton(
                 )
                 Spacer(Modifier.width(8.dp))
                 Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
+                    SqIcons.ArrowForward,
                     contentDescription = null,
                     tint = Color(0xFF04140F).copy(alpha = if (enabled) 1f else 0.75f),
                     modifier = Modifier.size(18.dp)

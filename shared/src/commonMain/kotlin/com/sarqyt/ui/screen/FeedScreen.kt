@@ -8,8 +8,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +23,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.SqIcons
 import coil3.compose.AsyncImage
 import com.sarqyt.ui.theme.*
 import com.sarqyt.ui.i18n.t
@@ -144,7 +143,7 @@ private fun EcoStatsCard(savedMoney: Int, savedCo2: Float) {
     ) {
         // Background leaf icon (decorative)
         Icon(
-            Icons.Default.Eco,
+            SqIcons.Eco,
             contentDescription = null,
             tint = Color.White.copy(alpha = 0.08f),
             modifier = Modifier
@@ -243,20 +242,20 @@ private fun CategoryBubble(category: Category, isSelected: Boolean, onClick: () 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val icon = when (category) {
-            Category.ALL -> Icons.Default.Explore
-            Category.BAKERY -> Icons.Default.BakeryDining
-            Category.CAFE -> Icons.Default.Restaurant
-            Category.FASTFOOD -> Icons.Default.LunchDining
-            Category.SUSHI -> Icons.Default.SetMeal
-            Category.COFFEE -> Icons.Default.LocalCafe
-            Category.GROCERY -> Icons.Default.ShoppingBasket
-            Category.DESSERT -> Icons.Default.Cake
-            Category.NATIONAL -> Icons.Default.DinnerDining
-            Category.PIZZA -> Icons.Default.LocalPizza
-            Category.HEALTHY -> Icons.Default.Spa
-            Category.DRINKS -> Icons.Default.LocalDrink
-            Category.VEGAN -> Icons.Default.Eco
-            Category.MARKET -> Icons.Default.Storefront
+            Category.ALL -> SqIcons.Explore
+            Category.BAKERY -> SqIcons.BakeryDining
+            Category.CAFE -> SqIcons.Restaurant
+            Category.FASTFOOD -> SqIcons.LunchDining
+            Category.SUSHI -> SqIcons.SetMeal
+            Category.COFFEE -> SqIcons.LocalCafe
+            Category.GROCERY -> SqIcons.ShoppingBasket
+            Category.DESSERT -> SqIcons.Cake
+            Category.NATIONAL -> SqIcons.DinnerDining
+            Category.PIZZA -> SqIcons.LocalPizza
+            Category.HEALTHY -> SqIcons.Spa
+            Category.DRINKS -> SqIcons.LocalDrink
+            Category.VEGAN -> SqIcons.Eco
+            Category.MARKET -> SqIcons.Storefront
         }
         Box(
             modifier = Modifier
@@ -370,7 +369,7 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
+                        Icon(SqIcons.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
                         Text(
                             // У позиции крупно стоит её название, поэтому
                             // заведение уходит сюда: без него непонятно, куда идти.
@@ -402,7 +401,7 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                         modifier = Modifier.size(32.dp).clip(CircleShape).background(iconBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
+                        Icon(SqIcons.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
                     }
                     Text(listing.pickupTime, color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
