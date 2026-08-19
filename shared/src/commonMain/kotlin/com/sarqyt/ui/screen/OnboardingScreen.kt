@@ -57,7 +57,6 @@ fun OnboardingScreen(
 
     var step by remember { mutableIntStateOf(1) }
     var firstName by remember { mutableStateOf(initialFirstName) }
-    var lastName by remember { mutableStateOf("") }
     var gender by remember { mutableStateOf<Gender?>(null) }
     var age by remember { mutableIntStateOf(25) }
 
@@ -156,9 +155,7 @@ fun OnboardingScreen(
                 when (currentStep) {
                     1 -> NameStep(
                         firstName = firstName,
-                        lastName = lastName,
                         onFirstNameChange = { firstName = it },
-                        onLastNameChange = { lastName = it },
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle,
                         isDark = isDark
                     )
@@ -178,7 +175,6 @@ fun OnboardingScreen(
                     )
                     else -> DoneStep(
                         firstName = firstName,
-                        lastName = lastName,
                         gender = gender,
                         age = age,
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle
@@ -195,7 +191,8 @@ fun OnboardingScreen(
                         1 -> if (firstName.isNotBlank()) step = 2
                         2 -> step = 3 // пол необязателен
                         3 -> step = 4
-                        else -> onComplete(firstName.trim(), lastName.trim(), gender, age)
+                        // Фамилия в анкете не спрашивается — на сервер уходит пустой.
+                        else -> onComplete(firstName.trim(), "", gender, age)
                     }
                 },
                 enabled = step != 1 || firstName.isNotBlank(),
@@ -254,12 +251,17 @@ private fun StepIcon(icon: ImageVector, isDark: Boolean) {
 
 // ── Шаг 1: Имя ──
 
+/**
+ * Фамилию здесь не спрашивают.
+ *
+ * Она не нужна ни для чего: бокс отдают по коду из приложения, чек
+ * выписывает заведение, а в списке заказов человек видит сам себя.
+ * Лишнее поле в первом же экране — повод закрыть приложение.
+ */
 @Composable
 private fun NameStep(
     firstName: String,
-    lastName: String,
     onFirstNameChange: (String) -> Unit,
-    onLastNameChange: (String) -> Unit,
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color,
     isDark: Boolean
 ) {
@@ -274,8 +276,6 @@ private fun NameStep(
     )
     Spacer(Modifier.height(28.dp))
     OnboardField(firstName, onFirstNameChange, t("Введите имя", "Атыңызды енгізіңіз", "Enter your first name"), cardBg, border, onBg, subtle)
-    Spacer(Modifier.height(16.dp))
-    OnboardField(lastName, onLastNameChange, t("Введите фамилию", "Тегіңізді енгізіңіз", "Enter your last name"), cardBg, border, onBg, subtle)
 }
 
 @Composable
@@ -488,7 +488,6 @@ private fun AgeButton(label: String, bg: Color, textColor: Color, modifier: Modi
 @Composable
 private fun DoneStep(
     firstName: String,
-    lastName: String,
     gender: Gender?,
     age: Int,
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color
@@ -532,7 +531,7 @@ private fun DoneStep(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        SummaryRow(SqIcons.Person, t("Имя", "Аты", "Name"), listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" "), onBg, subtle)
+        SummaryRow(SqIcons.Person, t("Имя", "Аты", "Name"), firstName, onBg, subtle)
         SummaryRow(SqIcons.Groups, t("Пол", "Жынысы", "Gender"), (gender ?: Gender.UNSPECIFIED).title(), onBg, subtle)
         SummaryRow(
             SqIcons.Cake,
