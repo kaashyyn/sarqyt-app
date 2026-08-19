@@ -28,22 +28,42 @@ import coil3.compose.AsyncImage
 import com.sarqyt.ui.theme.*
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.i18n.title
-import com.sarqyt.viewmodel.ConnectionStatus
-import com.sarqyt.viewmodel.SarqytUiState
 import com.sarqyt.model.Category
+import com.sarqyt.model.City
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
 import kotlin.math.*
 
+/**
+ * Витрина.
+ *
+ * Принимает поля, а не весь `SarqytUiState`: состояние — один объект, и
+ * при любом его изменении (ожидание оплаты опрашивает сервер каждые
+ * несколько секунд) новый экземпляр приходил сюда параметром и заставлял
+ * перерисовывать всю ленту, включая карточки с картинками. Отдельные поля
+ * при таком обновлении остаются теми же, и Compose пропускает экран целиком.
+ *
+ * [origin] — точка, от которой считается расстояние: центр выбранного города.
+ * Раньше здесь были зашиты координаты Алматы, и в Шымкенте под каждым боксом
+ * стояли сотни километров.
+ */
 @Composable
 fun FeedScreen(
-    uiState: SarqytUiState,
+    listings: List<Listing>,
+    selectedCategory: Category,
+    isLoading: Boolean,
+    origin: City,
+    savedMoney: Int,
+    savedCo2: Float,
     onCategorySelect: (Category) -> Unit,
     onListingClick: (Listing) -> Unit,
     onRetry: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
     val bg = if (isDark) DarkBackground else SlateBackground
+    // Список категорий неизменен: собирать его заново на каждой перерисовке
+    // ленты незачем.
+    val categories = remember { listOf(Category.ALL) + Category.REAL }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -76,10 +96,10 @@ fun FeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
-                    items(listOf(Category.ALL) + Category.REAL) { cat ->
+                    items(categories, key = { it.name }) { cat ->
                         CategoryBubble(
                             category = cat,
-                            isSelected = cat == uiState.selectedCategory,
+                            isSelected = cat == selectedCategory,
                             onClick = { onCategorySelect(cat) }
                         )
                     }
@@ -89,15 +109,15 @@ fun FeedScreen(
 
         item {
             EcoStatsCard(
-                savedMoney = uiState.totalSavedMoney,
-                savedCo2 = uiState.totalSavedCo2,
+                savedMoney = savedMoney,
+                savedCo2 = savedCo2,
             )
         }
 
         // Content
-        if (uiState.isLoading) {
+        if (isLoading) {
             items(3) { SkeletonCard() }
-        } else if (uiState.listings.isEmpty()) {
+        } else if (listings.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier
@@ -116,13 +136,18 @@ fun FeedScreen(
                 }
             }
         } else {
-            items(uiState.listings, key = { it.id }) { listing ->
+            items(listings, key = { it.id }, contentType = { "listing" }) { listing ->
                 ListingCard(
                     listing = listing,
+                    origin = origin,
                     onClick = { onListingClick(listing) }
                 )
             }
         }
+
+        // О сервисе — под витриной: сначала еда рядом, потом рассказ о том,
+        // куда человек попал и кому платит.
+        item(key = "news", contentType = "news") { NewsRail() }
     }
 }
 
@@ -286,7 +311,12 @@ private fun CategoryBubble(category: Category, isSelected: Boolean, onClick: () 
 }
 
 @Composable
-private fun ListingCard(listing: Listing, onClick: () -> Unit) {
+private fun ListingCard(listing: Listing, origin: City, onClick: () -> Unit) {
+    // Расстояние считается один раз на карточку, а не на каждую перерисовку:
+    // в ленте это тригонометрия и форматирование строки на каждый бокс.
+    val distance = remember(listing.id, listing.lat, listing.lng, origin.id) {
+        haversine(origin.lat, origin.lng, listing.lat, listing.lng)
+    }
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -374,9 +404,9 @@ private fun ListingCard(listing: Listing, onClick: () -> Unit) {
                             // У позиции крупно стоит её название, поэтому
                             // заведение уходит сюда: без него непонятно, куда идти.
                             text = if (listing.kind == ListingKind.ITEM) {
-                                "${listing.name} · ${haversine(43.2566, 76.9430, listing.lat, listing.lng)} км"
+                                "${listing.name} · $distance км"
                             } else {
-                                "${haversine(43.2566, 76.9430, listing.lat, listing.lng)} км от вас"
+                                "$distance км от вас"
                             },
                             color = Color.White.copy(alpha = 0.8f),
                             fontSize = 12.sp

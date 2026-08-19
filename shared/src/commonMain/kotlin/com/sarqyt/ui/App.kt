@@ -205,7 +205,12 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
             when (currentTab) {
                 Tab.FEED -> FeedScreen(
-                    uiState = uiState,
+                    listings = uiState.listings,
+                    selectedCategory = uiState.selectedCategory,
+                    isLoading = uiState.isLoading,
+                    origin = uiState.selectedCity,
+                    savedMoney = uiState.totalSavedMoney,
+                    savedCo2 = uiState.totalSavedCo2,
                     onCategorySelect = viewModel::selectCategory,
                     onListingClick = { viewModel.selectListing(it) },
                     onRetry = viewModel::loadListings
