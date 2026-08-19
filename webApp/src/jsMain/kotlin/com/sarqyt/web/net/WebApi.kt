@@ -318,7 +318,7 @@ class WebApi(
     /** Правка карточки заведения самим заведением. */
     /** Договор заведения. 404 — реквизитов ещё нет, договора тоже. */
     suspend fun merchantContract(): ContractDto? {
-        val r = client.get(url(Api.Merchant.CONTRACT))
+        val r = client.get(url(Api.Merchant.CONTRACT)) { auth() }
         if (r.status.value == 404) return null
         return checked(r).body()
     }
@@ -331,10 +331,11 @@ class WebApi(
      * в NCALayer на подпись — второй раз с сервера их не запрашиваем,
      * иначе подписан окажется другой запрос того же файла.
      */
-    suspend fun merchantContractDocument(): ByteArray = checked(client.get(url(Api.Merchant.CONTRACT_DOCUMENT))).body()
+    suspend fun merchantContractDocument(): ByteArray =
+        checked(client.get(url(Api.Merchant.CONTRACT_DOCUMENT)) { auth() }).body()
 
     suspend fun merchantContractSignature(): ByteArray =
-        checked(client.get(url(Api.Merchant.CONTRACT_SIGNATURE))).body()
+        checked(client.get(url(Api.Merchant.CONTRACT_SIGNATURE)) { auth() }).body()
 
     suspend fun signMerchantContract(cms: String): ContractDto {
         val r = client.post(url(Api.Merchant.CONTRACT_SIGN)) { jsonBody(SignContractRequest(cms)) }
@@ -343,11 +344,11 @@ class WebApi(
 
     /** Завести процедуру подписания с телефона: в ответе QR и диплинк. */
     suspend fun startMobileSign(): MobileSignStartResponse =
-        checked(client.post(url(Api.Merchant.CONTRACT_MOBILE_SIGN))).body()
+        checked(client.post(url(Api.Merchant.CONTRACT_MOBILE_SIGN)) { auth() }).body()
 
     /** Чем кончилось подписание с телефона: кабинет спрашивает это, пока человек подписывает. */
     suspend fun mobileSignStatus(token: String): MobileSignStatusResponse =
-        checked(client.get(url(Api.Merchant.contractMobileSign(token)))).body()
+        checked(client.get(url(Api.Merchant.contractMobileSign(token))) { auth() }).body()
 
     suspend fun updateMerchantProfile(request: UpdateMerchantProfileRequest): MerchantDto {
         val r = client.patch(url(Api.Merchant.PROFILE)) { jsonBody(request) }
