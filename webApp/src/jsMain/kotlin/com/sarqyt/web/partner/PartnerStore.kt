@@ -12,6 +12,7 @@ import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.MerchantUserDto
 import com.sarqyt.api.UpdateMerchantProfileRequest
+import com.sarqyt.api.ContractDto
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
@@ -67,6 +68,29 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     /** Последнее действие — показывается тостом. */
     var toast by mutableStateOf<String?>(null)
+
+    // ── Договор ──────────────────────────────────────────────
+
+    var contract by mutableStateOf<ContractDto?>(null)
+        private set
+
+    /** Договора нет и быть пока не может: в профиле не заполнены реквизиты. */
+    var contractNeedsAccount by mutableStateOf(false)
+        private set
+    var signing by mutableStateOf(false)
+        private set
+
+    /**
+     * Ошибка подписания — отдельно от тоста: она длиннее одной строки
+     * и часто требует действия (поставить NCALayer, взять другой ключ),
+     * а тост исчезает раньше, чем её дочитают.
+     */
+    var signError by mutableStateOf<String?>(null)
+        private set
+
+    /** Показать ли ссылку на установку NCALayer рядом с ошибкой. */
+    var ncaLayerMissing by mutableStateOf(false)
+        private set
 
     val isAuthorized: Boolean get() = merchant != null
 
@@ -248,6 +272,87 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 .onFailure { toast = it.userMessage() }
             profileSaving = false
+        }
+    }
+
+    // ── Договор ──────────────────────────────────────────────
+
+    /**
+     * Загрузить договор.
+     *
+     * 404 значит не «ошибка», а «реквизитов ещё нет»: договор собирается
+     * сервером сам, как только у заведения появляются БИН и счёт.
+     */
+    fun loadContract() {
+        scope.launch {
+            runCatching { api.merchantContract() }
+                .onSuccess {
+                    contract = it
+                    contractNeedsAccount = it == null
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /** Скачать договор — те самые байты, которые подписываются. */
+    fun downloadContract() {
+        val number = contract?.number ?: return
+        scope.launch {
+            runCatching { api.merchantContractDocument() }
+                .onSuccess { downloadBytes(it, "$number.pdf", "application/pdf") }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /** Скачать файл подписи: его отдают вместе с договором тому, кто проверяет. */
+    fun downloadSignature() {
+        val number = contract?.number ?: return
+        scope.launch {
+            runCatching { api.merchantContractSignature() }
+                .onSuccess { downloadBytes(it, "$number.p7s", "application/pkcs7-signature") }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /**
+     * Подписать договор ЭЦП.
+     *
+     * Документ берём с сервера прямо перед подписанием и его же отдаём
+     * в NCALayer: подписывать нужно ровно те байты, которые сервер потом
+     * будет сверять. Пересобирать документ на клиенте нельзя — подпись
+     * встанет под чужой файл.
+     */
+    fun signContract() {
+        scope.launch {
+            signing = true
+            signError = null
+            ncaLayerMissing = false
+            runCatching {
+                val document = api.merchantContractDocument()
+                val cms = NcaLayer.signCms(document.toBase64())
+                api.signMerchantContract(cms)
+            }
+                .onSuccess {
+                    contract = it
+                    toast = t("Договор подписан", "Шарт қол қойылды", "Contract signed")
+                }
+                .onFailure { failure ->
+                    when (failure) {
+                        // Отказ — не ошибка: человек закрыл окно выбора ключа.
+                        is NcaLayer.Cancelled -> Unit
+                        is NcaLayer.NotRunning -> {
+                            ncaLayerMissing = true
+                            signError = t(
+                                "NCALayer не отвечает. Установите его и запустите — без него подписать ЭЦП нельзя.",
+                                "NCALayer жауап бермейді. Оны орнатып, іске қосыңыз — онсыз ЭЦҚ қою мүмкін емес.",
+                                "NCALayer is not responding. Install and start it — signing is impossible without it.",
+                            )
+                        }
+                        is NcaLayer.Failed -> signError = failure.message
+                        else -> signError = failure.userMessage()
+                    }
+                }
+            signing = false
         }
     }
 

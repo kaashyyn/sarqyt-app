@@ -30,12 +30,15 @@ import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
 import com.sarqyt.api.UpdateMerchantProfileRequest
 import com.sarqyt.api.RequestCodeRequest
+import com.sarqyt.api.SignContractRequest
 import com.sarqyt.api.RequestCodeResponse
 import com.sarqyt.api.VerifyRequest
 import com.sarqyt.model.Category
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
 import com.sarqyt.server.monitor.Monitoring
+import io.ktor.http.ContentDisposition
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import kotlinx.serialization.SerializationException
 import com.sarqyt.server.service.PaymentEvent
@@ -50,6 +53,7 @@ import com.sarqyt.server.service.PartnerService
 import com.sarqyt.server.service.normalizeEmail
 import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
+import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.security.constantTimeEquals
 import com.sarqyt.server.security.hmacSha256
 import io.ktor.http.CacheControl
@@ -63,7 +67,9 @@ import io.ktor.http.content.streamProvider
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.Duration
@@ -592,6 +598,7 @@ fun Route.merchantRoutes(
     monitor: Monitoring,
     media: MediaService,
     geocoder: Geocoder,
+    contracts: ContractService,
 ) {
 
     /**
@@ -786,5 +793,60 @@ fun Route.merchantRoutes(
         post(Api.Merchant.PICKUP_QR_ROTATE) {
             call.respond(merchants.pickupQr(subject(), rotate = true))
         }
+
+        // ── Договор присоединения ────────────────────────────
+        //
+        // Договор готовим мы, подписывает его заведение своей ЭЦП.
+        // Кабинет здесь только показывает документ и передаёт подпись:
+        // всё, что решает, подписан договор или нет, живёт на сервере.
+
+        get(Api.Merchant.CONTRACT) {
+            val contract = contracts.ensure(subject())
+                ?: throw ApiException(
+                    404,
+                    ErrorCode.VALIDATION,
+                    "Договор появится, как только в профиле будут указаны БИН/ИИН и счёт",
+                )
+            call.respond(contract)
+        }
+
+        get(Api.Merchant.CONTRACT_DOCUMENT) {
+            val (number, bytes) = contracts.document(subject())
+            call.respondFile(number, "application/pdf", "pdf", bytes)
+        }
+
+        get(Api.Merchant.CONTRACT_SIGNATURE) {
+            val (number, bytes) = contracts.signature(subject())
+            // application/pkcs7-signature — тот тип, по которому файл
+            // узнают и проверялка НУЦ, и почтовые клиенты.
+            call.respondFile(number, "application/pkcs7-signature", "p7s", bytes)
+        }
+
+        post(Api.Merchant.CONTRACT_SIGN) {
+            val body = call.receive<SignContractRequest>()
+            call.respond(contracts.sign(subject(), body.cms, call.clientIp()))
+        }
     }
+}
+
+/**
+ * Файл на скачивание с человеческим именем.
+ *
+ * Имя видно партнёру в папке «Загрузки» и уходит вместе с файлом дальше —
+ * в банк, юристу, в суд. «document.pdf» там означает, что через полгода
+ * никто не поймёт, что это за файл.
+ */
+private suspend fun ApplicationCall.respondFile(
+    number: String,
+    contentType: String,
+    extension: String,
+    bytes: ByteArray,
+) {
+    response.header(
+        HttpHeaders.ContentDisposition,
+        ContentDisposition.Attachment
+            .withParameter(ContentDisposition.Parameters.FileName, "$number.$extension")
+            .toString(),
+    )
+    respondBytes(bytes, ContentType.parse(contentType))
 }

@@ -26,6 +26,13 @@ RUN ./gradlew --no-daemon :server:installDist
 # ─────────────────────────────────────────────────────────────
 FROM eclipse-temurin:17-jre
 
+# Шрифт с кириллицей: из него собирается PDF договора, который партнёр
+# подписывает ЭЦП. Без него PDFBox рисует пустые прямоугольники вместо
+# текста — стандартные шрифты PDF кириллицы не содержат вовсе.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY --from=build /src/server/build/install/server/ ./
 

@@ -37,7 +37,9 @@ import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
+import com.sarqyt.api.ContractDto
 import com.sarqyt.api.PayoutAccountDto
+import com.sarqyt.api.SignContractRequest
 import com.sarqyt.api.PayMerchantRequest
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.MerchantAuthResponse
@@ -312,6 +314,31 @@ class WebApi(
     }
 
     /** Правка карточки заведения самим заведением. */
+    /** Договор заведения. 404 — реквизитов ещё нет, договора тоже. */
+    suspend fun merchantContract(): ContractDto? {
+        val r = client.get(url(Api.Merchant.CONTRACT))
+        if (r.status.value == 404) return null
+        return checked(r).body()
+    }
+
+    /**
+     * Байты договора.
+     *
+     * Скачивается через клиент, а не ссылкой: файл лежит за токеном
+     * кабинета, а обычная ссылка токен не несёт. Эти же байты уходят
+     * в NCALayer на подпись — второй раз с сервера их не запрашиваем,
+     * иначе подписан окажется другой запрос того же файла.
+     */
+    suspend fun merchantContractDocument(): ByteArray = checked(client.get(url(Api.Merchant.CONTRACT_DOCUMENT))).body()
+
+    suspend fun merchantContractSignature(): ByteArray =
+        checked(client.get(url(Api.Merchant.CONTRACT_SIGNATURE))).body()
+
+    suspend fun signMerchantContract(cms: String): ContractDto {
+        val r = client.post(url(Api.Merchant.CONTRACT_SIGN)) { jsonBody(SignContractRequest(cms)) }
+        return checked(r).body()
+    }
+
     suspend fun updateMerchantProfile(request: UpdateMerchantProfileRequest): MerchantDto {
         val r = client.patch(url(Api.Merchant.PROFILE)) { jsonBody(request) }
         return checked(r).body()
@@ -483,6 +510,11 @@ class WebApi(
         checked(client.post(url(admin.payMerchant(merchantId))) { jsonBody(PayMerchantRequest(note)) }).body()
 
     /** Номер Kaspi, на который уходит доля заведения. */
+    /** Собрать договор заведению: обычно он появляется сам, это ручной случай. */
+    suspend fun adminPrepareContract(id: String) {
+        checked(client.post(url(admin.merchantContract(id))))
+    }
+
     suspend fun adminSetPayoutAccount(id: String, account: PayoutAccountDto) {
         checked(client.patch(url(admin.merchantPayoutAccount(id))) { jsonBody(MerchantPayoutAccountRequest(account)) })
     }

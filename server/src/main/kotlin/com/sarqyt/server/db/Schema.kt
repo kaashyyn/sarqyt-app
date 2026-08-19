@@ -1,6 +1,7 @@
 package com.sarqyt.server.db
 
 import com.sarqyt.api.ApplicationStatus
+import com.sarqyt.api.ContractStatus
 import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentProvider
@@ -372,6 +373,56 @@ object Payouts : Table("payouts") {
     }
 }
 
+/**
+ * Договоры присоединения, которые заведения подписывают ЭЦП.
+ *
+ * Документ лежит в базе, а не на диске рядом с фотографиями: фотографию
+ * потерять не страшно, а договор — это то, чем доказывают отношения
+ * сторон. База уезжает в бэкап целиком (см. deploy/backup.sh), том
+ * с картинками — нет.
+ *
+ * Хранятся ровно те байты, которые подписаны, и сама CMS-подпись. Не
+ * «отметка о подписании», а криптография: отметку ставит наш же код,
+ * и в споре она стоит ровно столько же, сколько наше слово. Пересобрать
+ * PDF заново нельзя — даже посимвольно одинаковый файл соберётся с другой
+ * датой создания внутри и перестанет сходиться с подписью.
+ */
+object Contracts : Table("contracts") {
+    val id = varchar("id", 24)
+    val merchantId = varchar("merchant_id", 36).references(Merchants.id)
+    /** Номер договора: он же в письме, в акте и в переписке с бухгалтерией. */
+    val number = varchar("number", 32).uniqueIndex()
+    /** Редакция шаблона. Правки юриста дают новую, подписанные остаются прежними. */
+    val templateVersion = varchar("template_version", 20)
+    val status = enumerationByName("status", 16, ContractStatus::class)
+    /** PDF, который партнёр видит и подписывает. */
+    val document = binary("document")
+    /** SHA-256 документа: по нему сверяют скачанный файл и содержимое подписи. */
+    val documentHash = varchar("document_hash", 64)
+    /** CMS-подпись из NCALayer целиком, вместе с сертификатом подписанта. */
+    val signature = binary("signature").nullable()
+    val signedAt = timestamp("signed_at").nullable()
+    /** ФИО или название из сертификата — не из формы: форму заполняет кто угодно. */
+    val signerName = varchar("signer_name", 200).default("")
+    /** ИИН физлица из сертификата. */
+    val signerIin = varchar("signer_iin", 12).default("")
+    /** БИН организации из сертификата; у ИП с личным ключом пусто. */
+    val signerBin = varchar("signer_bin", 12).default("")
+    /** Сертификат подписанта в PEM: подпись проверяют и через десять лет. */
+    val signerCert = text("signer_cert").default("")
+    /** Дошла ли цепочка сертификатов до корня НУЦ РК. */
+    val chainVerified = bool("chain_verified").default(false)
+    /** С какого адреса пришла подпись — как и у заявки, для разбора спорных случаев. */
+    val signedIp = varchar("signed_ip", 45).default("")
+    val createdAt = timestamp("created_at")
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        index(false, merchantId)
+    }
+}
+
 object PushTokens : Table("push_tokens") {
     val userId = varchar("user_id", 36).references(Users.id)
     // varchar, а не text: поле входит в первичный ключ, а text в PK
@@ -450,6 +501,6 @@ object ServerState : Table("server_state") {
 }
 
 val ALL_TABLES = arrayOf(
-    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, Payouts, PushTokens, BannedIps,
-    PartnerApplications, ServerState,
+    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, Payouts, Contracts, PushTokens,
+    BannedIps, PartnerApplications, ServerState,
 )

@@ -69,8 +69,14 @@ services:
       # Фотографии позиций. Каталог — том, иначе передеплой уносил бы
       # картинки, которые заведения загрузили из кабинета.
       MEDIA_DIR: /data/media
+      # Корневые сертификаты НУЦ РК: по ним проверяется цепочка ЭЦП, которой
+      # партнёр подписывает договор. Каталога нет — подпись принимается,
+      # но помечается непроверенной (docs/LEGAL_SIGNING.md).
+      NCA_TRUST_DIR: /data/nca-roots
+      LEGAL_EMAIL: ${LEGAL_EMAIL:-karaulsyngys89@gmail.com}
     volumes:
       - sarqyt-media:/data/media
+      - sarqyt-nca:/data/nca-roots
     ports:
       - "8080:8080"
     restart: unless-stopped
@@ -90,3 +96,7 @@ services:
 volumes:
   sarqyt-pgdata:
   sarqyt-media:
+  # Корни НУЦ РК кладут сюда руками: файлы публичные, но качать их
+  # автоматически нельзя — доверие к подписям стало бы зависеть от того,
+  # кто в тот момент отвечал по адресу.
+  sarqyt-nca:

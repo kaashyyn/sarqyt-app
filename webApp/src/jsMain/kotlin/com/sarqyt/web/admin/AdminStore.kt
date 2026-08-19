@@ -242,6 +242,20 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Собрать договор заведению руками.
+     *
+     * Обычно он появляется сам, как только заведение указало БИН и счёт.
+     * Отказ здесь означает ровно это: реквизитов ещё нет, и договор не из
+     * чего составить.
+     */
+    fun prepareContract(merchant: AdminMerchantDto) = act(
+        t("Договор подготовлен", "Шарт дайындалды", "Contract prepared"),
+    ) {
+        api.adminPrepareContract(merchant.id)
+        loadMerchants()
+    }
+
     fun setPayoutAccount(merchantId: String, account: PayoutAccountDto) = act(
         t("Реквизиты сохранены", "Деректемелер сақталды", "Payout details saved"),
     ) {

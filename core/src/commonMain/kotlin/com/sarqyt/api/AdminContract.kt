@@ -86,6 +86,16 @@ class AdminPaths(slug: String) {
     fun merchantOwnerPhone(id: String) = "$merchants/$id/owner-phone"
     fun merchantOwnerEmail(id: String) = "$merchants/$id/owner-email"
     fun merchantPayoutAccount(id: String) = "$merchants/$id/payout-account"
+
+    /**
+     * Договор заведения: GET — что с ним, POST — собрать.
+     *
+     * Собирать руками нужно редко: договор появляется сам, как только
+     * у заведения есть БИН и счёт. Кнопка нужна для случая «реквизиты
+     * поправили, договор пересобрать» — и чтобы было видно, что договора
+     * до сих пор нет.
+     */
+    fun merchantContract(id: String) = "$merchants/$id/contract"
     fun listing(id: Long) = "$listings/$id"
 }
 
@@ -361,6 +371,12 @@ data class AdminMerchantDto(
     /** Выручка по закрытым заказам, до вычета комиссии. */
     val revenue: Int,
     val lastOrderAt: String? = null,
+    /**
+     * Договор заведения: подписан ли и кем. null — договора ещё нет,
+     * то есть заведение работает без документа. Стоит в списке рядом
+     * с выручкой намеренно: деньги ходят, а основания под ними нет.
+     */
+    val contract: ContractDto? = null,
 )
 
 @Serializable

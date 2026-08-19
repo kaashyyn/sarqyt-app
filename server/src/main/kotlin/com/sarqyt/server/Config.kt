@@ -169,6 +169,19 @@ data class Config(
      * первый же передеплой уносил бы все картинки заведений.
      */
     val mediaDir: String,
+    /**
+     * Каталог с корневыми сертификатами НУЦ РК. Пустой или отсутствующий —
+     * подписи принимаются, но цепочка до корня не проверяется, и в панели
+     * это видно (см. docs/LEGAL_SIGNING.md).
+     */
+    val ncaTrustDir: String,
+    /**
+     * Шрифт с кириллицей для PDF договора. Пусто — берётся системный:
+     * в образе стоит DejaVu, на ноутбуке разработчика найдётся свой.
+     */
+    val contractFont: String,
+    /** Куда присылать второй экземпляр подписанного договора. */
+    val legalEmail: String,
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -265,6 +278,9 @@ data class Config(
                 allowDemoMode = bool("ALLOW_DEMO_MODE", false),
                 publicSiteUrl = str("PUBLIC_SITE_URL", "https://sarqytapp.com").trimEnd('/'),
                 mediaDir = str("MEDIA_DIR", "data/media"),
+                ncaTrustDir = str("NCA_TRUST_DIR", "data/nca-roots"),
+                contractFont = str("CONTRACT_FONT", ""),
+                legalEmail = str("LEGAL_EMAIL", "karaulsyngys89@gmail.com"),
             )
         }
 

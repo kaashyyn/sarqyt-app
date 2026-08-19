@@ -16,9 +16,14 @@ import com.sarqyt.server.routes.merchantRoutes
 import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
 import com.sarqyt.server.security.clientIp
+import com.sarqyt.server.security.CmsVerifier
+import com.sarqyt.server.security.loadTrustAnchors
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
+import com.sarqyt.server.service.ContractDocument
+import com.sarqyt.server.service.ContractService
+import com.sarqyt.server.service.EmailGateway
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.KaspiShopClient
 import com.sarqyt.server.service.KaspiShopReconciler
@@ -130,6 +135,14 @@ fun Application.module(config: Config) {
     val merchantService = MerchantService(config)
     val mediaService = MediaService(config)
     val partnerService = PartnerService(authService, merchantService)
+    // Договоры: PDF собирается здесь же, а подпись проверяется по корневым
+    // сертификатам НУЦ, если они положены на сервер (docs/LEGAL_SIGNING.md).
+    val contractService = ContractService(
+        config = config,
+        documents = ContractDocument(config.contractFont),
+        verifier = CmsVerifier(loadTrustAnchors(config.ncaTrustDir)),
+        email = EmailGateway.fromConfig(config),
+    )
     val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
 
@@ -356,10 +369,10 @@ fun Application.module(config: Config) {
         authRoutes(authService, orderService, monitor)
         catalogRoutes(catalogService)
         orderRoutes(orderService, config, monitor)
-        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder)
+        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService)
         mediaRoutes(config)
         partnerRoutes(partnerService, monitor)
-        adminRoutes(adminService, authService, monitor, config, orderService, geocoder)
+        adminRoutes(adminService, authService, monitor, config, orderService, geocoder, contractService)
     }
 }
 

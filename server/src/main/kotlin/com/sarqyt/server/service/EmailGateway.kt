@@ -57,7 +57,29 @@ open class EmailGateway(
             put("text", JsonPrimitive(plainText(code, ttl)))
             put("html", JsonPrimitive(html(code, ttl)))
         }
+        return post(body)
+    }
 
+    /**
+     * Обычное письмо: договор готов, договор подписан.
+     *
+     * Только текст, без вёрстки: к такому письму человек возвращается
+     * через полгода, когда ищет, что и когда он подписал, — и читать он
+     * будет содержание, а не оформление. Заодно текстовое письмо реже
+     * попадает в спам, а спам здесь означает «партнёр не узнал, что
+     * договор его ждёт».
+     */
+    open fun letter(to: String, subject: String, text: String): Outcome {
+        val body = buildJsonObject {
+            put("from", JsonPrimitive(from))
+            put("to", buildJsonArray { add(JsonPrimitive(to)) })
+            put("subject", JsonPrimitive(subject))
+            put("text", JsonPrimitive(text))
+        }
+        return post(body)
+    }
+
+    private fun post(body: kotlinx.serialization.json.JsonObject): Outcome {
         val request = HttpRequest.newBuilder(URI.create(ENDPOINT))
             .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")

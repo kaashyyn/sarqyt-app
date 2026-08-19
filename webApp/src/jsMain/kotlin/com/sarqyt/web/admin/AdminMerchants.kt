@@ -12,6 +12,8 @@ import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PS
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.attributes.InputType
+import com.sarqyt.api.ContractDto
+import com.sarqyt.api.ContractStatus
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -131,6 +133,9 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
                     t("только код кабинета", "тек кабинет коды", "dashboard code only")
                 },
             )
+            // Договор стоит рядом с оборотом намеренно: деньги через нас
+            // ходят, а основанием под ними служит именно он.
+            Row(t("Договор", "Шарт", "Contract"), contractLine(merchant.contract))
         }
 
         OwnerPhoneField(store, merchant)
@@ -179,8 +184,48 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
                     onClick { confirmingCode = true }
                 }) { Text(t("Новый код кабинета", "Кабинеттің жаңа коды", "New dashboard code")) }
             }
+
+            // Обычно договор собирается сам, как только у заведения есть
+            // БИН и счёт. Кнопка — для случая «реквизиты поправили, нужен
+            // новый договор» и чтобы было видно, чего не хватает.
+            if (merchant.contract == null) {
+                Button({
+                    classes(PS.btn, PS.btnGhost)
+                    onClick { store.prepareContract(merchant) }
+                }) { Text(t("Подготовить договор", "Шартты дайындау", "Prepare contract")) }
+            }
         }
     }
+}
+
+/**
+ * Договор одной строкой.
+ *
+ * Неподписанный договор и отсутствие договора — разные состояния: в первом
+ * случае ждём партнёра, во втором нам нечего ждать, потому что документа
+ * ещё нет вовсе.
+ */
+private fun contractLine(contract: ContractDto?): String = when {
+    contract == null -> t(
+        "нет — заведение работает без документа",
+        "жоқ — мекеме құжатсыз жұмыс істеп жатыр",
+        "none — the venue works without a document",
+    )
+    contract.status != ContractStatus.SIGNED -> t(
+        "${contract.number} · ждёт подписи заведения",
+        "${contract.number} · мекеменің қолын күтуде",
+        "${contract.number} · waiting for the venue to sign",
+    )
+    !contract.chainVerified -> t(
+        "${contract.number} · подписал ${contract.signerName} · цепочка НУЦ не проверялась",
+        "${contract.number} · қол қойған ${contract.signerName} · ҰКО тізбегі тексерілмеді",
+        "${contract.number} · signed by ${contract.signerName} · CA chain not verified",
+    )
+    else -> t(
+        "${contract.number} · подписал ${contract.signerName} (${contract.signerId})",
+        "${contract.number} · қол қойған ${contract.signerName} (${contract.signerId})",
+        "${contract.number} · signed by ${contract.signerName} (${contract.signerId})",
+    )
 }
 
 /**

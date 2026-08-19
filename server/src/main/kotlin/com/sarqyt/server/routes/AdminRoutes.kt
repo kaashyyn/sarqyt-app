@@ -25,6 +25,7 @@ import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
+import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.OrderService
 import io.ktor.server.application.call
@@ -60,6 +61,7 @@ fun Route.adminRoutes(
     config: Config,
     orders: OrderService,
     geocoder: Geocoder,
+    contracts: ContractService,
 ) {
     if (!config.adminEnabled) return
 
@@ -238,6 +240,19 @@ fun Route.adminRoutes(
             val body = call.receive<MerchantOwnerPhoneRequest>()
             admin.setMerchantOwnerPhone(id, body.phone)
             call.respond(OkResponse())
+        }
+
+        get("${paths.merchants}/{id}/contract") {
+            val id = call.parameters["id"].orEmpty()
+            call.respond(contracts.contract(id) ?: OkResponse(false))
+        }
+
+        // Собрать договор заведению руками. Обычно он появляется сам,
+        // как только у заведения есть БИН и счёт; кнопка нужна там, где
+        // реквизиты правили после и договор нужно выпустить заново.
+        post("${paths.merchants}/{id}/contract") {
+            val id = call.parameters["id"].orEmpty()
+            call.respond(contracts.prepare(id))
         }
 
         patch("${paths.merchants}/{id}/payout-account") {

@@ -12,6 +12,7 @@ import com.sarqyt.web.Logo
 import com.sarqyt.web.S
 import com.sarqyt.web.WebConfig
 import com.sarqyt.web.i18n.L
+import com.sarqyt.api.ContractStatus
 import com.sarqyt.web.i18n.t
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.web.dom.A
@@ -22,7 +23,7 @@ import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 
 private enum class Tab {
-    TODAY, BOXES, ORDERS, PAYOUTS, PROFILE;
+    TODAY, BOXES, ORDERS, PAYOUTS, CONTRACT, PROFILE;
 
     val title: String
         get() = when (this) {
@@ -30,6 +31,7 @@ private enum class Tab {
             BOXES -> t("Боксы", "Бокстар", "Boxes")
             ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
             PAYOUTS -> t("Выплаты", "Төлемдер", "Payouts")
+            CONTRACT -> t("Договор", "Шарт", "Contract")
             PROFILE -> t("Профиль", "Профиль", "Profile")
         }
 }
@@ -129,6 +131,12 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                         if (t == Tab.PROFILE && store.merchant?.payoutAccount?.filled != true) {
                             Span({ classes(PS.navCount) }) { Text("!") }
                         }
+                        // Неподписанный договор — вторая вещь, из-за которой
+                        // работа идёт «на честном слове»: еда возится, деньги
+                        // ходят, а документа между сторонами нет.
+                        if (t == Tab.CONTRACT && store.contract?.status != ContractStatus.SIGNED) {
+                            Span({ classes(PS.navCount) }) { Text("!") }
+                        }
                     }
                 }
             }
@@ -138,6 +146,7 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                 Tab.BOXES -> BoxesScreen(store)
                 Tab.ORDERS -> OrdersScreen(store)
                 Tab.PAYOUTS -> PayoutsScreen(store)
+                Tab.CONTRACT -> ContractScreen(store)
                 Tab.PROFILE -> ProfileScreen(store)
             }
         }

@@ -15,6 +15,7 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantPayoutDto
+import com.sarqyt.api.ContractDto
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.PaymentProvider
@@ -30,6 +31,7 @@ import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
 import com.sarqyt.server.db.KZ_ZONE
+import com.sarqyt.server.db.Contracts
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
@@ -331,6 +333,12 @@ class AdminService(
             .selectAll()
             .groupBy { it[Listings.merchantId] }
 
+        // Договор — по одному свежему на заведение: старые редакции остаются
+        // в базе, но в списке нужен тот, по которому сейчас работают.
+        val contractByMerchant = Contracts.selectAll()
+            .groupBy { it[Contracts.merchantId] }
+            .mapValues { (_, rows) -> rows.maxBy { it[Contracts.createdAt] } }
+
         Merchants.selectAll()
             .orderBy(Merchants.name to SortOrder.ASC)
             .map { row ->
@@ -354,6 +362,7 @@ class AdminService(
                         .filter { it[Orders.status].countsTowardsSavings }
                         .sumOf { it[Orders.pricePaid] },
                     lastOrderAt = placed.maxOfOrNull { it[Orders.createdAt] }?.let(ISO::format),
+                    contract = contractByMerchant[id]?.toContractDto(),
                 )
             }
     }
@@ -888,4 +897,17 @@ private fun ResultRow.toPayoutAccount() = PayoutAccountDto(
     bic = this[Merchants.payoutBic],
     bin = this[Merchants.payoutBin],
     name = this[Merchants.payoutName],
+)
+
+/** Договор в том же виде, в каком его видит кабинет заведения. */
+private fun ResultRow.toContractDto() = ContractDto(
+    number = this[Contracts.number],
+    status = this[Contracts.status],
+    templateVersion = this[Contracts.templateVersion],
+    documentHash = this[Contracts.documentHash],
+    createdAt = ISO.format(this[Contracts.createdAt]),
+    signedAt = this[Contracts.signedAt]?.let(ISO::format),
+    signerName = this[Contracts.signerName],
+    signerId = this[Contracts.signerBin].ifBlank { this[Contracts.signerIin] },
+    chainVerified = this[Contracts.chainVerified],
 )

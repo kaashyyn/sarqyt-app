@@ -41,6 +41,14 @@ dependencies {
     // Кодировщик QR: сервер рисует код выдачи заведения в SVG (см. QrSvg.kt).
     implementation(libs.zxing.core)
 
+    // Договор партнёра: PDF собирается на сервере (ContractDocument.kt),
+    // а подпись ЭЦП НУЦ РК разбирается и проверяется как CMS (CmsSignature.kt).
+    // Проверять подпись на клиенте нельзя: клиент — это как раз тот, кто
+    // может соврать, что подписал.
+    implementation(libs.pdfbox)
+    implementation(libs.bouncycastle.prov)
+    implementation(libs.bouncycastle.pkix)
+
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.test.host)
 }
