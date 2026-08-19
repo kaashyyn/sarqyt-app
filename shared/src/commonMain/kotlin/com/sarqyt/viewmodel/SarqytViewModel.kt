@@ -22,8 +22,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 
 /** Как часто спрашивать сервер, оплачен ли платёж. */
 private const val PAYMENT_POLL_INTERVAL_MS = 4_000L
@@ -136,6 +139,21 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SarqytUiState())
     val uiState: StateFlow<SarqytUiState> = _uiState.asStateFlow()
+
+    /**
+     * Видно ли приложение сейчас на экране. Ставит хост (см. `SarqytApp`).
+     *
+     * Нужен опросу платежа: пока человек ушёл платить в Kaspi или просто
+     * свернул приложение, спрашивать сервер каждые четыре секунды незачем —
+     * это радио, батарея и трафик впустую. Ожидание при этом не обрывается:
+     * вернулся в приложение — сразу спрашиваем снова.
+     */
+    private val appActive = MutableStateFlow(true)
+
+    /** Приложение вышло на передний план или ушло с него. */
+    fun setAppActive(active: Boolean) {
+        appActive.value = active
+    }
 
     init {
         viewModelScope.launch {
@@ -455,18 +473,27 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
      * платёж был жив ещё час с лишним, а в ручном режиме три минуты — это
      * меньше, чем нужно человеку, чтобы выставить счёт.
      *
+     * Пока приложение свёрнуто, запросов нет совсем: человек в этот момент
+     * обычно в Kaspi, и опрос вхолостую будил бы радио каждые четыре секунды.
+     * Срок при этом считается по часам, а не по числу сделанных попыток.
+     *
      * @param expiresInMinutes срок с сервера; ноль означает «не сообщил» —
      *   тогда ждём столько, сколько занимает автоматическая оплата
      */
     private suspend fun awaitPayment(paymentId: String, expiresInMinutes: Int) {
         val minutes = if (expiresInMinutes > 0) expiresInMinutes else DEFAULT_PAYMENT_WAIT_MINUTES
-        val attempts = minutes * 60_000L / PAYMENT_POLL_INTERVAL_MS
-        repeat(attempts.toInt()) {
+        val deadline = TimeSource.Monotonic.markNow() + minutes.minutes
+        while (true) {
             delay(PAYMENT_POLL_INTERVAL_MS)
             // Шторку закрыли — ждать больше некому: сервер сам снимет
             // резерв, когда срок выйдет.
             if (_uiState.value.pendingInvoice == null && _uiState.value.selectedListing == null) return
-            val status = runCatching { api.paymentStatus(paymentId) }.getOrNull() ?: return@repeat
+            // Свёрнутое приложение сервер не опрашивает. Отсчёт срока при
+            // этом идёт по часам, а не по числу попыток: время резерва
+            // тикает на сервере и в свёрнутом виде тоже.
+            appActive.first { it }
+            if (deadline.hasPassedNow()) break
+            val status = runCatching { api.paymentStatus(paymentId) }.getOrNull() ?: continue
             status.order?.let { order ->
                 orderPlaced(order)
                 return

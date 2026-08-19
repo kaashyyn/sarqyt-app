@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sarqyt.ui.icons.SqIcons
@@ -82,6 +83,14 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
 @Composable
 private fun SarqytApp(viewModel: SarqytViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Пока приложение не на экране (человек ушёл платить в Kaspi или
+    // свернул его), модель не опрашивает сервер об оплате. Вернулись —
+    // спрашиваем сразу же, не дожидаясь очередного круга.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.setAppActive(true)
+        onPauseOrDispose { viewModel.setAppActive(false) }
+    }
 
     var currentTab by remember { mutableStateOf(Tab.FEED) }
     var showProfile by remember { mutableStateOf(false) }
