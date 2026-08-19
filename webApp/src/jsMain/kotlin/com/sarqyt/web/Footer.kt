@@ -64,6 +64,7 @@ private fun footerColumns(): List<FooterColumn> = listOf(
             // Условия и есть публичная оферта — это один документ, и вторая
             // ссылка на него только заставляла бы искать разницу.
             FooterLink(t("Условия использования", "Пайдалану шарттары", "Terms of use"), legalPage("terms")),
+            FooterLink(t("Юридические документы", "Заң құжаттары", "Legal documents"), WebConfig.BASE_PATH + "legal-documents"),
             FooterLink(t("Удаление аккаунта", "Аккаунтты жою", "Delete account"), WebConfig.BASE_PATH + "delete-account"),
             // Пока не заведены ящики на домене — контакт ведёт на рабочую почту.
             FooterLink("karaulsyngys89@gmail.com", "mailto:karaulsyngys89@gmail.com"),
