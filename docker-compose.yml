@@ -71,12 +71,14 @@ services:
       MEDIA_DIR: /data/media
       # Корневые сертификаты НУЦ РК: по ним проверяется цепочка ЭЦП, которой
       # партнёр подписывает договор. Каталога нет — подпись принимается,
-      # но помечается непроверенной (docs/LEGAL_SIGNING.md).
+      # но помечается непроверенной (docs/LEGAL_SIGNING.md). Файлы лежат
+      # в репозитории с закреплёнными отпечатками (deploy/nca-roots).
       NCA_TRUST_DIR: /data/nca-roots
       LEGAL_EMAIL: ${LEGAL_EMAIL:-karaulsyngys89@gmail.com}
     volumes:
       - sarqyt-media:/data/media
-      - sarqyt-nca:/data/nca-roots
+      # Только чтение: контейнеру эти файлы менять незачем.
+      - ./deploy/nca-roots:/data/nca-roots:ro
     ports:
       - "8080:8080"
     restart: unless-stopped
@@ -96,7 +98,3 @@ services:
 volumes:
   sarqyt-pgdata:
   sarqyt-media:
-  # Корни НУЦ РК кладут сюда руками: файлы публичные, но качать их
-  # автоматически нельзя — доверие к подписям стало бы зависеть от того,
-  # кто в тот момент отвечал по адресу.
-  sarqyt-nca:
