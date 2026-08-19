@@ -60,14 +60,14 @@ fun FeedScreen(
     onRetry: () -> Unit
 ) {
     val isDark = LocalDarkTheme.current
-    val bg = if (isDark) DarkBackground else SlateBackground
     // Список категорий неизменен: собирать его заново на каждой перерисовке
     // ленты незачем.
     val categories = remember { listOf(Category.ALL) + Category.REAL }
+    // Своей заливки у ленты нет: под ней лежит общий фон приложения —
+    // свечение и орнамент. Сплошной прямоугольник закрывал его целиком,
+    // и витрина оставалась плоской, хотя фон под ней рисовался.
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bg),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 100.dp)
     ) {
         // В мобильной витрине сначала выбор еды, затем личная статистика:

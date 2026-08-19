@@ -49,7 +49,6 @@ fun OrdersScreen(
     LaunchedEffect(Unit) { onRefresh() }
 
     val isDark = LocalDarkTheme.current
-    val bg = if (isDark) DarkBackground else SlateBackground
     val onBg = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
@@ -62,10 +61,10 @@ fun OrdersScreen(
     val activeOrders = orders.filter { it.status == OrderStatus.ACTIVE }
     val pastOrders = orders.filter { it.status != OrderStatus.ACTIVE }
 
+    // Без своей заливки: под вкладкой лежит общий фон приложения.
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(bg)
             .padding(horizontal = 20.dp)
     ) {
         Text(
