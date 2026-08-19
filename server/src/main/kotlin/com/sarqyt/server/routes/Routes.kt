@@ -826,6 +826,50 @@ fun Route.merchantRoutes(
             val body = call.receive<SignContractRequest>()
             call.respond(contracts.sign(subject(), body.cms, call.clientIp()))
         }
+
+        // Подписание с телефона: кабинет заводит процедуру и потом
+        // спрашивает, чем она кончилась. Сама подпись приходит не сюда,
+        // а в открытый маршрут ниже — её приносит eGov mobile.
+        post(Api.Merchant.CONTRACT_MOBILE_SIGN) {
+            call.respond(contracts.startMobileSign(subject()))
+        }
+
+        get("${Api.Merchant.CONTRACT_MOBILE_SIGN}/{token}") {
+            val token = call.parameters["token"].orEmpty()
+            call.respond(contracts.mobileSignStatus(subject(), token))
+        }
+    }
+}
+
+/**
+ * Точка для приложения eGov mobile.
+ *
+ * Открыта без авторизации, и иначе быть не может: приложение приходит
+ * со своей стороны, зная только адрес из QR-кода. Секрет — сам адрес:
+ * тридцать два случайных знака, один договор, десять минут, одно
+ * подписание.
+ *
+ * GET отдаёт документ, POST приносит подпись. Оба на одном адресе —
+ * так это и устроено у eGov mobile.
+ */
+fun Route.mgovSignRoutes(contracts: ContractService, monitor: Monitoring) {
+
+    // Ссылка одноразовая и живёт минуты, но она публичная: без лимита
+    // по ней можно молотить перебором в надежде поймать чужую.
+    val byIp = monitor.register(
+        RateLimiter(60, Duration.ofMinutes(10), "Слишком много запросов, попробуйте позже"),
+    )
+
+    get("${Api.MGOV_SIGN}/{token}") {
+        byIp.check(call.clientIp())
+        call.respond(contracts.documentForMobile(call.parameters["token"].orEmpty()))
+    }
+
+    post("${Api.MGOV_SIGN}/{token}") {
+        byIp.check(call.clientIp())
+        val token = call.parameters["token"].orEmpty()
+        contracts.acceptMobileSignature(token, call.receive(), call.clientIp())
+        call.respond(OkResponse())
     }
 }
 

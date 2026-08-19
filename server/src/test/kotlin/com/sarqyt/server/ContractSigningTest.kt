@@ -1,13 +1,19 @@
 package com.sarqyt.server
 
 import com.sarqyt.api.ContractStatus
+import com.sarqyt.api.MobileSignStatus
 import com.sarqyt.model.Category
 import com.sarqyt.server.db.ALL_TABLES
 import com.sarqyt.server.db.Contracts
 import com.sarqyt.server.db.Merchants
+import com.sarqyt.server.db.SignSessions
 import com.sarqyt.server.security.CmsVerifier
 import com.sarqyt.server.service.ContractDocument
 import com.sarqyt.server.service.ContractService
+import com.sarqyt.server.service.MgovDocument
+import com.sarqyt.server.service.MgovFile
+import com.sarqyt.server.service.MgovFileWrapper
+import com.sarqyt.server.service.MgovSignPayload
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -280,6 +286,133 @@ class ContractSigningTest {
         // чего не хватает.
         assertNull(service().ensure(shopId))
     }
+
+    // ── Подписание с телефона (eGov mobile) ─────────────────
+
+    @Test
+    fun `телефону отдаётся тот же документ в формате eGov mobile`() {
+        val contracts = service()
+        val contract = assertNotNull(contracts.ensure(shopId))
+        val started = contracts.startMobileSign(shopId)
+
+        assertTrue("mgovSign" in started.deeplink, "без этого слова eGov mobile ссылку не откроет")
+        assertTrue(started.deeplink.startsWith("https://mgovsign.page.link/"), started.deeplink)
+        assertTrue(started.qrSvg.startsWith("<svg"), "QR отдаём готовой картинкой")
+
+        val payload = contracts.documentForMobile(started.token)
+        assertEquals("CMS_WITH_DATA", payload.signMethod, "подпись должна нести документ внутри")
+        val document = payload.documentsToSign.single()
+        assertTrue(contract.number in document.nameRu)
+        assertEquals("@file/pdf", document.document.file.mime)
+
+        // Человек в приложении должен увидеть, чей это договор, до подписи.
+        assertTrue(document.meta.any { it.value == partnerBin }, "БИН показывается перед подписанием")
+
+        // И это ровно те байты, что лежат у нас: подписывается один документ,
+        // а не «его копия для телефона».
+        val (_, pdf) = contracts.document(shopId)
+        assertTrue(Base64.getDecoder().decode(document.document.file.data).contentEquals(pdf))
+    }
+
+    @Test
+    fun `подпись из eGov mobile закрывает договор`() {
+        val contracts = service()
+        contracts.ensure(shopId)
+        val started = contracts.startMobileSign(shopId)
+        val (_, pdf) = contracts.document(shopId)
+
+        assertEquals(MobileSignStatus.WAITING, contracts.mobileSignStatus(shopId, started.token).status)
+
+        contracts.acceptMobileSignature(started.token, signedPayload(pdf), ip = "203.0.113.7")
+
+        val status = contracts.mobileSignStatus(shopId, started.token)
+        assertEquals(MobileSignStatus.SIGNED, status.status)
+        assertEquals(ContractStatus.SIGNED, assertNotNull(status.contract).status)
+        assertEquals(partnerBin, status.contract?.signerId)
+    }
+
+    @Test
+    fun `чужая подпись с телефона проверяется так же строго`() {
+        val contracts = service()
+        contracts.ensure(shopId)
+        val started = contracts.startMobileSign(shopId)
+
+        // Подпись под подменённым документом: канал доставки подписи
+        // не делает её ни надёжнее, ни слабее.
+        assertFailsWith<ApiException> {
+            contracts.acceptMobileSignature(started.token, signedPayload("подделка".toByteArray()), ip = "203.0.113.7")
+        }
+
+        val status = contracts.mobileSignStatus(shopId, started.token)
+        assertEquals(MobileSignStatus.REJECTED, status.status)
+        assertTrue("не тот документ" in status.error, status.error)
+        assertEquals(ContractStatus.PREPARED, assertNotNull(contracts.contract(shopId)).status)
+    }
+
+    @Test
+    fun `устаревшая ссылка не подписывает и не показывает договор`() {
+        val contracts = service()
+        contracts.ensure(shopId)
+        val started = contracts.startMobileSign(shopId)
+        val (_, pdf) = contracts.document(shopId)
+
+        // Десять минут прошло: ссылка публичная, и вечно живой она быть
+        // не должна — по ней виден чужой договор.
+        transaction {
+            SignSessions.update({ SignSessions.token eq started.token }) {
+                it[expiresAt] = Instant.now().minusSeconds(60)
+            }
+        }
+
+        assertEquals(410, assertFailsWith<ApiException> { contracts.documentForMobile(started.token) }.status)
+        assertEquals(
+            410,
+            assertFailsWith<ApiException> {
+                contracts.acceptMobileSignature(started.token, signedPayload(pdf), ip = "203.0.113.7")
+            }.status,
+        )
+        assertEquals(MobileSignStatus.EXPIRED, contracts.mobileSignStatus(shopId, started.token).status)
+    }
+
+    @Test
+    fun `по одной ссылке подписывают один раз`() {
+        val contracts = service()
+        contracts.ensure(shopId)
+        val started = contracts.startMobileSign(shopId)
+        val (_, pdf) = contracts.document(shopId)
+        contracts.acceptMobileSignature(started.token, signedPayload(pdf), ip = "203.0.113.7")
+
+        assertEquals(
+            409,
+            assertFailsWith<ApiException> {
+                contracts.acceptMobileSignature(started.token, signedPayload(pdf), ip = "203.0.113.7")
+            }.status,
+        )
+    }
+
+    @Test
+    fun `чужую процедуру подписания не подсмотреть`() {
+        val contracts = service()
+        contracts.ensure(shopId)
+        val started = contracts.startMobileSign(shopId)
+
+        // Соседнее заведение спрашивает статус по угаданному токену:
+        // ответ должен быть таким же, как на несуществующий.
+        val e = assertFailsWith<ApiException> { contracts.mobileSignStatus("merchant-2", started.token) }
+        assertEquals(404, e.status)
+    }
+
+    /** Подписанный комплект в том виде, в каком его возвращает eGov mobile. */
+    private fun signedPayload(data: ByteArray) = MgovSignPayload(
+        documentsToSign = listOf(
+            MgovDocument(
+                nameRu = "Договор",
+                nameKz = "Шарт",
+                nameEn = "Contract",
+                document = MgovFileWrapper(MgovFile(data = cms(data))),
+            ),
+        ),
+    )
 
     // ── Вспомогательное: свой удостоверяющий центр ───────────
 

@@ -125,7 +125,29 @@ object Api {
         const val CONTRACT_DOCUMENT = "$CONTRACT/document"
         const val CONTRACT_SIGN = "$CONTRACT/sign"
         const val CONTRACT_SIGNATURE = "$CONTRACT/signature"
+
+        /**
+         * Подписание с телефона через eGov mobile.
+         *
+         * NCALayer живёт только на компьютере, а половина заведений — это
+         * планшет на кассе и телефон владельца. POST заводит одноразовую
+         * процедуру подписания и отдаёт QR со ссылкой, GET по токену
+         * говорит, чем она кончилась.
+         */
+        const val CONTRACT_MOBILE_SIGN = "$CONTRACT/mobile-sign"
+        fun contractMobileSign(token: String) = "$CONTRACT_MOBILE_SIGN/$token"
     }
+
+    /**
+     * Точка, в которую ходит само приложение eGov mobile.
+     *
+     * Открыта без нашего токена — у чужого приложения его взять негде.
+     * Защита в другом: адрес одноразовый, случайный и живёт минуты.
+     * Слово `mgovSign` в пути обязательно: eGov mobile открывает по
+     * диплинку только такие ссылки.
+     */
+    const val MGOV_SIGN = "$BASE_PATH/mgovSign"
+    fun mgovSign(token: String) = "$MGOV_SIGN/$token"
 
     /** Раздача загруженных фотографий. Публичная: картинки в карточках. */
     const val MEDIA = "$BASE_PATH/media"
@@ -710,3 +732,50 @@ data class ContractDto(
  */
 @Serializable
 data class SignContractRequest(val cms: String)
+
+/**
+ * Начатое подписание с телефона.
+ *
+ * QR отдаём готовой картинкой, а не строкой: рисовать его на клиенте —
+ * это ещё одна библиотека в бандле ради того, что сервер уже умеет для
+ * кода выдачи.
+ */
+@Serializable
+data class MobileSignStartResponse(
+    /** По нему кабинет спрашивает, чем кончилось. */
+    val token: String,
+    /**
+     * Ссылка для телефона: открывает eGov mobile сразу на подписании.
+     * Кабинет, открытый на самом телефоне, ведёт по ней кнопкой —
+     * тогда QR не нужен вовсе.
+     */
+    val deeplink: String,
+    /** Тот же диплинк картинкой — для случая «кабинет на компьютере». */
+    val qrSvg: String,
+    /** Когда процедура протухнет, ISO. */
+    val expiresAt: String
+)
+
+/** Чем кончилось подписание с телефона. */
+enum class MobileSignStatus {
+    /** Ждём, пока человек подпишет в eGov mobile. */
+    WAITING,
+
+    /** Подпись пришла и проверена — договор подписан. */
+    SIGNED,
+
+    /** Подпись пришла, но не прошла проверку; причина в [MobileSignStatusResponse.error]. */
+    REJECTED,
+
+    /** Процедура протухла: за отведённые минуты никто не подписал. */
+    EXPIRED
+}
+
+@Serializable
+data class MobileSignStatusResponse(
+    val status: MobileSignStatus,
+    /** Человеческая причина отказа — её показывают в кабинете. */
+    val error: String = "",
+    /** Договор после подписания: кабинету не нужно ходить за ним отдельно. */
+    val contract: ContractDto? = null
+)

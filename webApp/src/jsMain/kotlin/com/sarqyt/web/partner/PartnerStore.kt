@@ -13,6 +13,8 @@ import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.MerchantUserDto
 import com.sarqyt.api.UpdateMerchantProfileRequest
 import com.sarqyt.api.ContractDto
+import com.sarqyt.api.MobileSignStartResponse
+import com.sarqyt.api.MobileSignStatus
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
@@ -26,11 +28,15 @@ import com.sarqyt.web.net.WebApiException
 import kotlinx.browser.sessionStorage
 import org.w3c.files.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.w3c.dom.get
 import org.w3c.dom.set
 
 private const val K_TOKEN = "sq.partner.token"
+
+/** Как часто кабинет спрашивает, подписали ли договор с телефона. */
+private const val POLL_INTERVAL_MS = 2000L
 
 /**
  * Состояние кабинета заведения.
@@ -90,6 +96,10 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
 
     /** Показать ли ссылку на установку NCALayer рядом с ошибкой. */
     var ncaLayerMissing by mutableStateOf(false)
+        private set
+
+    /** Начатое подписание с телефона: QR, диплинк и токен. null — не начинали. */
+    var mobileSign by mutableStateOf<MobileSignStartResponse?>(null)
         private set
 
     val isAuthorized: Boolean get() = merchant != null
@@ -353,6 +363,67 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                     }
                 }
             signing = false
+        }
+    }
+
+    /**
+     * Подписать с телефона через eGov mobile.
+     *
+     * Сервер заводит одноразовую ссылку, мы показываем её QR-кодом или
+     * кнопкой — и ждём. Подпись придёт не сюда: eGov mobile отдаст её
+     * прямо серверу, а кабинет узнает об этом опросом. Поэтому опрос
+     * и нужен: связи между телефоном и этой вкладкой нет никакой.
+     */
+    fun startMobileSign() {
+        scope.launch {
+            signError = null
+            ncaLayerMissing = false
+            runCatching { api.startMobileSign() }
+                .onSuccess {
+                    mobileSign = it
+                    awaitMobileSignature(it.token)
+                }
+                .onFailure { signError = it.userMessage() }
+        }
+    }
+
+    /** Закрыть QR: человек передумал или подписал с компьютера. */
+    fun cancelMobileSign() {
+        mobileSign = null
+    }
+
+    private suspend fun awaitMobileSignature(token: String) {
+        // Опрос, а не веб-сокет: одно соединение на десять минут ради
+        // одного события — это лишний слой, который придётся чинить.
+        // Раз в две секунды человек не замечает задержки.
+        while (mobileSign?.token == token) {
+            delay(POLL_INTERVAL_MS)
+            val answer = runCatching { api.mobileSignStatus(token) }.getOrNull() ?: continue
+            when (answer.status) {
+                MobileSignStatus.WAITING -> Unit
+                MobileSignStatus.SIGNED -> {
+                    contract = answer.contract ?: contract
+                    mobileSign = null
+                    toast = t("Договор подписан", "Шарт қол қойылды", "Contract signed")
+                    return
+                }
+                MobileSignStatus.REJECTED -> {
+                    mobileSign = null
+                    signError = answer.error.ifBlank {
+                        t("Подпись не принята", "Қолтаңба қабылданбады", "Signature rejected")
+                    }
+                    return
+                }
+                MobileSignStatus.EXPIRED -> {
+                    mobileSign = null
+                    signError = t(
+                        "Ссылка на подписание устарела — начните заново",
+                        "Қол қою сілтемесі ескірді — қайтадан бастаңыз",
+                        "The signing link has expired — start again",
+                    )
+                    return
+                }
+            }
         }
     }
 

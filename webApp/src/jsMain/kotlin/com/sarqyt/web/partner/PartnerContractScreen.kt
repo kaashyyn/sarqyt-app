@@ -136,7 +136,63 @@ fun ContractScreen(store: PartnerStore) {
                     }) {
                         Text(
                             if (store.signing) t("Подписываем…", "Қол қойылуда…", "Signing…")
-                            else t("Подписать ЭЦП", "ЭЦҚ-мен қол қою", "Sign with digital signature"),
+                            else t("Подписать на компьютере", "Компьютерде қол қою", "Sign on a computer"),
+                        )
+                    }
+                    // Второй способ стоит рядом первым по важности: у кассы
+                    // обычно планшет и телефон, а не компьютер с NCALayer.
+                    Button({
+                        classes(PS.btn, PS.btnPrimary)
+                        onClick { store.startMobileSign() }
+                    }) { Text(t("Подписать с телефона", "Телефоннан қол қою", "Sign from a phone")) }
+                }
+            }
+
+            store.mobileSign?.let { session ->
+                Div({ style { property("margin-top", "18px") } }) {
+                    P({ classes(PS.sub) }) {
+                        Text(
+                            t(
+                                "Отсканируйте код камерой телефона — откроется eGov mobile с этим договором. " +
+                                    "Если кабинет открыт на самом телефоне, нажмите кнопку ниже.",
+                                "Кодты телефон камерасымен сканерлеңіз — осы шартпен eGov mobile ашылады. " +
+                                    "Кабинет телефонда ашық болса, төмендегі түймені басыңыз.",
+                                "Scan the code with your phone camera — eGov mobile opens with this contract. " +
+                                    "If the dashboard is already on your phone, use the button below.",
+                            ),
+                        )
+                    }
+
+                    // QR приходит готовым SVG с сервера — тем же кодом, что
+                    // рисует код выдачи. Второй рисовалки в бандле не нужно.
+                    Div({
+                        classes(PS.qrBox)
+                        ref { el ->
+                            el.innerHTML = session.qrSvg
+                            onDispose { }
+                        }
+                    })
+
+                    Div({ classes(PS.formActions) }) {
+                        A(href = session.deeplink, attrs = { classes(PS.btn, PS.btnPrimary) }) {
+                            Text(t("Открыть eGov mobile", "eGov mobile ашу", "Open eGov mobile"))
+                        }
+                        Button({
+                            classes(PS.btn, PS.btnGhost)
+                            onClick { store.cancelMobileSign() }
+                        }) { Text(t("Отмена", "Болдырмау", "Cancel")) }
+                    }
+
+                    P({ classes(PS.sub) }) {
+                        Text(
+                            t(
+                                "Ссылка действует 10 минут и только для этого договора. Эта страница сама " +
+                                    "обновится, как только подпись дойдёт до нас.",
+                                "Сілтеме 10 минут және тек осы шарт үшін жарамды. Қолтаңба бізге жеткен бойда " +
+                                    "бұл бет өзі жаңарады.",
+                                "The link works for 10 minutes and only for this contract. This page updates " +
+                                    "itself as soon as the signature reaches us.",
+                            ),
                         )
                     }
                 }
@@ -169,17 +225,20 @@ fun ContractScreen(store: PartnerStore) {
                 Step(
                     "2",
                     t(
-                        "Запустите NCALayer на компьютере: без него браузер до ключа не дотянется",
-                        "Компьютерде NCALayer-ді іске қосыңыз: онсыз браузер кілтке жете алмайды",
-                        "Start NCALayer on your computer: without it the browser cannot reach your key",
+                        "С телефона: нажмите «Подписать с телефона» и отсканируйте код в eGov mobile — " +
+                            "ключ ЭЦП там уже есть, компьютер не нужен",
+                        "Телефоннан: «Телефоннан қол қою» түймесін басып, кодты eGov mobile-де сканерлеңіз — " +
+                            "ЭЦҚ кілті сонда бар, компьютердің қажеті жоқ",
+                        "From a phone: press “Sign from a phone” and scan the code in eGov mobile — " +
+                            "your key is already there, no computer needed",
                     ),
                 )
                 Step(
                     "3",
                     t(
-                        "Нажмите «Подписать ЭЦП», выберите ключ организации или ИП и введите пароль",
-                        "«ЭЦҚ-мен қол қою» дегенді басып, ұйым немесе ЖК кілтін таңдап, құпиясөзді енгізіңіз",
-                        "Press “Sign”, choose your organisation or sole-proprietor key and enter the password",
+                        "С компьютера: запустите NCALayer, нажмите «Подписать на компьютере» и выберите ключ",
+                        "Компьютерден: NCALayer-ді іске қосып, «Компьютерде қол қою» түймесін басып, кілтті таңдаңыз",
+                        "From a computer: start NCALayer, press “Sign on a computer” and pick your key",
                     ),
                 )
                 Step(

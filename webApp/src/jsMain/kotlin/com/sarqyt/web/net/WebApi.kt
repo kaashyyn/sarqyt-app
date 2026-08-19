@@ -38,6 +38,8 @@ import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.ContractDto
+import com.sarqyt.api.MobileSignStartResponse
+import com.sarqyt.api.MobileSignStatusResponse
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.SignContractRequest
 import com.sarqyt.api.PayMerchantRequest
@@ -338,6 +340,14 @@ class WebApi(
         val r = client.post(url(Api.Merchant.CONTRACT_SIGN)) { jsonBody(SignContractRequest(cms)) }
         return checked(r).body()
     }
+
+    /** Завести процедуру подписания с телефона: в ответе QR и диплинк. */
+    suspend fun startMobileSign(): MobileSignStartResponse =
+        checked(client.post(url(Api.Merchant.CONTRACT_MOBILE_SIGN))).body()
+
+    /** Чем кончилось подписание с телефона: кабинет спрашивает это, пока человек подписывает. */
+    suspend fun mobileSignStatus(token: String): MobileSignStatusResponse =
+        checked(client.get(url(Api.Merchant.contractMobileSign(token)))).body()
 
     suspend fun updateMerchantProfile(request: UpdateMerchantProfileRequest): MerchantDto {
         val r = client.patch(url(Api.Merchant.PROFILE)) { jsonBody(request) }

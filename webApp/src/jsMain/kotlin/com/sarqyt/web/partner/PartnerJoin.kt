@@ -876,6 +876,18 @@ private fun faq(): List<Pair<String, String>> = listOf(
             "The money stays with the venue: the food was packed and taken out of sale. In the dashboard such an order " +
                 "is marked “not collected” and goes into the payout like any other.",
         ),
+    t("Как подписывается договор?", "Шарт қалай жасалады?", "How is the contract signed?") to
+        t(
+            "В кабинете. Договор появляется с вашими реквизитами, вы подписываете его своей ЭЦП — " +
+                "с телефона через eGov mobile или с компьютера через NCALayer. Никуда ехать и ничего " +
+                "печатать не нужно: подписанный договор и файл подписи остаются у вас в кабинете и приходят на почту.",
+            "Кабинетте. Шарт сіздің деректемелеріңізбен пайда болады, оған өз ЭЦҚ-ңызбен қол қоясыз — " +
+                "телефоннан eGov mobile арқылы немесе компьютерден NCALayer арқылы. Ешқайда барудың және " +
+                "басып шығарудың қажеті жоқ: қол қойылған шарт кабинетте қалады және поштаға келеді.",
+            "In the dashboard. The contract appears with your details and you sign it with your own digital " +
+                "signature — from a phone via eGov mobile or from a computer via NCALayer. Nothing to print " +
+                "or deliver: the signed contract stays in your dashboard and arrives by email.",
+        ),
     t("Нужно отдельное устройство?", "Бөлек құрылғы керек пе?", "Do I need a special device?") to
         t(
             "Нет. Кабинет открывается в браузере телефона или планшета, который уже стоит на кассе. " +

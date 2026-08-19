@@ -13,6 +13,7 @@ import com.sarqyt.server.routes.authRoutes
 import com.sarqyt.server.routes.catalogRoutes
 import com.sarqyt.server.routes.mediaRoutes
 import com.sarqyt.server.routes.merchantRoutes
+import com.sarqyt.server.routes.mgovSignRoutes
 import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
 import com.sarqyt.server.security.clientIp
@@ -372,6 +373,7 @@ fun Application.module(config: Config) {
         merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService)
         mediaRoutes(config)
         partnerRoutes(partnerService, monitor)
+        mgovSignRoutes(contractService, monitor)
         adminRoutes(adminService, authService, monitor, config, orderService, geocoder, contractService)
     }
 }

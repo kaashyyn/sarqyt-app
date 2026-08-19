@@ -1,31 +1,49 @@
 package com.sarqyt.server.service
 
+import com.sarqyt.api.Api
 import com.sarqyt.api.ContractDto
 import com.sarqyt.api.ContractStatus
 import com.sarqyt.api.ErrorCode
+import com.sarqyt.api.MobileSignStartResponse
+import com.sarqyt.api.MobileSignStatus
+import com.sarqyt.api.MobileSignStatusResponse
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
 import com.sarqyt.server.db.Contracts
 import com.sarqyt.server.db.KZ_ZONE
 import com.sarqyt.server.db.Merchants
+import com.sarqyt.server.db.SignSessions
 import com.sarqyt.server.security.CmsVerifier
 import com.sarqyt.server.security.SignatureRejected
+import com.sarqyt.server.security.qrSvg
 import com.sarqyt.server.security.randomToken
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 
 private val log = LoggerFactory.getLogger("Contract")
 
 private val ISO: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
+
+/**
+ * Сколько живёт ссылка на подписание с телефона.
+ *
+ * Десять минут — это «отойти за телефоном, найти ЭЦП, прочитать договор».
+ * Дольше держать одноразовый адрес с чужим договором незачем: не успел —
+ * нажал кнопку ещё раз.
+ */
+private val MOBILE_SIGN_TTL: Duration = Duration.ofMinutes(10)
 
 /**
  * Договор присоединения: подготовка, выдача и подписание ЭЦП.
@@ -165,6 +183,17 @@ class ContractService(
      */
     fun sign(merchantId: String, cms: String, ip: String): ContractDto = transaction {
         val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
+        accept(row, cms, ip)
+    }
+
+    /**
+     * Проверить подпись и закрыть ею договор.
+     *
+     * Общая часть для обоих способов подписания: с компьютера через
+     * NCALayer и с телефона через eGov mobile. Проверки одни и те же —
+     * канал доставки подписи не делает её ни надёжнее, ни слабее.
+     */
+    private fun accept(row: ResultRow, cms: String, ip: String): ContractDto {
         if (row[Contracts.status] == ContractStatus.SIGNED) {
             throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
         }
@@ -188,7 +217,10 @@ class ContractService(
             )
         }
 
-        val merchant = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).first()
+        val merchant = Merchants.selectAll()
+            .where { Merchants.id eq row[Contracts.merchantId] }
+            .limit(1)
+            .first()
         val expected = merchant[Merchants.payoutBin]
         // Сертификат организации несёт БИН, личный ключ ИП — ИИН.
         // Подходит любой из них, но совпасть он обязан: иначе договор
@@ -225,7 +257,182 @@ class ContractService(
 
         val fresh = Contracts.selectAll().where { Contracts.id eq row[Contracts.id] }.first()
         notifySigned(fresh, merchant[Merchants.ownerEmail].orEmpty(), merchant[Merchants.name])
-        fresh.toDto()
+        return fresh.toDto()
+    }
+
+    // ── Подписание с телефона (eGov mobile) ──────────────────
+
+    /**
+     * Начать подписание с телефона.
+     *
+     * Возвращает одноразовый адрес, завёрнутый в диплинк и в QR. Дальше
+     * eGov mobile придёт по этому адресу сам: заберёт документ, покажет
+     * его человеку и вернёт подпись.
+     *
+     * Прошлые незавершённые процедуры этого договора стираются: две живые
+     * ссылки на один договор — это две возможности подписать его один раз,
+     * и вторая всегда лишняя.
+     */
+    fun startMobileSign(merchantId: String): MobileSignStartResponse = transaction {
+        val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
+        if (row[Contracts.status] == ContractStatus.SIGNED) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
+        }
+
+        SignSessions.deleteWhere { SignSessions.contractId eq row[Contracts.id] }
+
+        val token = randomToken(32)
+        val now = Instant.now()
+        val expiresAt = now.plus(MOBILE_SIGN_TTL)
+        SignSessions.insert {
+            it[SignSessions.token] = token
+            it[contractId] = row[Contracts.id]
+            it[status] = MobileSignStatus.WAITING
+            it[createdAt] = now
+            it[SignSessions.expiresAt] = expiresAt
+        }
+
+        // Адрес — публичный, на домене витрины: eGov mobile приходит по нему
+        // из сети оператора, со своего сервера, без наших кук и заголовков.
+        // Витрина проксирует /api/ на сервер, поэтому отдельный домен не нужен.
+        val url = "${config.publicSiteUrl}${Api.mgovSign(token)}"
+        MobileSignStartResponse(
+            token = token,
+            deeplink = egovDeeplink(url),
+            qrSvg = qrSvg(egovDeeplink(url)),
+            expiresAt = ISO.format(expiresAt),
+        )
+    }
+
+    /** Чем кончилось подписание с телефона. Кабинет спрашивает это раз в пару секунд. */
+    fun mobileSignStatus(merchantId: String, token: String): MobileSignStatusResponse = transaction {
+        val session = SignSessions.selectAll().where { SignSessions.token eq token }.limit(1).firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Подписание не найдено")
+
+        val contract = Contracts.selectAll().where { Contracts.id eq session[SignSessions.contractId] }.first()
+        if (contract[Contracts.merchantId] != merchantId) {
+            // Чужая процедура: отвечаем как на несуществующую, чтобы по
+            // ответу нельзя было проверять чужие токены.
+            throw ApiException(404, ErrorCode.VALIDATION, "Подписание не найдено")
+        }
+
+        val status = session[SignSessions.status].let {
+            if (it == MobileSignStatus.WAITING && Instant.now().isAfter(session[SignSessions.expiresAt])) {
+                MobileSignStatus.EXPIRED
+            } else {
+                it
+            }
+        }
+
+        MobileSignStatusResponse(
+            status = status,
+            error = session[SignSessions.error],
+            contract = if (status == MobileSignStatus.SIGNED) contract.toDto() else null,
+        )
+    }
+
+    /**
+     * Документ для eGov mobile.
+     *
+     * Отдаётся без нашей авторизации — у чужого приложения её взять негде.
+     * Вместо неё случайный одноразовый адрес на десять минут: по нему можно
+     * увидеть один договор и подписать его один раз.
+     */
+    fun documentForMobile(token: String): MgovSignPayload = transaction {
+        val session = liveSession(token)
+        val contract = Contracts.selectAll().where { Contracts.id eq session[SignSessions.contractId] }.first()
+        val merchant = Merchants.selectAll()
+            .where { Merchants.id eq contract[Contracts.merchantId] }
+            .limit(1)
+            .first()
+
+        val number = contract[Contracts.number]
+        MgovSignPayload(
+            documentsToSign = listOf(
+                MgovDocument(
+                    nameRu = "Договор присоединения $number",
+                    nameKz = "Қосылу шарты $number",
+                    nameEn = "Partnership contract $number",
+                    // Метаданные видны человеку в приложении до подписи —
+                    // это его единственная возможность заметить, что ему
+                    // подсунули договор другого заведения.
+                    meta = listOf(
+                        MgovMeta("Заведение", merchant[Merchants.name]),
+                        MgovMeta("БИН/ИИН", merchant[Merchants.payoutBin]),
+                        MgovMeta("Оператор", Operator.NAME),
+                    ),
+                    document = MgovFileWrapper(
+                        MgovFile(
+                            mime = "@file/pdf",
+                            data = Base64.getEncoder().encodeToString(contract[Contracts.document]),
+                            name = "$number.pdf",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    /**
+     * Подпись, вернувшаяся из eGov mobile.
+     *
+     * Проверяется ровно теми же правилами, что и подпись из NCALayer:
+     * приложение с телефона для нас такой же недоверенный источник, как
+     * и браузер. Ошибку запоминаем в процедуре — кабинет показывает её
+     * человеку, который в этот момент смотрит на экран и ждёт.
+     */
+    fun acceptMobileSignature(token: String, payload: MgovSignPayload, ip: String) {
+        // Отказ сохраняется, а не выбрасывается наружу из транзакции:
+        // исключение откатило бы вместе с собой и запись о причине,
+        // и человек, который смотрит на экран кабинета, увидел бы вечное
+        // «ждём подписи» вместо «подпись не подошла, потому что…».
+        val failure = transaction {
+            val session = liveSession(token)
+            val contract = Contracts.selectAll().where { Contracts.id eq session[SignSessions.contractId] }.first()
+
+            val cms = payload.documentsToSign.firstOrNull()?.document?.file?.data
+            if (cms.isNullOrBlank()) {
+                fail(token, "eGov mobile вернул пустую подпись")
+                return@transaction ApiException(400, ErrorCode.VALIDATION, "Пустая подпись")
+            }
+
+            runCatching { accept(contract, cms, ip) }
+                .fold(
+                    onSuccess = {
+                        SignSessions.update({ SignSessions.token eq token }) {
+                            it[status] = MobileSignStatus.SIGNED
+                        }
+                        null
+                    },
+                    onFailure = { rejected ->
+                        fail(token, (rejected as? ApiException)?.message ?: "Подпись не принята")
+                        rejected
+                    },
+                )
+        }
+
+        // Ответ приложению всё равно должен быть честным: подпись не принята.
+        if (failure != null) throw failure
+    }
+
+    /** Живая процедура: не протухшая и ещё не закрытая подписью. */
+    private fun liveSession(token: String): ResultRow {
+        val session = SignSessions.selectAll().where { SignSessions.token eq token }.limit(1).firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Ссылка недействительна")
+        if (session[SignSessions.status] == MobileSignStatus.SIGNED) {
+            throw ApiException(409, ErrorCode.VALIDATION, "По этой ссылке уже подписано")
+        }
+        if (Instant.now().isAfter(session[SignSessions.expiresAt])) {
+            throw ApiException(410, ErrorCode.VALIDATION, "Ссылка устарела, начните подписание заново")
+        }
+        return session
+    }
+
+    private fun fail(token: String, reason: String) {
+        SignSessions.update({ SignSessions.token eq token }) {
+            it[status] = MobileSignStatus.REJECTED
+            it[error] = reason.take(300)
+        }
     }
 
     /**

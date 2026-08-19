@@ -2,6 +2,7 @@ package com.sarqyt.server.db
 
 import com.sarqyt.api.ApplicationStatus
 import com.sarqyt.api.ContractStatus
+import com.sarqyt.api.MobileSignStatus
 import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentProvider
@@ -423,6 +424,36 @@ object Contracts : Table("contracts") {
     }
 }
 
+/**
+ * Начатые подписания договора с телефона.
+ *
+ * eGov mobile приходит к нам сам и без всякого нашего токена: он знает
+ * только адрес, который человек показал ему QR-кодом. Значит, этот адрес
+ * и есть единственный секрет — отсюда случайный токен, короткий срок
+ * жизни и одноразовость. Утёкшая ссылка в худшем случае показывает чужой
+ * договор до конца этих минут; подписать по ней нельзя ничего, кроме
+ * того самого договора, и то один раз.
+ *
+ * Лежит в базе, а не в памяти: между показом QR и подписью человек
+ * успевает сходить за телефоном, а мы — передеплоиться.
+ */
+object SignSessions : Table("sign_sessions") {
+    /** Он же в адресе, который читает eGov mobile. */
+    val token = varchar("token", 64)
+    val contractId = varchar("contract_id", 24).references(Contracts.id)
+    val status = enumerationByName("status", 16, MobileSignStatus::class)
+    /** Почему подпись не принята — тем же текстом, что увидит человек. */
+    val error = varchar("error", 300).default("")
+    val createdAt = timestamp("created_at")
+    val expiresAt = timestamp("expires_at")
+
+    override val primaryKey = PrimaryKey(token)
+
+    init {
+        index(false, contractId)
+    }
+}
+
 object PushTokens : Table("push_tokens") {
     val userId = varchar("user_id", 36).references(Users.id)
     // varchar, а не text: поле входит в первичный ключ, а text в PK
@@ -501,6 +532,6 @@ object ServerState : Table("server_state") {
 }
 
 val ALL_TABLES = arrayOf(
-    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, Payouts, Contracts, PushTokens,
-    BannedIps, PartnerApplications, ServerState,
+    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, Payouts, Contracts, SignSessions,
+    PushTokens, BannedIps, PartnerApplications, ServerState,
 )
