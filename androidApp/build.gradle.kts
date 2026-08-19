@@ -15,6 +15,12 @@ val localProps = Properties().apply {
 }
 fun secret(key: String): String? = System.getenv(key) ?: localProps.getProperty(key)
 
+/** Адрес бэкенда для debug-сборок: с эмулятора хост-машина видна так. */
+val DEV_API_BASE_URL = "http://10.0.2.2:8080"
+
+/** Боевой бэкенд. Подставляется в релиз, если API_BASE_URL не задан явно. */
+val PROD_API_BASE_URL = "https://api.sarqytapp.com"
+
 // Конфиг подписи релиза: keystore.properties рядом с проектом либо env-переменные в CI.
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
@@ -40,11 +46,13 @@ android {
         // Ключ Google Maps: из env (CI) или local.properties, иначе плейсхолдер
         manifestPlaceholders["MAPS_API_KEY"] = secret("MAPS_API_KEY") ?: "PLACEHOLDER"
 
-        // Адрес бэкенда. На эмуляторе хост-машина видна как 10.0.2.2.
+        // Адрес бэкенда. Значение по умолчанию годится только для debug:
+        // на эмуляторе хост-машина видна как 10.0.2.2. Релиз задаёт свой
+        // адрес ниже и без него не собирается — см. buildTypes.release.
         buildConfigField(
             "String",
             "API_BASE_URL",
-            "\"${secret("API_BASE_URL") ?: "http://10.0.2.2:8080"}\"",
+            "\"${secret("API_BASE_URL") ?: DEV_API_BASE_URL}\"",
         )
 
         // Ссылка на оплату Kaspi осталась для сборок без бэкенда;
@@ -65,6 +73,22 @@ android {
 
     buildTypes {
         release {
+            // Релиз ходит на боевой сервер. Раньше здесь молча оставался
+            // дефолт из defaultConfig — адрес эмулятора, — и собранный
+            // из CI бандл не видел бэкенда вообще: приложение в Play
+            // стучалось в 10.0.2.2 и показывало ошибку сети на старте.
+            //
+            // Отдельное имя, а не API_BASE_URL: тем управляют debug-сборки
+            // и локальная разработка, где адрес намеренно http. Общая
+            // переменная означала бы, что настроенный на локальный сервер
+            // ноутбук не может собрать релиз вовсе.
+            val releaseApi = secret("RELEASE_API_BASE_URL") ?: PROD_API_BASE_URL
+            require(releaseApi.startsWith("https://")) {
+                "RELEASE_API_BASE_URL должен быть https, получено: $releaseApi. " +
+                    "minSdk 26 запрещает cleartext, и запросы просто не уйдут."
+            }
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApi\"")
+
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

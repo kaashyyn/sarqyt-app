@@ -42,15 +42,56 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 --decode > sarqyt-upload.jks
 
+      # Без ключа карта в релизе — серое поле. Ловим это до сборки:
+      # узнать о пустой карте от первого тестера дороже, чем упасть здесь.
+      #
+      # Пока ключа нет вовсе, релиз всё равно нужно уметь собирать — для
+      # этого заводится переменная репозитория ALLOW_MISSING_MAPS_KEY=true
+      # (Settings → Variables). Это осознанный выбор «выложить без карты»,
+      # а не тихий дефолт, каким был PLACEHOLDER.
+      - name: Проверить ключ Google Maps
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+          ALLOW_MISSING: ${{ vars.ALLOW_MISSING_MAPS_KEY }}
+        run: |
+          if [ -n "$MAPS_API_KEY" ]; then
+            echo "Ключ Google Maps задан"
+          elif [ "$ALLOW_MISSING" = "true" ]; then
+            echo "::warning::MAPS_API_KEY не задан — вкладка «Карта» в этой сборке будет пустой"
+          else
+            echo "::error::Секрет MAPS_API_KEY не задан — вкладка «Карта» покажет пустое поле."
+            echo "::error::Если это осознанно, поставь переменную ALLOW_MISSING_MAPS_KEY=true"
+            exit 1
+          fi
+
       - name: Build AAB (для Play) и APK (для ручной установки)
         run: ./gradlew :androidApp:bundleRelease :androidApp:assembleRelease --no-daemon
         env:
+          # Пусто — сборка возьмёт боевой https://api.sarqytapp.com из build.gradle.kts.
+          # Секрет нужен только чтобы собрать релиз на другой стенд.
+          RELEASE_API_BASE_URL: ${{ secrets.RELEASE_API_BASE_URL }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
           KASPI_PAY_URL: ${{ secrets.KASPI_PAY_URL }}
           RELEASE_STORE_FILE: sarqyt-upload.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
+      # Дефолтный адрес эмулятора в релизе означает приложение, которое
+      # в Play не видит сервера. Проверяем то, что реально попало в сборку.
+      - name: Проверить адрес бэкенда в сборке
+        run: |
+          BC=$(find androidApp/build/generated/source/buildConfig/release -name BuildConfig.java | head -1)
+          grep -n 'API_BASE_URL' "$BC"
+          if ! grep -q 'API_BASE_URL = "https://' "$BC"; then
+            echo "::error::В релиз попал не-https адрес бэкенда"
+            exit 1
+          fi
+          if grep -q '10\.0\.2\.2' "$BC"; then
+            echo "::error::В релиз попал адрес эмулятора"
+            exit 1
+          fi
+          echo "Адрес бэкенда в порядке"
 
       - name: Проверить, что бандл подписан
         run: |
