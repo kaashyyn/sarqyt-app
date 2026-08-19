@@ -23,6 +23,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.icons.SqIcons
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import com.sarqyt.ui.i18n.Lang
+import com.sarqyt.ui.i18n.LocalLang
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 
@@ -288,18 +296,7 @@ fun AuthScreen(
         }
 
         // Дисклеймер — вне карточки, на фоне экрана: это сноска, а не часть формы.
-        Text(
-            t(
-                "Продолжая, вы соглашаетесь с Условиями использования и Политикой конфиденциальности",
-                "Жалғастыра отырып, сіз Пайдалану шарттары мен Құпиялық саясатына келісесіз",
-                "By continuing you agree to the Terms of Use and the Privacy Policy",
-            ),
-            color = subtle,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
-        )
+        LegalNotice(subtle)
 
         Spacer(Modifier.navigationBarsPadding().height(24.dp))
     }
@@ -412,3 +409,54 @@ private fun authFieldColors(container: Color, border: Color, text: Color) =
         unfocusedTextColor = text,
         cursorColor = SarqytGreen
     )
+
+/**
+ * Сноска про условия и политику.
+ *
+ * Оба названия — рабочие ссылки на sarqytapp.com, а не просто слова:
+ * человек соглашается с документами прямо здесь, и не дать ему их
+ * прочитать — то же самое, что подсунуть договор рубашкой вверх.
+ * Этого же требуют App Store и Google Play при регистрации аккаунта.
+ *
+ * Язык ссылки совпадает с языком интерфейса: на сайте у казахских
+ * версий свои адреса с суффиксом `-kk`, как в `webApp/.../Legal.kt`.
+ */
+@Composable
+private fun LegalNotice(subtle: Color) {
+    val accent = sarqytAccent()
+    val kz = LocalLang.current == Lang.KZ
+    val terms = SITE_URL + if (kz) "terms-kk" else "terms"
+    val privacy = SITE_URL + if (kz) "privacy-kk" else "privacy"
+
+    val linkStyle = TextLinkStyles(
+        style = SpanStyle(color = accent, textDecoration = TextDecoration.Underline),
+    )
+    val termsTitle = t("Условиями использования", "Пайдалану шарттары", "the Terms of Use")
+    val privacyTitle = t("Политикой конфиденциальности", "Құпиялық саясатына", "the Privacy Policy")
+
+    val text = buildAnnotatedString {
+        append(
+            t(
+                "Продолжая, вы соглашаетесь с ",
+                "Жалғастыра отырып, сіз ",
+                "By continuing you agree to ",
+            ),
+        )
+        withLink(LinkAnnotation.Url(terms, linkStyle)) { append(termsTitle) }
+        append(t(" и ", " мен ", " and "))
+        withLink(LinkAnnotation.Url(privacy, linkStyle)) { append(privacyTitle) }
+        append(t("", " келісесіз", ""))
+    }
+
+    Text(
+        text,
+        color = subtle,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+    )
+}
+
+/** Сайт с документами. Тот же домен, что и в подвале sarqytapp.com. */
+private const val SITE_URL = "https://sarqytapp.com/"
