@@ -8,3 +8,34 @@ expect fun openUrl(url: String)
  * Android — каталог данных приложения, iOS — Application Support.
  */
 expect fun dataStoreFilePath(): String
+
+/**
+ * Открывает точку на карте в приложении, которым человек пользуется.
+ *
+ * Адрес в карточке — единственное, что говорит, куда идти за боксом, и
+ * переписывать его руками в 2ГИС никто не станет. На Android уходит
+ * `geo:`, и система сама предлагает 2ГИС, Яндекс или Google — тот, что
+ * стоит у человека; на iOS открывается Apple Maps, которая есть всегда.
+ *
+ * @param label подпись точки: название заведения, а не «сюда»
+ */
+expect fun openMap(lat: Double, lng: Double, label: String)
+
+/**
+ * Процент-кодирование для адресной строки.
+ *
+ * Своё, а не платформенное: название заведения уезжает в ссылку карты
+ * на обеих платформах, а «Кафе «Неделька»» без кодирования ломает URL
+ * на первом же пробеле.
+ */
+internal fun String.urlEncoded(): String = buildString {
+    for (byte in this@urlEncoded.encodeToByteArray()) {
+        val code = byte.toInt() and 0xFF
+        val char = code.toChar()
+        if (char.isLetterOrDigit() && code < 0x80 || char in "-_.~") {
+            append(char)
+        } else {
+            append('%').append(code.toString(16).uppercase().padStart(2, '0'))
+        }
+    }
+}

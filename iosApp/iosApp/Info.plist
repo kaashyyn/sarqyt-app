@@ -36,6 +36,13 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<!-- Схемы, о которых приложение спрашивает систему через canOpenURL.
+	     Без записи здесь iOS отвечает «не установлено» даже на стоящий
+	     2ГИС, и адрес всегда открывался бы в Apple Maps. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>dgis</string>
+	</array>
 	<!-- Адрес бэкенда. На симуляторе хост-машина — localhost. -->
 	<key>ApiBaseUrl</key>
 	<string>http://localhost:8080</string>

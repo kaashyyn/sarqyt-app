@@ -31,5 +31,19 @@ actual fun openUrl(url: String) {
     }
 }
 
+actual fun openMap(lat: Double, lng: Double, label: String) {
+    // geo: — общесистемный формат: система показывает выбор из карт,
+    // которые стоят у человека. Если карт нет вовсе (голый эмулятор,
+    // прошивка без Google), уходим на веб-карту, чтобы адрес всё равно
+    // открылся, а не молча ничего не произошло.
+    val geo = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})")
+    val opened = runCatching {
+        appContext.startActivity(
+            Intent(Intent.ACTION_VIEW, geo).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.isSuccess
+    if (!opened) openUrl("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+}
+
 actual fun dataStoreFilePath(): String =
     appContext.filesDir.resolve("sarqyt.preferences_pb").absolutePath

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.sarqyt.platform.openMap
 import com.sarqyt.ui.icons.SqIcons
 import coil3.compose.AsyncImage
 import com.sarqyt.platform.QrCodeImage
@@ -384,7 +385,30 @@ private fun TicketDialog(
                     textAlign = TextAlign.Center,
                     textDecoration = if (isCancelled) TextDecoration.LineThrough else TextDecoration.None
                 )
-                Text(order.listing.address, color = muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                // Тот же адрес-ссылка, что и в карточке бокса: билет открывают
+                // по дороге за заказом, и «куда идти» здесь нужнее всего.
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { openMap(order.listing.lat, order.listing.lng, order.listing.name) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        SqIcons.LocationOn,
+                        contentDescription = null,
+                        tint = sarqytAccent(),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        order.listing.address,
+                        color = sarqytAccent(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
 
                 // QR: белая подложка всегда — сканеру нужен контраст

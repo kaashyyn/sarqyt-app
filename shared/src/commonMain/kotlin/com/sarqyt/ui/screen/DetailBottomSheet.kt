@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.platform.openMap
 import com.sarqyt.ui.icons.SqIcons
 import coil3.compose.AsyncImage
 import com.sarqyt.ui.i18n.t
@@ -123,19 +124,32 @@ fun DetailBottomSheet(
                 }
             }
 
-            // Address
+            // Адрес открывает карту: за боксом надо дойти, а переписывать
+            // адрес руками в 2ГИС никто не станет. Строка выглядит ссылкой —
+            // акцентный цвет и стрелка, — иначе по ней не нажмут.
             Row(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { openMap(listing.lat, listing.lng, listing.name) }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(SqIcons.LocationOn, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
+                Icon(SqIcons.LocationOn, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(16.dp))
                 // Заголовок у позиции занят её названием, поэтому заведение
                 // подставляется к адресу: иначе непонятно, к кому идти.
                 Text(
                     if (listing.kind == ListingKind.ITEM) "${listing.name}, ${listing.address}" else listing.address,
-                    color = muted,
+                    color = sarqytAccent(),
                     fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Icon(
+                    SqIcons.ChevronRight,
+                    contentDescription = t("Открыть на карте", "Картадан ашу", "Open in maps"),
+                    tint = sarqytAccent(),
+                    modifier = Modifier.size(16.dp),
                 )
             }
 
