@@ -8,6 +8,12 @@ coreKtx = "1.16.0"
 lifecycleRuntimeKtx = "2.9.1"
 coroutines = "1.8.1"
 ktor = "2.3.12"
+# Netty и Jackson приезжают транзитивно через Ktor и java-jwt, и приезжали
+# с уязвимостями: Netty 4.1.111 — CVE-2026-47691/45674 (CVSS 10.0) прямо
+# на периметре HTTP, jackson-databind 2.15.0 — CVE-2026-54512/54513.
+# Ktor 2.3.x тянет старые ветки, поэтому версии закреплены явно ниже.
+netty = "4.2.17.Final"
+jackson = "2.22.2"
 mapsCompose = "4.4.1"
 playServicesMaps = "19.0.0"
 coil = "2.7.0"
@@ -90,6 +96,8 @@ ktor-client-auth = { group = "io.ktor", name = "ktor-client-auth", version.ref =
 # ── Ktor Server ──────────────────────────────────────────────────────────────
 ktor-server-core = { group = "io.ktor", name = "ktor-server-core", version.ref = "ktor" }
 ktor-server-netty = { group = "io.ktor", name = "ktor-server-netty", version.ref = "ktor" }
+netty-bom = { group = "io.netty", name = "netty-bom", version.ref = "netty" }
+jackson-bom = { group = "com.fasterxml.jackson", name = "jackson-bom", version.ref = "jackson" }
 ktor-server-content-negotiation = { group = "io.ktor", name = "ktor-server-content-negotiation", version.ref = "ktor" }
 ktor-server-status-pages = { group = "io.ktor", name = "ktor-server-status-pages", version.ref = "ktor" }
 ktor-server-cors = { group = "io.ktor", name = "ktor-server-cors", version.ref = "ktor" }

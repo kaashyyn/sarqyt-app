@@ -13,6 +13,13 @@ application {
 }
 
 dependencies {
+    // Netty обслуживает весь входящий HTTP, jackson разбирает JWT-ключи —
+    // обе библиотеки приезжают транзитивно и обе приезжали с известными
+    // CVE (см. docs/SECURITY_AUDIT.md §7). BOM поднимает их до версий
+    // без уязвимостей, не дожидаясь, пока это сделает Ktor.
+    implementation(platform(libs.netty.bom))
+    implementation(platform(libs.jackson.bom))
+
     // Модели и контракт API — те же классы, что у клиентов.
     implementation(project(":core"))
 
