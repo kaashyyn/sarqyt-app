@@ -13,8 +13,9 @@ COPY core/build.gradle.kts core/
 COPY server/build.gradle.kts server/
 
 # Мобильные и веб-модули для серверной сборки не нужны, а Android SDK
-# в образе нет. Оставляем только :core и :server.
-RUN sed -i '/include(":shared")/d;/include(":androidApp")/d;/include(":webApp")/d' settings.gradle.kts
+# в образе нет (:baselineprofile — тоже Android-модуль). Оставляем
+# только :core и :server.
+RUN sed -i '/include(":shared")/d;/include(":androidApp")/d;/include(":webApp")/d;/include(":baselineprofile")/d' settings.gradle.kts
 
 COPY core/src core/src
 COPY server/src server/src

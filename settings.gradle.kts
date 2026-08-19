@@ -17,5 +17,6 @@ rootProject.name = "Sarqyt"
 include(":core")
 include(":shared")
 include(":androidApp")
+include(":baselineprofile")
 include(":webApp")
 include(":server")

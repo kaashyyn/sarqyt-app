@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlinAndroid)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+    alias(libs.plugins.baselineProfile)
 }
 
 // Секреты берём из local.properties (локально) или из env (CI). В репозиторий не коммитятся.
@@ -109,6 +110,12 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.splashscreen)
+    // Ставит baseline-профиль на устройствах до Android 12, где система
+    // сама этого не делает.
+    implementation(libs.androidx.profileinstaller)
+
+    // Профиль записывает отдельный модуль; сюда попадает его результат.
+    baselineProfile(project(":baselineprofile"))
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

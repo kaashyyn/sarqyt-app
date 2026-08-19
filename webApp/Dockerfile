@@ -14,8 +14,9 @@ COPY webApp/build.gradle.kts webApp/
 
 # settings.gradle.kts подключает :shared, :androidApp и :server — для
 # веб-сборки они не нужны, а Android SDK в образе нет. Оставляем :core
-# (от него зависят модели) и :webApp.
-RUN sed -i '/include(":shared")/d;/include(":androidApp")/d;/include(":server")/d' settings.gradle.kts && \
+# (от него зависят модели) и :webApp. :baselineprofile — тоже Android-модуль,
+# он существует только ради профиля запуска приложения.
+RUN sed -i '/include(":shared")/d;/include(":androidApp")/d;/include(":server")/d;/include(":baselineprofile")/d' settings.gradle.kts && \
     ./gradlew --no-daemon :webApp:dependencies --configuration jsCompileClasspath > /dev/null || true
 
 COPY core/src core/src
