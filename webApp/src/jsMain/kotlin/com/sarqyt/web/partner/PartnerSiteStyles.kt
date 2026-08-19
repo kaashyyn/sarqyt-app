@@ -1002,7 +1002,21 @@ object PSS : StyleSheet() {
             // уходила под обрез.
             at(".$barLink") { property("font-size", "13px"); property("padding", "8px 10px") }
             at(".$actions") { property("flex-direction", "column-reverse") }
-            at(".$btn") { property("width", "100%") }
+            // На телефоне кнопка — главное действие экрана и палец
+            // целится в неё вслепую, поэтому она во всю ширину и ростом
+            // с поле ввода. 56px рядом с полями по 62px выглядели так,
+            // будто «Далее» здесь на всякий случай.
+            at(".$btn") {
+                property("width", "100%")
+                // `flex: 1` у главной кнопки задумано для ряда из двух:
+                // в колонке это флекс-база 0 по главной оси, и она
+                // перебивает height — кнопка съёживалась до высоты
+                // текста, 21px вместо 56. Поэтому здесь флекс снимаем.
+                property("flex", "0 0 auto")
+                property("height", "62px")
+                property("border-radius", "18px")
+                property("font-size", "16px")
+            }
         }
 
         /*
