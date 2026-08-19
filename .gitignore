@@ -27,3 +27,6 @@ DerivedData/
 # Прод-секреты сервера — только на сервере
 /.env
 deploy/.env
+
+# Пакет юридических документов собирается tools/generate_legal_package.py
+docs/legal.zip

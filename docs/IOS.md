@@ -58,14 +58,30 @@ xcrun simctl launch "iPhone 17" com.sarqytapp
 
 ## Конфигурация
 
-Ссылка оплаты Kaspi задаётся в `iosApp/iosApp/Info.plist`, ключ `KaspiPayUrl`
-(аналог `KASPI_PAY_URL` из `BuildConfig` на Android). Пустое значение —
-приложение работает в демо-режиме и честно сообщает, что деньги не списываются.
+Адрес бэкенда подставляет сборка: настройка `SARQYT_API_BASE_URL` в таргете
+`iosApp` — `http://localhost:8080` в Debug и `https://api.sarqytapp.com`
+в Release, а `Info.plist` берёт её как `$(SARQYT_API_BASE_URL)`. Префикс
+в имени обязателен: настройки Xcode передаются скриптовой фазе как
+переменные окружения, и настройка с именем `API_BASE_URL` перебивала бы
+одноимённый секрет в сборке Android, которую эта фаза запускает. Раньше адрес
+был вписан в `Info.plist` руками, и в TestFlight уезжала сборка, которая
+ходит на localhost, то есть не видит сервера вовсе.
+
+Ссылка оплаты Kaspi — ключ `KaspiPayUrl` там же (аналог `KASPI_PAY_URL`
+из `BuildConfig` на Android). Пусто — платёж инициирует сервер, и это
+нормальный боевой режим.
+
+## Иконка
+
+`iosApp/iosApp/Assets.xcassets/AppIcon.appiconset` — один файл 1024×1024
+без альфа-канала (App Store прозрачность в иконке не принимает), собран
+из того же `store/play/icon.svg`, что и иконка Play. Каталог подключён
+к таргету, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon` уже стоял.
 
 ## Чего ещё нет
 
-- **Иконки приложения.** В проекте нет `Assets.xcassets`, на домашнем экране
-  показывается заглушка. Для TestFlight иконка обязательна.
+- **Нет CI для iOS.** Сборка и загрузка в TestFlight делаются с ноутбука;
+  на GitHub Actions нет ни сертификата, ни профиля.
 - **Только портретная ориентация** и только iPhone (`TARGETED_DEVICE_FAMILY = 1`).
-- **Онбординг, оплата и каталог по-прежнему на моках** — как и на Android,
-  бэкенда пока нет.
+- **Платный аккаунт Apple Developer** нужен для TestFlight: бесплатный
+  Apple ID даёт сборку на 7 дней и только по кабелю.
