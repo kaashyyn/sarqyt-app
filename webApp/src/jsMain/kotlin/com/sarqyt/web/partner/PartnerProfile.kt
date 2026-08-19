@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.web.i18n.cityTitle
 import com.sarqyt.web.i18n.t
@@ -26,7 +27,7 @@ import org.jetbrains.compose.web.dom.Text
  *
  * Всё, что здесь правится, до сих пор заводилось один раз — при одобрении
  * заявки — и менялось только через нас. Заведение переезжало, меняло
- * вывеску, меняло номер Kaspi; витрина продолжала звать людей по старому
+ * вывеску, меняло банк; витрина продолжала звать людей по старому
  * адресу, а вечерний перевод уходить было некуда.
  *
  * Правится только то, за что отвечает само заведение. Город, категория
@@ -58,31 +59,34 @@ fun ProfileScreen(store: PartnerStore) {
         }
 
         // Ключ remember — идентификатор заведения: без него ответ сервера
-        // с подрезанным названием и нормализованным номером не доехал бы
-        // до полей, и человек продолжал бы видеть набранное, а не то,
-        // что сохранилось.
-        val key = merchant.id + merchant.name + merchant.address + merchant.imageUrl + merchant.payoutPhone
+        // с подрезанным названием и приведённым к банковскому виду счётом
+        // не доехал бы до полей, и человек продолжал бы видеть набранное,
+        // а не то, что сохранилось.
+        val key = merchant.id + merchant.name + merchant.address + merchant.imageUrl + merchant.payoutAccount.iban
         var name by remember(key) { mutableStateOf(merchant.name) }
         var address by remember(key) { mutableStateOf(merchant.address) }
         var photo by remember(key) { mutableStateOf(merchant.imageUrl) }
-        var payoutPhone by remember(key) { mutableStateOf(merchant.payoutPhone) }
+        var iban by remember(key) { mutableStateOf(merchant.payoutAccount.iban) }
+        var bic by remember(key) { mutableStateOf(merchant.payoutAccount.bic) }
+        var bin by remember(key) { mutableStateOf(merchant.payoutAccount.bin) }
+        var payee by remember(key) { mutableStateOf(merchant.payoutAccount.name) }
 
-        // Номер для выплат — единственное поле, без которого экран выплат
-        // не работает вовсе, поэтому о нём говорится до формы, а не внутри.
-        if (merchant.payoutPhone.isBlank()) {
+        // Реквизиты — единственное, без чего экран выплат не работает
+        // вовсе, поэтому о них говорится до формы, а не внутри.
+        if (!merchant.payoutAccount.filled) {
             Div({ classes(PS.card, PS.sectionGap) }) {
                 H2({ classes(PS.h2) }) {
-                    Text(t("Укажите номер Kaspi", "Kaspi нөмірін көрсетіңіз", "Add your Kaspi number"))
+                    Text(t("Укажите счёт для выплат", "Төлем шотын көрсетіңіз", "Add your bank account"))
                 }
                 P({ classes(PS.sub) }) {
                     Text(
                         t(
-                            "Деньги гостей приходят нам, а вашу долю мы переводим вечером на Kaspi. " +
-                                "Пока номера нет, переводить некуда — заработанное просто копится.",
-                            "Қонақтардың ақшасы бізге түседі, сіздің үлесіңізді кешке Kaspi-ге аударамыз. " +
-                                "Нөмір болмаса, аударатын жер жоқ — табыс жиналып тұра береді.",
-                            "Guests pay us, and we transfer your share to Kaspi in the evening. " +
-                                "Without a number there is nowhere to send it — your earnings just pile up.",
+                            "Деньги гостей приходят нам, а вашу долю мы переводим вечером на счёт вашего ИП или ТОО. " +
+                                "Пока реквизитов нет, переводить некуда — заработанное просто копится.",
+                            "Қонақтардың ақшасы бізге түседі, сіздің үлесіңізді кешке ЖК немесе ЖШС шотына аударамыз. " +
+                                "Деректемелер болмаса, аударатын жер жоқ — табыс жиналып тұра береді.",
+                            "Guests pay us, and in the evening we transfer your share to your business bank account. " +
+                                "Without the details there is nowhere to send it — your earnings just pile up.",
                         ),
                     )
                 }
@@ -162,27 +166,93 @@ fun ProfileScreen(store: PartnerStore) {
 
         Div({ classes(PS.card, PS.sectionGap) }) {
             H2({ classes(PS.h2) }) { Text(t("Куда переводить деньги", "Ақшаны қайда аудару", "Where to send the money")) }
+            P({ classes(PS.sub) }) {
+                Text(
+                    t(
+                        "Перевод уходит вечером того же дня, одной суммой за день — платёжным поручением " +
+                            "на счёт вашего ИП или ТОО. Кбе указывать не нужно: у ИП и ТОО он всегда 17.",
+                        "Аударым сол күні кешке, күніне бір сомамен — ЖК немесе ЖШС шотына төлем тапсырмасымен " +
+                            "жіберіледі. Кбе көрсетудің қажеті жоқ: ЖК мен ЖШС-те ол әрқашан 17.",
+                        "The transfer goes out the same evening, one sum per day, by bank payment to your " +
+                            "company or sole-proprietor account.",
+                    ),
+                )
+            }
 
             Div({ style { property("margin-top", "20px") } }) {
-                Div({ classes(PS.label) }) { Text(t("Номер Kaspi", "Kaspi нөмірі", "Kaspi number")) }
-                Input(InputType.Tel) {
+                Div({ classes(PS.label) }) { Text(t("Номер счёта (IBAN)", "Шот нөмірі (IBAN)", "Account number (IBAN)")) }
+                Input(InputType.Text) {
                     classes(PS.field)
-                    style { property("max-width", "260px") }
-                    attr("inputmode", "tel")
-                    attr("maxlength", "20")
-                    attr("placeholder", "+7 700 000 00 00")
-                    value(payoutPhone)
-                    onInput { payoutPhone = it.value }
+                    style { property("max-width", "320px") }
+                    attr("maxlength", "34")
+                    attr("autocapitalize", "characters")
+                    attr("spellcheck", "false")
+                    attr("placeholder", "KZ00 000 0000 0000 0000")
+                    value(iban)
+                    onInput { iban = it.value }
                 }
                 P({ classes(PS.sub) }) {
                     Text(
                         t(
-                            "Перевод уходит на этот номер вечером того же дня, одной суммой за день. " +
-                                "Номер может быть не ваш личный — чей угодно, кому вы доверяете деньги заведения.",
-                            "Аударым сол күні кешке осы нөмірге, күніне бір сомамен түседі. " +
-                                "Нөмір міндетті түрде сіздікі болмауы мүмкін — мекеменің ақшасын сенетін кез келген адамдікі.",
-                            "The transfer goes to this number the same evening, one sum per day. " +
-                                "It need not be your personal number — anyone you trust with the venue’s money.",
+                            "Двадцать знаков, начинается с KZ. Пробелы можно не убирать.",
+                            "Жиырма таңба, KZ-ден басталады. Бос орындарды өшірмесе де болады.",
+                            "Twenty characters starting with KZ. Spaces are fine.",
+                        ),
+                    )
+                }
+            }
+
+            Div({ style { property("margin-top", "20px") } }) {
+                Div({ classes(PS.label) }) { Text(t("БИК банка", "Банктің БСК-сы", "Bank BIC")) }
+                Input(InputType.Text) {
+                    classes(PS.field)
+                    style { property("max-width", "200px") }
+                    attr("maxlength", "11")
+                    attr("autocapitalize", "characters")
+                    attr("spellcheck", "false")
+                    attr("placeholder", "CASPKZKA")
+                    value(bic)
+                    onInput { bic = it.value }
+                }
+            }
+
+            Div({ style { property("margin-top", "20px") } }) {
+                Div({ classes(PS.label) }) { Text(t("БИН или ИИН", "БСН немесе ЖСН", "BIN or IIN")) }
+                Input(InputType.Text) {
+                    classes(PS.field)
+                    style { property("max-width", "200px") }
+                    attr("inputmode", "numeric")
+                    attr("maxlength", "12")
+                    attr("placeholder", "000000000000")
+                    value(bin)
+                    onInput { bin = it.value }
+                }
+                P({ classes(PS.sub) }) {
+                    Text(
+                        t(
+                            "БИН ТОО или ИИН предпринимателя — банк сверяет его со счётом",
+                            "ЖШС-нің БСН-і немесе кәсіпкердің ЖСН-і — банк оны шотпен салыстырады",
+                            "The business ID the bank checks against the account",
+                        ),
+                    )
+                }
+            }
+
+            Div({ style { property("margin-top", "20px") } }) {
+                Div({ classes(PS.label) }) { Text(t("Получатель", "Алушы", "Recipient")) }
+                Input(InputType.Text) {
+                    classes(PS.field)
+                    attr("maxlength", "200")
+                    attr("placeholder", t("ИП Асанов А.", "ЖК Асанов А.", "Asanov A., sole proprietor"))
+                    value(payee)
+                    onInput { payee = it.value }
+                }
+                P({ classes(PS.sub) }) {
+                    Text(
+                        t(
+                            "Так, как записано в банке. Название на вывеске может быть другим — платёж идёт по этому.",
+                            "Банкте қалай жазылса, солай. Маңдайшадағы атау басқа болуы мүмкін — төлем осы бойынша жүреді.",
+                            "Exactly as your bank has it. The name on the sign may differ — the payment follows this one.",
                         ),
                     )
                 }
@@ -196,7 +266,14 @@ fun ProfileScreen(store: PartnerStore) {
                 classes(PS.btn, PS.btnPrimary)
                 style { property("height", "52px"); property("padding", "0 24px") }
                 if (store.profileSaving || name.trim().length < 2 || address.trim().length < 4) attr("disabled", "")
-                onClick { store.saveProfile(name, address, photo, payoutPhone) }
+                onClick {
+                    store.saveProfile(
+                        name,
+                        address,
+                        photo,
+                        PayoutAccountDto(iban = iban, bic = bic, bin = bin, name = payee),
+                    )
+                }
             }) {
                 Text(
                     if (store.profileSaving) t("Сохраняем…", "Сақталуда…", "Saving…")

@@ -747,7 +747,7 @@ fun Route.merchantRoutes(
          * Точку на карте пересчитываем здесь, а не в сервисе: геокодер
          * ходит в сеть, а там транзакция. Считаем только когда адрес
          * действительно изменился — Nominatim просят не дёргать зря,
-         * а сохранение профиля ради номера Kaspi адреса не касается.
+         * а сохранение профиля ради реквизитов адреса не касается.
          *
          * Промах геокодера не мешает сохранить: заведение с прежней точкой
          * хуже, чем с новой, но заведение, которому не дали поменять
@@ -768,7 +768,7 @@ fun Route.merchantRoutes(
                     name = body.name,
                     address = body.address,
                     imageUrl = body.imageUrl,
-                    payoutPhone = body.payoutPhone,
+                    payoutAccount = body.payoutAccount,
                     lat = place?.lat,
                     lng = place?.lng,
                 ),

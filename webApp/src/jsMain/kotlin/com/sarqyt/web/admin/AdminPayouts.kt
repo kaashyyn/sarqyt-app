@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.MerchantPayoutDto
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PS
@@ -29,8 +30,8 @@ import org.jetbrains.compose.web.dom.Text
  * отправим, — и значит, где-то должен быть список «кому сколько сегодня».
  * Это он.
  *
- * Сервер денег не двигает: перевод делается в приложении Kaspi руками, а
- * кнопка здесь — отметка, что он сделан. Автоматический перевод потребовал
+ * Сервер денег не двигает: платёжка отправляется в банк руками, а кнопка
+ * здесь — отметка, что перевод сделан. Автоматический перевод потребовал
  * бы доступа к счёту у веб-сервиса, выставленного в интернет, и одна дыра
  * в нём стоила бы всей кассы разом.
  */
@@ -97,9 +98,9 @@ fun AdminPayoutsScreen(store: AdminStore) {
             P({ classes(PS.sub) }) {
                 Text(
                     t(
-                        "По ним сверяются с выпиской Kaspi",
-                        "Kaspi үзіндісімен осылар бойынша салыстырылады",
-                        "Reconcile these against the Kaspi statement",
+                        "По ним сверяются с выпиской по счёту",
+                        "Шот бойынша үзіндімен осылар бойынша салыстырылады",
+                        "Reconcile these against the bank statement",
                     ),
                 )
             }
@@ -129,18 +130,21 @@ private fun Tile(value: String, label: String) {
 /**
  * Одно заведение в очереди перевода.
  *
- * Номер Kaspi правится прямо здесь, а не в карточке заведения на соседней
- * вкладке: без него перевод не сделать, и узнаётся это ровно в тот момент,
- * когда деньги собрались отправить. Уходить за ним на другой экран — верный
- * способ забыть, на ком остановился.
+ * Реквизиты правятся прямо здесь, а не в карточке заведения на соседней
+ * вкладке: без них перевод не сделать, и узнаётся это ровно в тот момент,
+ * когда деньги собрались отправить. Уходить за ними на другой экран —
+ * верный способ забыть, на ком остановился.
  */
 @Composable
 private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
     var confirming by remember(row.merchantId) { mutableStateOf(false) }
-    // Поле реквизитов открыто само, пока номера нет: это не настройка,
+    // Поля реквизитов открыты сами, пока счёта нет: это не настройка,
     // а препятствие к сегодняшнему переводу.
-    var editingPhone by remember(row.merchantId) { mutableStateOf(row.payoutPhone.isBlank()) }
-    var phone by remember(row.merchantId) { mutableStateOf(row.payoutPhone) }
+    var editing by remember(row.merchantId) { mutableStateOf(!row.payoutAccount.filled) }
+    var iban by remember(row.merchantId) { mutableStateOf(row.payoutAccount.iban) }
+    var bic by remember(row.merchantId) { mutableStateOf(row.payoutAccount.bic) }
+    var bin by remember(row.merchantId) { mutableStateOf(row.payoutAccount.bin) }
+    var payee by remember(row.merchantId) { mutableStateOf(row.payoutAccount.name) }
 
     Div({ classes(AS.rowCard) }) {
         Div({ classes(PS.grow) }) {
@@ -166,32 +170,36 @@ private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
                 }
             }
 
-            if (editingPhone) {
+            if (editing) {
                 Div({ classes(PS.priceOwn) }) {
-                    Input(InputType.Tel) {
-                        classes(PS.field)
-                        style { property("max-width", "200px") }
-                        attr("placeholder", "+7 700 000 00 00")
-                        attr("aria-label", t("Номер Kaspi для перевода", "Аудару үшін Kaspi нөмірі", "Kaspi number for the transfer"))
-                        value(phone)
-                        onInput { phone = it.value }
-                    }
+                    Field(t("Счёт (IBAN)", "Шот (IBAN)", "Account (IBAN)"), "KZ00 000 0000 0000 0000", "320px", iban) { iban = it }
+                    Field(t("БИК", "БСК", "BIC"), "CASPKZKA", "140px", bic) { bic = it }
+                    Field(t("БИН/ИИН", "БСН/ЖСН", "BIN/IIN"), "000000000000", "160px", bin) { bin = it }
+                    Field(t("Получатель", "Алушы", "Recipient"), t("ИП Асанов А.", "ЖК Асанов А.", "Asanov A."), "240px", payee) { payee = it }
                     Button({
                         classes(PS.btn, PS.btnGhost)
                         onClick {
-                            store.setPayoutPhone(row.merchantId, phone)
-                            editingPhone = false
+                            store.setPayoutAccount(
+                                row.merchantId,
+                                PayoutAccountDto(iban = iban, bic = bic, bin = bin, name = payee),
+                            )
+                            editing = false
                         }
                     }) { Text(t("Сохранить", "Сақтау", "Save")) }
                 }
             } else {
                 Div({ classes(PS.rowSub) }) {
-                    Span({ classes(AS.mono) }) { Text(row.payoutPhone) }
+                    // Реквизиты одной строкой и моноширинно: вечером их
+                    // отсюда копируют в банк, и разглядывать их приходится
+                    // знак за знаком.
+                    Span({ classes(AS.mono) }) {
+                        Text("${row.payoutAccount.iban} · ${row.payoutAccount.bic} · ${row.payoutAccount.bin} · ${row.payoutAccount.name}")
+                    }
                     Text(" ")
                     Button({
                         classes(PS.btn, PS.btnGhost)
-                        onClick { editingPhone = true }
-                    }) { Text(t("Изменить номер", "Нөмірді өзгерту", "Change number")) }
+                        onClick { editing = true }
+                    }) { Text(t("Изменить реквизиты", "Деректемелерді өзгерту", "Change details")) }
                 }
             }
         }
@@ -201,8 +209,8 @@ private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
         when {
             // Перевести некуда: кнопка есть, но нажимать её нельзя —
             // отметка о переводе без перевода хуже, чем его отсутствие.
-            row.payoutPhone.isBlank() -> Span({ classes(AS.warn) }) {
-                Text(t("нет номера для перевода", "аудару нөмірі жоқ", "no payout number"))
+            !row.payoutAccount.filled -> Span({ classes(AS.warn) }) {
+                Text(t("нет реквизитов для перевода", "аудару деректемелері жоқ", "no payout details"))
             }
 
             confirming -> {
@@ -229,7 +237,7 @@ private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
 
             // В два касания: первое нажатие закрывает заказы деньгами,
             // и отменить его нечем — обратной кнопки «перевод не ушёл»
-            // здесь нет, потому что в Kaspi её тоже нет.
+            // здесь нет, потому что и в банке её тоже нет.
             else -> Button({
                 classes(PS.btn)
                 onClick { confirming = true }
@@ -246,9 +254,9 @@ private fun PayoutRow(payout: PayoutDto) {
             Div({ classes(PS.rowSub) }) {
                 Text(
                     t(
-                        "${humanTime(payout.paidAt)} · ${payout.orders} заказов · на ${payout.destination}",
-                        "${humanTime(payout.paidAt)} · ${payout.orders} тапсырыс · ${payout.destination} нөміріне",
-                        "${humanTime(payout.paidAt)} · ${payout.orders} orders · to ${payout.destination}",
+                        "${humanTime(payout.paidAt)} · ${payout.orders} заказов · на ${payout.destination} (${payout.destinationName})",
+                        "${humanTime(payout.paidAt)} · ${payout.orders} тапсырыс · ${payout.destination} шотына (${payout.destinationName})",
+                        "${humanTime(payout.paidAt)} · ${payout.orders} orders · to ${payout.destination} (${payout.destinationName})",
                     ),
                 )
             }
@@ -257,5 +265,19 @@ private fun PayoutRow(payout: PayoutDto) {
             }
         }
         Span({ style { property("font-weight", "800") } }) { Text(payout.amount.tenge()) }
+    }
+}
+
+/** Одно поле реквизитов: подпись живёт в placeholder — строка и так тесная. */
+@Composable
+private fun Field(label: String, hint: String, width: String, value: String, onChange: (String) -> Unit) {
+    Input(InputType.Text) {
+        classes(PS.field)
+        style { property("max-width", width) }
+        attr("placeholder", hint)
+        attr("aria-label", label)
+        attr("spellcheck", "false")
+        value(value)
+        onInput { onChange(it.value) }
     }
 }

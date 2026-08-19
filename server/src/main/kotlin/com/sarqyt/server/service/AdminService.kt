@@ -15,6 +15,7 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantPayoutDto
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.PaymentProvider
 import com.sarqyt.api.PaymentStatus
@@ -437,7 +438,7 @@ class AdminService(
                     merchantId = id,
                     name = row[Merchants.name],
                     city = row[Merchants.city],
-                    payoutPhone = row[Merchants.payoutPhone].orEmpty(),
+                    payoutAccount = row.toPayoutAccount(),
                     pending = orders.sumOf { it[Orders.pricePaid] - it[Orders.serviceFee] },
                     orders = orders.size,
                     commission = orders.sumOf { it[Orders.serviceFee] },
@@ -511,7 +512,7 @@ class AdminService(
         }
 
         val paidAt = Instant.now()
-        val destination = merchant[Merchants.payoutPhone].orEmpty()
+        val account = merchant.toPayoutAccount()
         val amount = mine.sumOf { it.first - it.second }
         val commission = mine.sumOf { it.second }
 
@@ -521,7 +522,8 @@ class AdminService(
             it[Payouts.amount] = amount
             it[Payouts.orders] = mine.size
             it[Payouts.commission] = commission
-            it[Payouts.destination] = destination
+            it[Payouts.destination] = account.iban
+            it[Payouts.destinationName] = account.name
             it[Payouts.note] = note.trim().take(200)
             it[Payouts.paidAt] = paidAt
         }
@@ -534,25 +536,34 @@ class AdminService(
             orders = mine.size,
             commission = commission,
             paidAt = ISO.format(paidAt),
-            destination = destination,
+            destination = account.iban,
+            destinationName = account.name,
             note = note.trim().take(200),
         )
     }
 
     /**
-     * Реквизиты перевода: номер Kaspi, на который уходит доля заведения.
+     * Реквизиты перевода: счёт ИП или ТОО, на который уходит доля заведения.
      *
      * Отдельно от телефона владельца и без отзыва сессий: это не доступ,
      * а адрес доставки денег. Менять его должно быть можно, не выкидывая
      * кассира из кабинета посреди смены.
+     *
+     * Правится и здесь, и в кабинете самим заведением. Дублирование
+     * намеренное: счёт чаще всего диктуют нам голосом при подключении,
+     * а вводить его за заведение с чужих слов — как раз тот случай,
+     * когда опечатка обнаруживается через два дня возвратом платежа.
      */
-    fun setMerchantPayoutPhone(merchantId: String, rawPhone: String): String = transaction {
-        val phone = rawPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
+    fun setMerchantPayoutAccount(merchantId: String, raw: PayoutAccountDto): PayoutAccountDto = transaction {
+        val account = normalizePayoutAccount(raw)
         val updated = Merchants.update({ Merchants.id eq merchantId }) {
-            it[payoutPhone] = phone
+            it[payoutIban] = account?.iban
+            it[payoutBic] = account?.bic.orEmpty()
+            it[payoutBin] = account?.bin.orEmpty()
+            it[payoutName] = account?.name.orEmpty()
         }
         if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
-        phone.orEmpty()
+        account ?: PayoutAccountDto()
     }
 
     // ── Оплаты, ждущие подтверждения ─────────────────────────
@@ -867,5 +878,14 @@ private fun ResultRow.toPayoutDto() = PayoutDto(
     commission = this[Payouts.commission],
     paidAt = ISO.format(this[Payouts.paidAt]),
     destination = this[Payouts.destination],
+    destinationName = this[Payouts.destinationName],
     note = this[Payouts.note],
+)
+
+/** Реквизиты заведения из его строки — в том же виде, что и в кабинете. */
+private fun ResultRow.toPayoutAccount() = PayoutAccountDto(
+    iban = this[Merchants.payoutIban].orEmpty(),
+    bic = this[Merchants.payoutBic],
+    bin = this[Merchants.payoutBin],
+    name = this[Merchants.payoutName],
 )

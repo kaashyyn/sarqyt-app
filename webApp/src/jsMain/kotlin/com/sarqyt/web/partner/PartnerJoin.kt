@@ -857,12 +857,15 @@ private fun faq(): List<Pair<String, String>> = listOf(
         ),
     t("Когда приходят деньги?", "Ақша қашан түседі?", "When do I get paid?") to
         t(
-            "Покупатель платит в приложении, деньги приходят нам. Вашу часть переводим на Kaspi заведения " +
-                "тем же вечером — одной суммой за день, с расшифровкой по каждому заказу в кабинете.",
-            "Сатып алушы қосымшада төлейді, ақша бізге түседі. Сіздің бөлігіңізді сол күні кешке мекеменің " +
-                "Kaspi нөміріне аударамыз — күніне бір сомамен, кабинетте әр тапсырыс бойынша есебімен.",
-            "The buyer pays in the app and the money comes to us. We transfer your share to the venue’s Kaspi " +
-                "the same evening — one sum per day, itemised by order in your dashboard.",
+            "Покупатель платит в приложении, деньги приходят нам. Вашу часть переводим на счёт вашего ИП или ТОО " +
+                "тем же вечером — одной суммой за день, с расшифровкой по каждому заказу в кабинете. " +
+                "Реквизиты вы указываете сами в кабинете, во вкладке «Профиль».",
+            "Сатып алушы қосымшада төлейді, ақша бізге түседі. Сіздің бөлігіңізді сол күні кешке ЖК немесе ЖШС " +
+                "шотыңызға аударамыз — күніне бір сомамен, кабинетте әр тапсырыс бойынша есебімен. " +
+                "Деректемелерді кабинеттегі «Профиль» бөлімінде өзіңіз көрсетесіз.",
+            "The buyer pays in the app and the money comes to us. We transfer your share to your business bank " +
+                "account the same evening — one sum per day, itemised by order in your dashboard. " +
+                "You enter the account details yourself on the Profile tab.",
         ),
     t("А если покупатель не пришёл?", "Сатып алушы келмесе ше?", "What if the buyer never shows up?") to
         t(

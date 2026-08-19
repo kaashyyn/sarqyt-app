@@ -36,7 +36,8 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
-import com.sarqyt.api.MerchantPayoutPhoneRequest
+import com.sarqyt.api.MerchantPayoutAccountRequest
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayMerchantRequest
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.MerchantAuthResponse
@@ -482,8 +483,8 @@ class WebApi(
         checked(client.post(url(admin.payMerchant(merchantId))) { jsonBody(PayMerchantRequest(note)) }).body()
 
     /** Номер Kaspi, на который уходит доля заведения. */
-    suspend fun adminSetPayoutPhone(id: String, phone: String) {
-        checked(client.patch(url(admin.merchantPayoutPhone(id))) { jsonBody(MerchantPayoutPhoneRequest(phone)) })
+    suspend fun adminSetPayoutAccount(id: String, account: PayoutAccountDto) {
+        checked(client.patch(url(admin.merchantPayoutAccount(id))) { jsonBody(MerchantPayoutAccountRequest(account)) })
     }
 
     suspend fun adminMerchants(): AdminMerchantsResponse =

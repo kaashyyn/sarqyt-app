@@ -12,6 +12,7 @@ import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.MerchantUserDto
 import com.sarqyt.api.UpdateMerchantProfileRequest
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
@@ -216,15 +217,16 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     /**
      * Сохранить карточку заведения.
      *
-     * Ответ подставляется в состояние целиком: сервер нормализует номер
-     * Kaspi и подрезает строки, и показать в форме то, что человек набрал,
-     * вместо того, что сохранилось, значит соврать ему о результате.
+     * Ответ подставляется в состояние целиком: сервер приводит реквизиты
+     * к банковскому виду и подрезает строки, и показать в форме то, что
+     * человек набрал, вместо того, что сохранилось, значит соврать ему
+     * о результате.
      */
     fun saveProfile(
         name: String,
         address: String,
         imageUrl: String,
-        payoutPhone: String,
+        payoutAccount: PayoutAccountDto,
         onDone: () -> Unit = {},
     ) {
         scope.launch {
@@ -235,7 +237,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                         name = name,
                         address = address,
                         imageUrl = imageUrl,
-                        payoutPhone = payoutPhone,
+                        payoutAccount = payoutAccount,
                     ),
                 )
             }

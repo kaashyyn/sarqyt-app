@@ -13,7 +13,7 @@ import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
-import com.sarqyt.api.MerchantPayoutPhoneRequest
+import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.PayMerchantRequest
 import com.sarqyt.api.OkResponse
 import com.sarqyt.api.RevokeRequest
@@ -240,10 +240,10 @@ fun Route.adminRoutes(
             call.respond(OkResponse())
         }
 
-        patch("${paths.merchants}/{id}/payout-phone") {
+        patch("${paths.merchants}/{id}/payout-account") {
             val id = call.parameters["id"].orEmpty()
-            val body = call.receive<MerchantPayoutPhoneRequest>()
-            admin.setMerchantPayoutPhone(id, body.phone)
+            val body = call.receive<MerchantPayoutAccountRequest>()
+            admin.setMerchantPayoutAccount(id, body.account)
             call.respond(OkResponse())
         }
 

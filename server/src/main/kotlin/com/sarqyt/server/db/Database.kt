@@ -42,6 +42,7 @@ fun connectDatabase(config: Config): HikariDataSource {
     // заведёт пустой `provider_payment_id` рядом со старым `kaspi_payment_id`,
     // и связь платежей с провайдером потеряется.
     migratePaymentColumns()
+    migratePayoutColumns()
     transaction {
         SchemaUtils.createMissingTablesAndColumns(*ALL_TABLES)
     }
@@ -107,5 +108,53 @@ private fun migratePaymentColumns() = transaction {
         // H2 понимает обе. Пишем совместимую.
         exec("ALTER TABLE payments RENAME COLUMN kaspi_payment_id TO provider_payment_id")
         log.info("Миграция: payments.kaspi_payment_id → provider_payment_id")
+    }
+}
+
+/**
+ * Переезд выплат с номера Kaspi на счёт заведения.
+ *
+ * Доля заведения уходила переводом на телефон — то есть физлицу. Заведение
+ * при этом продаёт еду как ИП или ТОО: перевод человеку оно не проведёт по
+ * бухгалтерии, а мы не сошлёмся на него в договоре. Реквизиты стали
+ * банковскими (`payout_iban` и соседние — их заводит Exposed), а старая
+ * колонка убирается: номер телефона банковским счётом не становится, и
+ * оставленный он выглядел бы как заполненные реквизиты.
+ *
+ * Заведения вводят счёт заново. Кабинет об этом говорит сам: без реквизитов
+ * он показывает восклицательный знак на «Профиле», а панель не даёт
+ * отметить перевод.
+ *
+ * Заодно расширяется `payouts.destination`: в нём лежали двадцать символов
+ * под номер, а IBAN длиннее. Обе формы работают и в PostgreSQL, и в H2.
+ */
+internal fun migratePayoutColumns() = transaction {
+    // Колонки читаем из information_schema по той же причине, что и в
+    // [migratePaymentColumns]: метаданные Exposed падают, когда таблиц ещё нет.
+    fun columnsOf(table: String): Set<String> {
+        val found = mutableSetOf<String>()
+        exec(
+            "SELECT lower(column_name) AS c FROM information_schema.columns " +
+                "WHERE lower(table_name) = '$table'",
+        ) { rs ->
+            while (rs.next()) found += rs.getString("c")
+        }
+        return found
+    }
+
+    val merchants = columnsOf("merchants")
+    if ("payout_phone" in merchants) {
+        val orphaned = Merchants.selectAll().count()
+        exec("ALTER TABLE merchants DROP COLUMN payout_phone")
+        log.warn(
+            "Миграция: выплаты переведены с номера Kaspi на счёт заведения. " +
+                "Реквизиты стёрты у всех {} заведений — попроси их указать IBAN в кабинете, " +
+                "иначе вечерний перевод отметить не дадут.",
+            orphaned,
+        )
+    }
+
+    if ("destination" in columnsOf("payouts")) {
+        exec("ALTER TABLE payouts ALTER COLUMN destination SET DATA TYPE VARCHAR(34)")
     }
 }

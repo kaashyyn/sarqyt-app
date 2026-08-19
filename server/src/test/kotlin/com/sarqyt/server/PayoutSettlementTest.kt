@@ -70,7 +70,10 @@ class PayoutSettlementTest {
                 it[address] = "Абая, 1"
                 it[imageUrl] = "https://example.invalid/x.jpg"
                 it[serviceFee] = 350
-                it[payoutPhone] = "+77010000001"
+                it[payoutIban] = "KZ86125KZT5004100100"
+                it[payoutBic] = "CASPKZKA"
+                it[payoutBin] = "123456789012"
+                it[payoutName] = "ИП Асанов"
                 it[createdAt] = Instant.now()
             }
             listingId = Listings.insertAndGetId {
@@ -114,7 +117,7 @@ class PayoutSettlementTest {
         assertEquals(1000, row.pending, "заведению причитается полная цена бокса")
         assertEquals(380, row.commission, "цена за сервис: 350 + 3% от 1000 — она остаётся у нас")
         assertEquals(1, row.orders)
-        assertEquals("+77010000001", row.payoutPhone, "переводить без номера некуда")
+        assertEquals("KZ86125KZT5004100100", row.payoutAccount.iban, "переводить без реквизитов некуда")
         assertEquals(1000, queue.pendingTotal)
     }
 
@@ -127,7 +130,8 @@ class PayoutSettlementTest {
         assertEquals(2000, payout.amount, "два бокса по 1000")
         assertEquals(2, payout.orders)
         assertEquals(760, payout.commission)
-        assertEquals("+77010000001", payout.destination, "в истории остаётся номер на момент перевода")
+        assertEquals("KZ86125KZT5004100100", payout.destination, "в истории остаётся счёт на момент перевода")
+        assertEquals("ИП Асанов", payout.destinationName, "по имени получателя строку узнают в выписке")
 
         assertTrue(admin.payoutQueue().merchants.isEmpty(), "долга больше нет")
 

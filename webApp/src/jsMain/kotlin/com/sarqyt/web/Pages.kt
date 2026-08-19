@@ -635,12 +635,12 @@ private fun PricingPage() {
                 Ic.wallet(22),
                 t("Выплаты каждый вечер", "Күн сайын кешке төлем", "Payouts every evening"),
                 t(
-                    "Деньги приходят переводом на Kaspi в тот же вечер, одной суммой за день, с расшифровкой " +
-                        "по каждому заказу в кабинете.",
-                    "Ақша сол күні кешке Kaspi-ге аударыммен түседі, күніне бір сомамен, кабинетте әр тапсырыс " +
-                        "бойынша толық есебімен.",
-                    "Money arrives the same evening as a Kaspi transfer, one sum per day, itemised by order " +
-                        "in your dashboard.",
+                    "Деньги приходят на счёт вашего ИП или ТОО в тот же вечер, одной суммой за день, " +
+                        "с расшифровкой по каждому заказу в кабинете.",
+                    "Ақша сол күні кешке ЖК немесе ЖШС шотына түседі, күніне бір сомамен, кабинетте әр " +
+                        "тапсырыс бойынша толық есебімен.",
+                    "Money arrives in your business bank account the same evening, one sum per day, " +
+                        "itemised by order in your dashboard.",
                 ),
             )
             Feature(

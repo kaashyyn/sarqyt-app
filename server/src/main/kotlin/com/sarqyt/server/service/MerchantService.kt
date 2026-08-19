@@ -4,6 +4,7 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
@@ -390,9 +391,9 @@ class MerchantService(private val config: Config) {
      * Правка карточки самим заведением.
      *
      * Раньше всё это заводилось один раз при одобрении заявки и менялось
-     * только через нас: заведение переезжало, меняло вывеску или номер
-     * Kaspi — и писало в поддержку, если вообще вспоминало. Витрина при
-     * этом продолжала звать людей по старому адресу.
+     * только через нас: заведение переезжало, меняло вывеску или счёт —
+     * и писало в поддержку, если вообще вспоминало. Витрина при этом
+     * продолжала звать людей по старому адресу.
      *
      * Координаты приходят готовыми: геокодер живёт в маршруте, потому что
      * ходит в сеть, а здесь транзакция. Не нашлось — оставляем прежнюю
@@ -404,7 +405,7 @@ class MerchantService(private val config: Config) {
         name: String,
         address: String,
         imageUrl: String,
-        payoutPhone: String,
+        payoutAccount: PayoutAccountDto,
         lat: Double? = null,
         lng: Double? = null,
     ): MerchantDto = transaction {
@@ -426,16 +427,20 @@ class MerchantService(private val config: Config) {
             throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
         }
 
-        // Номер приводится к одному виду здесь же: в панели перевод делают
-        // копированием этой строки, и «8 700…» рядом с «+7 700…» означает
-        // лишнюю секунду сомнения на каждом переводе.
-        val cleanPayout = payoutPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
+        // Реквизиты проверяются по-настоящему, вплоть до контрольной суммы
+        // счёта: платёж по кривому IBAN не отбивается на месте, а уходит и
+        // возвращается через два дня — всё это время заведение считает,
+        // что деньги в пути.
+        val account = normalizePayoutAccount(payoutAccount)
 
         val updated = Merchants.update({ Merchants.id eq merchantId }) {
             it[Merchants.name] = cleanName
             it[Merchants.address] = cleanAddress
             it[Merchants.imageUrl] = cleanPhoto
-            it[Merchants.payoutPhone] = cleanPayout
+            it[Merchants.payoutIban] = account?.iban
+            it[Merchants.payoutBic] = account?.bic.orEmpty()
+            it[Merchants.payoutBin] = account?.bin.orEmpty()
+            it[Merchants.payoutName] = account?.name.orEmpty()
             if (lat != null && lng != null) {
                 it[Merchants.lat] = lat
                 it[Merchants.lng] = lng
@@ -487,6 +492,7 @@ class MerchantService(private val config: Config) {
                     commission = row[Payouts.commission],
                     paidAt = ISO.format(row[Payouts.paidAt]),
                     destination = row[Payouts.destination],
+                    destinationName = row[Payouts.destinationName],
                     note = row[Payouts.note],
                 )
             }
@@ -516,7 +522,12 @@ private fun ResultRow.toMerchantDto() = MerchantDto(
     address = this[Merchants.address],
     serviceFee = this[Merchants.serviceFee],
     imageUrl = this[Merchants.imageUrl],
-    payoutPhone = this[Merchants.payoutPhone].orEmpty(),
+    payoutAccount = PayoutAccountDto(
+        iban = this[Merchants.payoutIban].orEmpty(),
+        bic = this[Merchants.payoutBic],
+        bin = this[Merchants.payoutBin],
+        name = this[Merchants.payoutName],
+    ),
     ownerEmail = this[Merchants.ownerEmail].orEmpty(),
 )
 

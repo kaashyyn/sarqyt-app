@@ -151,14 +151,24 @@ object Merchants : Table("merchants") {
      */
     val pickupQrToken = varchar("pickup_qr_token", 32).nullable().uniqueIndex()
     /**
-     * Куда переводить долю заведения: номер Kaspi получателя.
+     * Куда переводить долю заведения: расчётный счёт его ИП или ТОО.
      *
-     * Отдельно от [ownerPhone] и без уникальности: деньги нередко просят
-     * слать не на телефон владельца, а на номер бухгалтера или на один
-     * номер за три точки сети. Пусто — реквизитов нет, и перевод в
-     * панели не даст сделать: перечислить «куда-нибудь» нельзя.
+     * Не телефон: перевод по номеру уходит физлицу, и в выписке заведения
+     * он ничем не отличается от личного перевода — ни к договору его
+     * привязать, ни в расходы поставить. Продаёт еду юрлицо, деньги
+     * получает оно же.
+     *
+     * Без уникальности: одна сеть держит три точки как три заведения,
+     * а счёт у них общий. Пусто — реквизитов нет, и перевод в панели
+     * сделать не дадут: перечислить «куда-нибудь» нельзя.
      */
-    val payoutPhone = varchar("payout_phone", 20).nullable()
+    val payoutIban = varchar("payout_iban", 34).nullable()
+    /** БИК банка получателя: CASPKZKA, HSBKKZKX. */
+    val payoutBic = varchar("payout_bic", 11).default("")
+    /** БИН ТОО или ИИН предпринимателя, 12 цифр: банк сверяет его со счётом. */
+    val payoutBin = varchar("payout_bin", 12).default("")
+    /** Получатель, как он записан в банке: «ИП Асанов А.». */
+    val payoutName = varchar("payout_name", 200).default("")
     val active = bool("active").default(true)
     val createdAt = timestamp("created_at")
     /** Отзыв токенов кабинета — см. [Users.sessionsRevokedAt]. */
@@ -347,8 +357,10 @@ object Payouts : Table("payouts") {
      * иначе по истории не сойтись с тем, что пришло на счёт.
      */
     val commission = integer("commission")
-    /** Номер Kaspi, на который ушли деньги, — каким он был в тот вечер. */
-    val destination = varchar("destination", 20).default("")
+    /** Счёт, на который ушли деньги, — каким он был в тот вечер. */
+    val destination = varchar("destination", 34).default("")
+    /** Получатель на тот же момент: по нему узнают строку в выписке. */
+    val destinationName = varchar("destination_name", 200).default("")
     /** Пометка человека: номер операции в выписке, если он её вписал. */
     val note = varchar("note", 200).default("")
     val paidAt = timestamp("paid_at")

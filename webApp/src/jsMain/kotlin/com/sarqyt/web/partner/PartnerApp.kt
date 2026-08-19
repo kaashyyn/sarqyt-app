@@ -122,11 +122,11 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                             val waiting = store.waitingPickup.size
                             if (waiting > 0) Span({ classes(PS.navCount) }) { Text(waiting.toString()) }
                         }
-                        // Незаполненный номер Kaspi — единственное, из-за
+                        // Незаполненные реквизиты — единственное, из-за
                         // чего заработанное не доходит до заведения. Метка
                         // висит в навигации, потому что на экран профиля
                         // сами по себе не заходят.
-                        if (t == Tab.PROFILE && store.merchant?.payoutPhone.isNullOrBlank()) {
+                        if (t == Tab.PROFILE && store.merchant?.payoutAccount?.filled != true) {
                             Span({ classes(PS.navCount) }) { Text("!") }
                         }
                     }

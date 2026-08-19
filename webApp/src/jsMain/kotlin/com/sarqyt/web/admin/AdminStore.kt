@@ -11,6 +11,7 @@ import com.sarqyt.api.AdminOverview
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
+import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PendingPaymentDto
 import com.sarqyt.web.tenge
 import com.sarqyt.api.SecuritySnapshot
@@ -241,10 +242,10 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
-    fun setPayoutPhone(merchantId: String, phone: String) = act(
-        t("Номер для перевода сохранён", "Аудару нөмірі сақталды", "Payout number saved"),
+    fun setPayoutAccount(merchantId: String, account: PayoutAccountDto) = act(
+        t("Реквизиты сохранены", "Деректемелер сақталды", "Payout details saved"),
     ) {
-        api.adminSetPayoutPhone(merchantId, phone)
+        api.adminSetPayoutAccount(merchantId, account)
         loadPayouts()
     }
 

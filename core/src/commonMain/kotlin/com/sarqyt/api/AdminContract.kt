@@ -64,7 +64,7 @@ class AdminPaths(slug: String) {
     /**
      * Переводы заведениям: сколько кому должны прямо сейчас и кнопка
      * «перечислил». Деньги покупателей приходят целиком к нам, поэтому
-     * долю заведения отправляем мы — вечером, руками, из Kaspi.
+     * долю заведения отправляем мы — вечером, платёжкой на счёт его ИП.
      */
     val payouts: String = "$root/payouts"
 
@@ -85,7 +85,7 @@ class AdminPaths(slug: String) {
     fun merchantCode(id: String) = "$merchants/$id/code"
     fun merchantOwnerPhone(id: String) = "$merchants/$id/owner-phone"
     fun merchantOwnerEmail(id: String) = "$merchants/$id/owner-email"
-    fun merchantPayoutPhone(id: String) = "$merchants/$id/payout-phone"
+    fun merchantPayoutAccount(id: String) = "$merchants/$id/payout-account"
     fun listing(id: Long) = "$listings/$id"
 }
 
@@ -380,7 +380,7 @@ data class MerchantActiveRequest(val active: Boolean)
 data class AdminPayoutsResponse(
     /** Кому есть что переводить, самый крупный долг первым. */
     val merchants: List<MerchantPayoutDto>,
-    /** Последние переводы — по ним сверяются с выпиской Kaspi. */
+    /** Последние переводы — по ним сверяются с банковской выпиской. */
     val recent: List<PayoutDto>,
     /** Сколько всего предстоит отправить прямо сейчас. */
     val pendingTotal: Int,
@@ -394,11 +394,11 @@ data class MerchantPayoutDto(
     val name: String,
     val city: String,
     /**
-     * Номер Kaspi получателя — целиком, как и телефон покупателя в
-     * очереди оплат: по нему делают перевод, маска сделала бы экран
-     * бесполезным. Пусто — реквизиты не заполнены, перевести нельзя.
+     * Счёт получателя — целиком, как и телефон покупателя в очереди
+     * оплат: с этого экрана реквизиты копируют в банк, маска сделала бы
+     * его бесполезным. Пусто — реквизитов нет, перевести нельзя.
      */
-    val payoutPhone: String = "",
+    val payoutAccount: PayoutAccountDto = PayoutAccountDto(),
     /** Сколько должны заведению прямо сейчас. */
     val pending: Int,
     /** По скольким закрытым заказам. */
@@ -419,9 +419,9 @@ data class MerchantPayoutDto(
 @Serializable
 data class PayMerchantRequest(val note: String = "")
 
-/** Номер Kaspi для переводов. Пустая строка стирает реквизиты. */
+/** Счёт заведения для переводов. Пустые поля стирают реквизиты. */
 @Serializable
-data class MerchantPayoutPhoneRequest(val phone: String)
+data class MerchantPayoutAccountRequest(val account: PayoutAccountDto)
 
 /**
  * Привязка телефона владельца. Пустая строка отвязывает: тогда в кабинет

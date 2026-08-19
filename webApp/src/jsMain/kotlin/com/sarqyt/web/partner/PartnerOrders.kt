@@ -82,17 +82,17 @@ fun PayoutsScreen(store: PartnerStore) {
         P({ classes(PS.sub) }) {
             Text(
                 t(
-                    "Каждый вечер переводом на Kaspi заведения",
-                    "Күн сайын кешке мекеменің Kaspi нөміріне аударыммен",
-                    "Every evening, transferred to the venue’s Kaspi",
+                    "Каждый вечер переводом на счёт заведения",
+                    "Күн сайын кешке мекеме шотына аударыммен",
+                    "Every evening, transferred to the venue’s bank account",
                 ),
             )
         }
 
-        // Без номера Kaspi перевод сделать некуда, а сумма при этом растёт:
+        // Без реквизитов перевод сделать некуда, а сумма при этом растёт:
         // на экране выплат это выглядит как «деньги есть, но не приходят».
         // Пусть причина стоит рядом с суммой, а не находится случайно.
-        if (store.merchant?.payoutPhone.isNullOrBlank()) {
+        if (store.merchant?.payoutAccount?.filled != true) {
             Div({ classes(PS.card, PS.sectionGap) }) {
                 H2({ classes(PS.h2) }) {
                     Text(t("Переводить некуда", "Аударатын жер жоқ", "Nowhere to send it"))
@@ -100,12 +100,12 @@ fun PayoutsScreen(store: PartnerStore) {
                 P({ classes(PS.sub) }) {
                     Text(
                         t(
-                            "Укажите номер Kaspi во вкладке «Профиль» — заработанное копится, но без номера " +
-                                "вечерний перевод не уйдёт.",
-                            "«Профиль» бөлімінде Kaspi нөмірін көрсетіңіз — табыс жиналып жатыр, бірақ нөмірсіз " +
-                                "кешкі аударым жіберілмейді.",
-                            "Add your Kaspi number on the Profile tab — your earnings are piling up, but without " +
-                                "a number the evening transfer cannot go out.",
+                            "Укажите счёт ИП или ТОО во вкладке «Профиль» — заработанное копится, но без " +
+                                "реквизитов вечерний перевод не уйдёт.",
+                            "«Профиль» бөлімінде ЖК немесе ЖШС шотын көрсетіңіз — табыс жиналып жатыр, бірақ " +
+                                "деректемелерсіз кешкі аударым жіберілмейді.",
+                            "Add your business account on the Profile tab — your earnings are piling up, but " +
+                                "without the details the evening transfer cannot go out.",
                         ),
                     )
                 }
