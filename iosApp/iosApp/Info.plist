@@ -16,12 +16,20 @@
 	<string>Sarqyt App</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<!-- Версии берутся из настроек таргета (MARKETING_VERSION и
+	     CURRENT_PROJECT_VERSION), иначе зашитая здесь строка побеждает
+	     и в App Store уезжает не тот номер, что стоит в проекте. -->
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Мы используем только HTTPS средствами системы — это изъятие из
+	     экспортных ограничений. Без ключа App Store Connect спрашивает про
+	     шифрование при КАЖДОЙ загрузке сборки и держит её до ответа. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- Без этого ключа Compose Multiplatform падает на старте: на ProMotion-экранах
 	     иначе принудительно держится 60 Гц вместо 120. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
