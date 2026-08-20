@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import com.sarqyt.api.AdminAlert
 import com.sarqyt.api.AlertCode
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.ONLINE_WINDOW_MINUTES
 import com.sarqyt.api.TrafficMinute
 import com.sarqyt.web.i18n.count
 import com.sarqyt.web.i18n.t
@@ -280,6 +281,19 @@ private fun BusinessBlock(data: AdminOverview) {
                 b.usersTotal.toString(),
                 t("покупателей", "сатып алушылар", "customers"),
                 t("+${b.usersToday} сегодня", "бүгін +${b.usersToday}", "+${b.usersToday} today"),
+            )
+            // Онлайн отдельной плиткой, а не подписью к общему числу:
+            // это единственное здесь, что меняется на глазах, и смотрят
+            // на него чаще, чем на всё остальное вместе.
+            Tile(
+                value = b.usersOnline.toString(),
+                label = t("сейчас в приложении", "қазір қосымшада", "in the app now"),
+                hint = t(
+                    "активность за $ONLINE_WINDOW_MINUTES минут",
+                    "$ONLINE_WINDOW_MINUTES минуттағы белсенділік",
+                    "activity within $ONLINE_WINDOW_MINUTES minutes",
+                ),
+                accent = if (b.usersOnline > 0) AS.ok else null,
             )
             if (b.paymentsStuck > 0) {
                 Tile(

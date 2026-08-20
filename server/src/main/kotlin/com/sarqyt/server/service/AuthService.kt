@@ -32,10 +32,14 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private val log = LoggerFactory.getLogger("Auth")
 
 /** Сколько живёт код и сколько попыток даётся на ввод. */
+/** Как часто отметка присутствия доходит до базы. */
+private const val TOUCH_INTERVAL_MINUTES = 5L
+
 private const val CODE_TTL_MINUTES = 5L
 private const val MAX_ATTEMPTS = 5
 private const val RESEND_COOLDOWN_SECONDS = 60L
@@ -66,6 +70,13 @@ class AuthService(
      */
     @Volatile
     private var adminSessionsRevokedAt: Instant? = loadAdminRevokedAt()
+
+    /**
+     * Когда мы последний раз записали присутствие каждого пользователя.
+     * Ключей столько же, сколько людей заходило с перезапуска, — на
+     * нашем масштабе это несколько сотен строк, а не забота о памяти.
+     */
+    private val lastTouch = ConcurrentHashMap<String, Instant>()
 
     private fun loadAdminRevokedAt(): Instant? = runCatching {
         transaction {
@@ -314,6 +325,32 @@ class AuthService(
             .withJWTId(UUID.randomUUID().toString())
             .withExpiresAt(Date.from(expires))
             .sign(algorithm)
+    }
+
+    /**
+     * Отметить, что человек только что пользовался приложением.
+     *
+     * Без этого `last_seen_at` обновлялся один раз — при входе, — и
+     * означал «когда он вводил код», а не «когда он был здесь». Панель
+     * по такому полю показать, кто сейчас в приложении, не могла.
+     *
+     * Пишем не чаще раза в [TOUCH_INTERVAL_MINUTES] минут на человека:
+     * запрос идёт на каждое движение по витрине, и запись в базу на
+     * каждый из них стоила бы дороже всего, ради чего она делается.
+     * Карта живёт в памяти процесса — после перезапуска первый запрос
+     * каждого просто запишется заново, и это ровно то, что нужно.
+     */
+    fun touch(userId: String) {
+        val now = Instant.now()
+        val previous = lastTouch[userId]
+        if (previous != null && previous.plusSeconds(TOUCH_INTERVAL_MINUTES * 60L).isAfter(now)) return
+        lastTouch[userId] = now
+
+        // Отметка присутствия не должна ронять запрос: если база
+        // недоступна, человек всё равно должен увидеть витрину.
+        runCatching {
+            transaction { Users.update({ Users.id eq userId }) { it[lastSeenAt] = now } }
+        }.onFailure { lastTouch.remove(userId) }
     }
 
     /**

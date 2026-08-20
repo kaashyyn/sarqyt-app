@@ -14,6 +14,7 @@ import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.attributes.InputType
 import com.sarqyt.api.ContractDto
 import com.sarqyt.api.ContractStatus
+import com.sarqyt.api.PayoutAccountDto
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -127,18 +128,28 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
                 t("Последний заказ", "Соңғы тапсырыс", "Last order"),
                 merchant.lastOrderAt?.let(::humanTime) ?: t("не было", "болмаған", "none"),
             )
+            // Вход в кабинет идёт по почте, телефон остался контактом.
+            // Раньше здесь стоял телефон с подписью «вход владельца» —
+            // строка обещала не то, что происходит на самом деле.
             Row(
                 t("Вход владельца", "Иесінің кіруі", "Owner sign-in"),
-                merchant.ownerPhone.ifBlank {
+                merchant.ownerEmail.ifBlank {
                     t("только код кабинета", "тек кабинет коды", "dashboard code only")
                 },
             )
+            Row(
+                t("Телефон для связи", "Байланыс телефоны", "Contact phone"),
+                merchant.ownerPhone.ifBlank { t("не указан", "көрсетілмеген", "not set") },
+            )
+            Row(t("Реквизиты", "Деректемелер", "Payout details"), payoutLine(merchant))
             // Договор стоит рядом с оборотом намеренно: деньги через нас
             // ходят, а основанием под ними служит именно он.
             Row(t("Договор", "Шарт", "Contract"), contractLine(merchant.contract))
         }
 
+        OwnerEmailField(store, merchant)
         OwnerPhoneField(store, merchant)
+        PayoutAccountFields(store, merchant)
 
         Div({
             style {
@@ -226,6 +237,132 @@ private fun contractLine(contract: ContractDto?): String = when {
         "${contract.number} · қол қойған ${contract.signerName} (${contract.signerId})",
         "${contract.number} · signed by ${contract.signerName} (${contract.signerId})",
     )
+}
+
+/**
+ * Реквизиты одной строкой.
+ *
+ * Незаполненные и заполненные наполовину — разные состояния: во втором
+ * случае перевести всё равно нельзя, но человек уверен, что счёт есть.
+ */
+private fun payoutLine(merchant: AdminMerchantDto): String {
+    val account = merchant.payoutAccount
+    return when {
+        account.filled -> "${account.iban} · ${account.bic} · ${account.bin} · ${account.name}"
+        account.iban.isBlank() && account.bic.isBlank() && account.bin.isBlank() && account.name.isBlank() -> t(
+            "нет — перевести будет некуда",
+            "жоқ — аударатын жер жоқ",
+            "none — there will be nowhere to transfer",
+        )
+        else -> t(
+            "заполнены не полностью — перевод не пройдёт",
+            "толық толтырылмаған — аударым өтпейді",
+            "incomplete — the transfer will not go through",
+        )
+    }
+}
+
+/**
+ * Счёт заведения прямо в карточке.
+ *
+ * Те же поля есть на «Выплатах», но там заведение появляется, только
+ * когда ему уже что-то должны: до первого заказа проверить и завести
+ * реквизиты было негде, хотя нужны они как раз заранее — без них
+ * не собирается и договор.
+ */
+@Composable
+private fun PayoutAccountFields(store: AdminStore, merchant: AdminMerchantDto) {
+    val account = merchant.payoutAccount
+    var iban by remember(merchant.id, account.iban) { mutableStateOf(account.iban) }
+    var bic by remember(merchant.id, account.bic) { mutableStateOf(account.bic) }
+    var bin by remember(merchant.id, account.bin) { mutableStateOf(account.bin) }
+    var payee by remember(merchant.id, account.name) { mutableStateOf(account.name) }
+
+    val edited = iban.trim() != account.iban || bic.trim() != account.bic ||
+        bin.trim() != account.bin || payee.trim() != account.name
+
+    Div({
+        style {
+            property("display", "flex")
+            property("flex-wrap", "wrap")
+            property("gap", "8px")
+            property("margin-top", "12px")
+        }
+    }) {
+        AccountInput("KZ…", t("IBAN заведения", "Мекеменің IBAN-ы", "Venue IBAN"), iban) { iban = it }
+        AccountInput("CASPKZKA", t("БИК банка", "Банк БСК-сы", "Bank BIC"), bic) { bic = it }
+        AccountInput("БИН/ИИН", t("БИН или ИИН", "БСН немесе ЖСН", "BIN or IIN"), bin) { bin = it }
+        AccountInput(
+            t("ИП Асанов А.", "ЖК Асанов А.", "IE Asanov A."),
+            t("Получатель платежа", "Төлем алушы", "Payee"),
+            payee,
+        ) { payee = it }
+        Button({
+            if (edited) classes(PS.btn, PS.btnPrimary) else classes(PS.btn, PS.btnGhost)
+            if (!edited) attr("disabled", "")
+            onClick {
+                store.setPayoutAccount(
+                    merchant.id,
+                    PayoutAccountDto(
+                        iban = iban.trim(),
+                        bic = bic.trim(),
+                        bin = bin.trim(),
+                        name = payee.trim(),
+                    ),
+                )
+            }
+        }) { Text(t("Сохранить реквизиты", "Деректемелерді сақтау", "Save details")) }
+    }
+}
+
+@Composable
+private fun AccountInput(placeholder: String, label: String, value: String, onChange: (String) -> Unit) {
+    Input(InputType.Text) {
+        classes(AS.search)
+        style { property("flex", "1"); property("min-width", "150px") }
+        attr("placeholder", placeholder)
+        attr("aria-label", label)
+        value(value)
+        onInput { onChange(it.value) }
+    }
+}
+
+/**
+ * Почта владельца — это и есть вход в кабинет: на неё приходит код.
+ * Пустое поле отвязывает почту, и войти можно будет только кодом
+ * кабинета с кассы.
+ */
+@Composable
+private fun OwnerEmailField(store: AdminStore, merchant: AdminMerchantDto) {
+    var email by remember(merchant.id, merchant.ownerEmail) { mutableStateOf(merchant.ownerEmail) }
+    val changed = email.trim() != merchant.ownerEmail
+
+    Div({
+        style {
+            property("display", "flex")
+            property("gap", "8px")
+            property("margin-top", "12px")
+        }
+    }) {
+        Input(InputType.Email) {
+            classes(AS.search)
+            style { property("flex", "1") }
+            attr("placeholder", "owner@cafe.kz")
+            attr("aria-label", t("Почта владельца", "Иесінің поштасы", "Owner email"))
+            value(email)
+            onInput { email = it.value }
+        }
+        Button({
+            if (changed) classes(PS.btn, PS.btnPrimary) else classes(PS.btn, PS.btnGhost)
+            if (!changed) attr("disabled", "")
+            onClick { store.setOwnerEmail(merchant, email.trim()) }
+        }) {
+            Text(
+                if (email.isBlank()) t("Отвязать", "Ажырату", "Unlink")
+                else t("Привязать", "Байлау", "Link"),
+            )
+        }
+    }
 }
 
 /**

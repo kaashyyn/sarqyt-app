@@ -40,6 +40,7 @@ private enum class Tab {
     PAYMENTS,
     PAYOUTS,
     ORDERS,
+    USERS,
     MERCHANTS,
     APPLICATIONS,
     SECURITY,
@@ -58,6 +59,7 @@ private fun Tab.title(): String = when (this) {
     // на суммы, труднее, чем вспоминая, где какая лежит.
     Tab.PAYOUTS -> t("Выплаты", "Аударымдар", "Payouts")
     Tab.ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
+    Tab.USERS -> t("Покупатели", "Сатып алушылар", "Customers")
     Tab.MERCHANTS -> t("Заведения", "Мекемелер", "Venues")
     Tab.APPLICATIONS -> t("Заявки", "Өтінімдер", "Applications")
     Tab.SECURITY -> t("Безопасность", "Қауіпсіздік", "Security")
@@ -109,6 +111,7 @@ fun AdminApp(slug: String) {
             Tab.PAYMENTS -> store.loadPayments()
             Tab.PAYOUTS -> store.loadPayouts()
             Tab.ORDERS -> store.loadOrders()
+            Tab.USERS -> store.loadUsers()
             Tab.MERCHANTS -> store.loadMerchants()
             Tab.APPLICATIONS -> store.loadApplications()
             else -> Unit
@@ -229,6 +232,7 @@ fun AdminApp(slug: String) {
                 Tab.PAYMENTS -> AdminPaymentsScreen(store)
                 Tab.PAYOUTS -> AdminPayoutsScreen(store)
                 Tab.ORDERS -> AdminOrdersScreen(store)
+                Tab.USERS -> AdminUsersScreen(store)
                 Tab.MERCHANTS -> MerchantsScreen(store)
                 Tab.APPLICATIONS -> ApplicationsScreen(store)
                 Tab.SECURITY -> SecurityScreen(store)

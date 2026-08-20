@@ -253,6 +253,8 @@ fun Application.module(config: Config) {
                 // Отзыв сессий: токен, выданный до logout или удаления аккаунта,
                 // больше не принимается, даже если срок ещё не вышел.
                 if (!authService.isSessionAlive("user", subject, issuedAt)) return@validate null
+                // Отметка присутствия: «онлайн» в панели считается по ней.
+                authService.touch(subject)
                 JWTPrincipal(credential.payload)
             }
             challenge { _, _ ->

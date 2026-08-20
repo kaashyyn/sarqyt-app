@@ -181,6 +181,20 @@ object AS : StyleSheet() {
         property("background", Tok.surface)
     }
 
+    /**
+     * Зелёная точка «сейчас в приложении». Точка, а не слово: в строке
+     * покупателя и так тесно, а взглядом она читается быстрее подписи.
+     */
+    val onlineDot by style {
+        property("display", "inline-block")
+        property("width", "8px")
+        property("height", "8px")
+        property("border-radius", "50%")
+        property("background", Tok.accent)
+        property("margin-right", "7px")
+        property("flex", "none")
+    }
+
     val mono by style {
         property("font-family", "ui-monospace,SFMono-Regular,Menlo,monospace")
         property("font-size", "12.5px")

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminApplicationDto
 import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.AdminMerchantDto
+import com.sarqyt.api.AdminUserDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOverview
 import com.sarqyt.api.AdminPayoutsResponse
@@ -51,6 +52,19 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var ordersTotal by mutableStateOf(0)
         private set
     var merchants by mutableStateOf<List<AdminMerchantDto>>(emptyList())
+        private set
+
+    /**
+     * Покупатели. Отдельно от [overview]: там два числа для сводки,
+     * здесь конкретные люди, которых ищет поддержка.
+     */
+    var users by mutableStateOf<List<AdminUserDto>>(emptyList())
+        private set
+    var usersTotal by mutableStateOf(0)
+        private set
+    var usersOnline by mutableStateOf(0)
+        private set
+    var userQuery by mutableStateOf("")
         private set
     /**
      * Оплаты, ждущие подтверждения. Обновляются по таймеру вместе с обзором:
@@ -260,7 +274,10 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         t("Реквизиты сохранены", "Деректемелер сақталды", "Payout details saved"),
     ) {
         api.adminSetPayoutAccount(merchantId, account)
+        // Реквизиты правятся с двух экранов, а показываются на обоих:
+        // обновляем оба, иначе соседняя вкладка останется со старыми.
         loadPayouts()
+        loadMerchants()
     }
 
     fun loadMerchants() {
@@ -269,6 +286,23 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 .onSuccess { merchants = it.merchants }
                 .onFailure { failed(it) }
         }
+    }
+
+    fun loadUsers() {
+        scope.launch {
+            runCatching { api.adminUsers(userQuery) }
+                .onSuccess {
+                    users = it.users
+                    usersTotal = it.total
+                    usersOnline = it.online
+                }
+                .onFailure { failed(it) }
+        }
+    }
+
+    fun setUserQuery(value: String) {
+        userQuery = value
+        loadUsers()
     }
 
     fun setOrderStatus(status: OrderStatus?) {
@@ -313,6 +347,25 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
      * Привязка телефона владельца: по нему он входит в кабинет кодом
      * письмом. Пустая строка отвязывает номер.
      */
+    /**
+     * Почта владельца — это вход в кабинет, а не контакт. Пустая строка
+     * его отвязывает: тогда остаётся только код кабинета на кассе.
+     */
+    fun setOwnerEmail(merchant: AdminMerchantDto, email: String) = act(
+        if (email.isBlank()) t(
+            "Почта владельца «${merchant.name}» отвязана",
+            "«${merchant.name}» иесінің поштасы ажыратылды",
+            "Owner email for “${merchant.name}” unlinked",
+        ) else t(
+            "Владелец «${merchant.name}» входит по $email",
+            "«${merchant.name}» иесі $email арқылы кіреді",
+            "Owner of “${merchant.name}” signs in with $email",
+        ),
+    ) {
+        api.adminSetOwnerEmail(merchant.id, email)
+        loadMerchants()
+    }
+
     fun setOwnerPhone(merchant: AdminMerchantDto, phone: String) = act(
         if (phone.isBlank()) t(
             "Номер владельца «${merchant.name}» отвязан",

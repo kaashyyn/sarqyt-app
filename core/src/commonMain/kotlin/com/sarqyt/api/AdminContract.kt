@@ -50,6 +50,13 @@ class AdminPaths(slug: String) {
     val limitsReset: String = "$root/security/limits/reset"
     val revoke: String = "$root/security/revoke"
     val orders: String = "$root/orders"
+
+    /**
+     * Покупатели. Панель до сих пор знала о них только два числа на обзоре,
+     * а поддержке нужен конкретный человек: кто он, сколько заказывал
+     * и когда был в приложении в последний раз.
+     */
+    val users: String = "$root/users"
     val merchants: String = "$root/merchants"
     val listings: String = "$root/listings"
     /** Заявки заведений на подключение: их рассматривает человек. */
@@ -193,6 +200,14 @@ data class BusinessStats(
     val merchantsTotal: Int,
     val usersTotal: Int,
     val usersToday: Int,
+    /**
+     * Сколько покупателей заходило в приложение за последние
+     * [ONLINE_WINDOW_MINUTES] минут. Считается по последней активности,
+     * а не по открытым сессиям: постоянного соединения у нас нет,
+     * и «онлайн» здесь означает «только что пользовался», а не «держит
+     * вкладку открытой».
+     */
+    val usersOnline: Int = 0,
     /** Платежи, зависшие в PENDING дольше получаса, — деньги в воздухе. */
     val paymentsStuck: Int,
 )
@@ -363,6 +378,22 @@ data class AdminMerchantDto(
      * Пусто — вход только по коду заведения.
      */
     val ownerPhone: String = "",
+    /**
+     * Почта владельца — то, чем он входит в кабинет.
+     *
+     * Показывается целиком: телефон в панели маскируется, но по почте
+     * приходит код входа, и опечатку в ней нужно увидеть глазами.
+     * Пусто — владелец войти не может, остаётся только код кабинета.
+     */
+    val ownerEmail: String = "",
+    /**
+     * Куда переводить долю заведения.
+     *
+     * Лежит в карточке, а не только в очереди выплат: там заведение
+     * появляется, лишь когда ему уже что-то должны, — и до первого заказа
+     * проверить реквизиты было негде, хотя нужны они именно заранее.
+     */
+    val payoutAccount: PayoutAccountDto = PayoutAccountDto(),
     /** Сервисный сбор с покупателя за бокс, ₸. */
     val serviceFee: Int,
     val listingsActive: Int,
@@ -381,6 +412,52 @@ data class AdminMerchantDto(
 
 @Serializable
 data class MerchantActiveRequest(val active: Boolean)
+
+// ── Покупатели ───────────────────────────────────────────────
+
+/**
+ * Сколько минут после последнего запроса человек считается онлайн.
+ *
+ * Пятнадцать, а не пять: приложение не держит соединения, и между
+ * «открыл витрину» и «оформил заказ» легко проходит десять минут
+ * тишины. Слишком узкое окно показывало бы ноль почти всегда.
+ */
+const val ONLINE_WINDOW_MINUTES = 15
+
+@Serializable
+data class AdminUsersResponse(
+    val users: List<AdminUserDto>,
+    /** Сколько всего подошло под фильтр — список обрезан лимитом. */
+    val total: Int,
+    /** Из них онлайн прямо сейчас. */
+    val online: Int,
+)
+
+/**
+ * Покупатель в том виде, в каком его читает поддержка.
+ *
+ * Почта и телефон маскированы, как и везде в панели: искать человека
+ * это не мешает — поиск идёт по полному значению на сервере, — а вот
+ * показывать чужие контакты целиком на экране, открытом в зале, незачем.
+ */
+@Serializable
+data class AdminUserDto(
+    val id: String,
+    val email: String,
+    val phone: String = "",
+    val name: String = "",
+    val city: String = "",
+    val createdAt: String,
+    val lastSeenAt: String? = null,
+    val online: Boolean = false,
+    val ordersTotal: Int = 0,
+    /** Заказы, которые человек забрал: по ним видно живого покупателя. */
+    val ordersPicked: Int = 0,
+    /** Сколько он заплатил всего, включая цену за сервис. */
+    val spent: Int = 0,
+    /** Аккаунт удалён: данные стёрты, строка осталась ради заказов. */
+    val deleted: Boolean = false,
+)
 
 // ── Переводы заведениям ──────────────────────────────────────
 

@@ -6,6 +6,9 @@ import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOrdersResponse
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.AdminUserDto
+import com.sarqyt.api.AdminUsersResponse
+import com.sarqyt.api.ONLINE_WINDOW_MINUTES
 import com.sarqyt.api.AlertCode
 import com.sarqyt.api.ApplicationStatus
 import com.sarqyt.api.ApproveApplicationRequest
@@ -144,6 +147,9 @@ class AdminService(
             merchantsTotal = Merchants.selectAll().count().toInt(),
             usersTotal = Users.selectAll().where { Users.deletedAt.isNull() }.count().toInt(),
             usersToday = Users.selectAll().where { Users.createdAt greater dayStart }.count().toInt(),
+            usersOnline = Users.selectAll()
+                .where { Users.lastSeenAt greater now.minusSeconds(ONLINE_WINDOW_MINUTES * 60L) }
+                .count().toInt(),
             // Платёж висит в PENDING дольше получаса: бокс зарезервирован,
             // денег нет, и на витрину он не вернулся. Это всегда чья-то
             // потерянная продажа, поэтому вынесено на первый экран.
@@ -321,6 +327,80 @@ class AdminService(
 
     // ── Заведения ────────────────────────────────────────────
 
+    /**
+     * Покупатели: кто зарегистрирован, кто заказывает и кто сейчас в
+     * приложении.
+     *
+     * Фильтр и предел — в SQL, по тем же причинам, что и в [orders]:
+     * выгружать всю таблицу пользователей в память ради одного экрана
+     * нельзя. Заказы считаются одним запросом по показанным строкам,
+     * а не по каждой отдельно.
+     *
+     * Удалённые аккаунты из списка не выкидываются: строка остаётся ради
+     * обезличенных заказов, и поддержке важно отличать «такого не было»
+     * от «был и удалился».
+     */
+    fun users(query: String?, limit: Int): AdminUsersResponse = transaction {
+        val q = query?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let(::escapeLike)
+        val onlineSince = Instant.now().minusSeconds(ONLINE_WINDOW_MINUTES * 60L)
+
+        val base = Users.selectAll().apply {
+            if (q != null) andWhere {
+                (Users.email.lowerCase() like "%$q%") or
+                    (Users.phone like "%$q%") or
+                    (Users.firstName.lowerCase() like "%$q%") or
+                    (Users.lastName.lowerCase() like "%$q%") or
+                    (Users.id.lowerCase() like "%$q%")
+            }
+        }
+
+        val total = base.count().toInt()
+        // Онлайн считается по всей выборке, а не по показанной странице:
+        // иначе число менялось бы от лимита списка.
+        val online = base.copy().andWhere { Users.lastSeenAt greater onlineSince }.count().toInt()
+
+        // Свежие сверху: тот, кто только что заходил, нужен поддержке
+        // чаще, чем зарегистрировавшийся год назад.
+        val rows = base
+            .orderBy(Users.lastSeenAt to SortOrder.DESC_NULLS_LAST, Users.createdAt to SortOrder.DESC)
+            .limit(limit)
+            .toList()
+
+        val ids = rows.map { it[Users.id] }
+        val ordersByUser = if (ids.isEmpty()) {
+            emptyMap()
+        } else {
+            Orders.selectAll().where { Orders.userId inList ids }.groupBy { it[Orders.userId] }
+        }
+
+        AdminUsersResponse(
+            users = rows.map { row ->
+                val placed = ordersByUser[row[Users.id]].orEmpty()
+                val lastSeen = row[Users.lastSeenAt]
+                AdminUserDto(
+                    id = row[Users.id],
+                    email = row[Users.email]?.let(::maskEmail).orEmpty(),
+                    phone = row[Users.phone]?.let(::maskPhone).orEmpty(),
+                    name = listOf(row[Users.firstName], row[Users.lastName])
+                        .filter { it.isNotBlank() }
+                        .joinToString(" "),
+                    city = row[Users.city].orEmpty(),
+                    createdAt = ISO.format(row[Users.createdAt]),
+                    lastSeenAt = lastSeen?.let(ISO::format),
+                    online = lastSeen != null && lastSeen.isAfter(onlineSince),
+                    ordersTotal = placed.size,
+                    ordersPicked = placed.count { it[Orders.status] == OrderStatus.PICKED_UP },
+                    spent = placed
+                        .filter { it[Orders.status].countsTowardsSavings }
+                        .sumOf { it[Orders.pricePaid] },
+                    deleted = row[Users.deletedAt] != null,
+                )
+            },
+            total = total,
+            online = online,
+        )
+    }
+
     fun merchants(): List<AdminMerchantDto> = transaction {
         val now = Instant.now()
 
@@ -354,6 +434,8 @@ class AdminService(
                     category = row[Merchants.category],
                     active = row[Merchants.active],
                     ownerPhone = row[Merchants.ownerPhone].orEmpty(),
+                    ownerEmail = row[Merchants.ownerEmail].orEmpty(),
+                    payoutAccount = row.toPayoutAccount(),
                     serviceFee = row[Merchants.serviceFee],
                     listingsActive = live.size,
                     bagsLeft = live.sumOf { it[Listings.bagsLeft] },

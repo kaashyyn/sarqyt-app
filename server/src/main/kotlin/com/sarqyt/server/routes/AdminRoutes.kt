@@ -159,6 +159,18 @@ fun Route.adminRoutes(
             )
         }
 
+        // ── Покупатели ───────────────────────────────────────
+
+        get(paths.users) {
+            val q = call.request.queryParameters
+            call.respond(
+                admin.users(
+                    query = q["q"],
+                    limit = q["limit"]?.toIntOrNull()?.coerceIn(1, MAX_USERS) ?: DEFAULT_USERS,
+                ),
+            )
+        }
+
         patch("${paths.orders}/{id}/cancel") {
             val id = call.parameters["id"].orEmpty()
             call.respond(admin.cancelOrder(id))
@@ -307,3 +319,7 @@ const val ADMIN_SUBJECT = "admin"
 
 private const val DEFAULT_ORDERS = 100
 private const val MAX_ORDERS = 500
+
+/** Столько же, сколько заказов: экран один и тот же по смыслу. */
+private const val DEFAULT_USERS = 100
+private const val MAX_USERS = 500

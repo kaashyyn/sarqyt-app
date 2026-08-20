@@ -36,6 +36,8 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
+import com.sarqyt.api.AdminUsersResponse
+import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.ContractDto
 import com.sarqyt.api.MobileSignStartResponse
@@ -530,11 +532,23 @@ class WebApi(
         checked(client.patch(url(admin.merchantPayoutAccount(id))) { jsonBody(MerchantPayoutAccountRequest(account)) })
     }
 
+    suspend fun adminUsers(query: String, limit: Int = 100): AdminUsersResponse {
+        val q = buildString {
+            append("?limit=").append(limit)
+            if (query.isNotBlank()) append("&q=").append(encodeURIComponent(query))
+        }
+        return checked(client.get(url(admin.users + q)) { auth() }).body()
+    }
+
     suspend fun adminMerchants(): AdminMerchantsResponse =
         checked(client.get(url(admin.merchants)) { auth() }).body()
 
     suspend fun adminSetMerchantActive(id: String, active: Boolean) {
         checked(client.patch(url(admin.merchantActive(id))) { jsonBody(MerchantActiveRequest(active)) })
+    }
+
+    suspend fun adminSetOwnerEmail(id: String, email: String) {
+        checked(client.patch(url(admin.merchantOwnerEmail(id))) { jsonBody(MerchantOwnerEmailRequest(email)) })
     }
 
     suspend fun adminSetOwnerPhone(id: String, phone: String) {
