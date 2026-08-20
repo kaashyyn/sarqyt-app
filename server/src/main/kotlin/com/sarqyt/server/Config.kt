@@ -280,7 +280,7 @@ data class Config(
                 mediaDir = str("MEDIA_DIR", "data/media"),
                 ncaTrustDir = str("NCA_TRUST_DIR", "data/nca-roots"),
                 contractFont = str("CONTRACT_FONT", ""),
-                legalEmail = str("LEGAL_EMAIL", "karaulsyngys89@gmail.com"),
+                legalEmail = str("LEGAL_EMAIL", "info@sarqytapp.com"),
             )
         }
 

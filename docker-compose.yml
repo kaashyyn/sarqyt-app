@@ -74,7 +74,7 @@ services:
       # но помечается непроверенной (docs/LEGAL_SIGNING.md). Файлы лежат
       # в репозитории с закреплёнными отпечатками (deploy/nca-roots).
       NCA_TRUST_DIR: /data/nca-roots
-      LEGAL_EMAIL: ${LEGAL_EMAIL:-karaulsyngys89@gmail.com}
+      LEGAL_EMAIL: ${LEGAL_EMAIL:-info@sarqytapp.com}
     volumes:
       - sarqyt-media:/data/media
       # Только чтение: контейнеру эти файлы менять незачем.

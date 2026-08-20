@@ -218,7 +218,7 @@ private fun Cta(primary: Pair<String, String>, secondary: Pair<String, String>? 
 
 private fun pagePath(page: Page): String = WebConfig.BASE_PATH + page.slug
 
-private const val MAIL = "karaulsyngys89@gmail.com"
+private const val MAIL = "info@sarqytapp.com"
 
 // ─────────────────────────────────────────────────────────────
 // О проекте

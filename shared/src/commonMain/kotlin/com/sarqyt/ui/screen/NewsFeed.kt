@@ -375,4 +375,4 @@ private fun newsEntries(): List<NewsEntry> = listOf(
 )
 
 /** Адрес поддержки — тот же, что на сайте: письма читает один и тот же человек. */
-private const val SUPPORT_MAIL = "karaulsyngys89@gmail.com"
+private const val SUPPORT_MAIL = "info@sarqytapp.com"

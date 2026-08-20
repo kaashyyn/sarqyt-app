@@ -33,7 +33,7 @@ object Operator {
     const val PERSON = "Қараұл Шыңғыс Нұрланұлы"
     const val IIN = "050514550348"
     const val ADDRESS = "Республика Казахстан, г. Алматы, пр. Гагарина, 133/8"
-    const val EMAIL = "karaulsyngys89@gmail.com"
+    const val EMAIL = "info@sarqytapp.com"
 }
 
 /**
