@@ -1,10 +1,13 @@
 package com.sarqyt.ui.screen
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -108,7 +111,10 @@ fun OnboardingScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (step in 2..4) {
+            // Назад доступно с любого шага, кроме первого: с итогового
+            // экрана тоже — увидеть «21 год» вместо своего возраста и не
+            // иметь возможности вернуться было тупиком.
+            if (step > 1) {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -150,12 +156,26 @@ fun OnboardingScreen(
         // Контент шага
         AnimatedContent(
             targetState = step,
+            // Уходящий и приходящий шаги живут в анимации одновременно.
+            // Без затухания они были видны насквозь друг через друга —
+            // на середине перехода два текста накладывались, и казалось,
+            // что экран слипся. Фон шага непрозрачный по той же причине:
+            // приходящий шаг должен закрывать уходящий, а не просвечивать.
             transitionSpec = {
-                if (targetState > initialState) {
-                    slideInHorizontally { it / 3 } togetherWith slideOutHorizontally { -it / 3 }
+                val enterOffset: (Int) -> Int = if (targetState > initialState) {
+                    { it / 3 }
                 } else {
-                    slideInHorizontally { -it / 3 } togetherWith slideOutHorizontally { it / 3 }
+                    { -it / 3 }
                 }
+                val exitOffset: (Int) -> Int = if (targetState > initialState) {
+                    { -it / 3 }
+                } else {
+                    { it / 3 }
+                }
+                (slideInHorizontally(animationSpec = tween(260), initialOffsetX = enterOffset) +
+                    fadeIn(animationSpec = tween(160))) togetherWith
+                    (slideOutHorizontally(animationSpec = tween(260), targetOffsetX = exitOffset) +
+                        fadeOut(animationSpec = tween(120)))
             },
             label = "onboardStep",
             modifier = Modifier.weight(1f)
@@ -163,6 +183,7 @@ fun OnboardingScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(bg)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
