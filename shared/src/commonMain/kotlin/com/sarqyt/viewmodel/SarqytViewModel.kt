@@ -242,7 +242,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                             codeSent = false,
                             devCode = null,
                             user = auth.user,
-                            appStage = if (auth.isNew || auth.user.firstName.isBlank()) {
+                            // Телефон — часть анкеты и нужен для заказа:
+                            // без него человек дошёл бы до оплаты и упёрся
+                            // в PHONE_REQUIRED, не понимая, что случилось.
+                            appStage = if (auth.isNew || auth.user.firstName.isBlank() || auth.user.phone.isBlank()) {
                                 AppStage.ONBOARDING
                             } else {
                                 AppStage.MAIN
@@ -266,10 +269,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     // ── Onboarding ────────────────────────────────────────
 
-    fun completeOnboarding(firstName: String, lastName: String, gender: Gender?, age: Int?) {
+    fun completeOnboarding(firstName: String, lastName: String, gender: Gender?, age: Int?, phone: String) {
         viewModelScope.launch {
             val city = _uiState.value.selectedCity.id
-            runCatching { api.completeOnboarding(firstName, lastName, gender, age, city) }
+            runCatching { api.completeOnboarding(firstName, lastName, gender, age, city, phone.ifBlank { null }) }
                 .onSuccess { me ->
                     _uiState.update { it.copy(user = me.user, appStage = AppStage.MAIN) }
                 }
@@ -282,7 +285,8 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                                 firstName = firstName.ifBlank { s.user.firstName },
                                 lastName = lastName,
                                 gender = gender,
-                                age = age
+                                age = age,
+                                phone = phone.ifBlank { s.user.phone }
                             ),
                             appStage = AppStage.MAIN
                         )
@@ -293,9 +297,22 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         }
     }
 
-    fun skipOnboarding() {
+    /**
+     * Пропуск анкеты. Телефон при этом всё равно сохраняется: его вводят
+     * на первом шаге, и потерять уже введённый номер значило бы спросить
+     * его второй раз на оплате.
+     */
+    fun skipOnboarding(phone: String) {
         _uiState.update { it.copy(appStage = AppStage.MAIN) }
         persist()
+        if (phone.isBlank()) return
+        viewModelScope.launch {
+            val s = _uiState.value
+            runCatching {
+                api.completeOnboarding(s.user.firstName, s.user.lastName, s.user.gender, s.user.age, s.selectedCity.id, phone)
+            }.onSuccess { me -> _uiState.update { it.copy(user = me.user) } }
+            persist()
+        }
     }
 
     fun logout() {

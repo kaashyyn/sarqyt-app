@@ -252,18 +252,33 @@ fun AuthScreen(
 
                     Spacer(Modifier.height(24.dp))
 
+                    // Стиль ввода и подсказки — один: подсказка должна стоять
+                    // ровно там, где появятся цифры, иначе при первом нажатии
+                    // текст прыгает из левого края в центр.
+                    val codeTextStyle = LocalTextStyle.current.copy(
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+
                     OutlinedTextField(
                         value = code,
                         onValueChange = { input -> code = input.filter { it.isDigit() }.take(CODE_LENGTH) },
-                        placeholder = { Text("000000", color = subtle) },
+                        // Не нули: «000000» в пустом поле читается как уже
+                        // введённый код — человек жмёт «Войти» и получает
+                        // отказ. Шесть точек — это шесть пустых мест.
+                        placeholder = {
+                            Text(
+                                "······",
+                                color = subtle,
+                                style = codeTextStyle,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        textStyle = LocalTextStyle.current.copy(
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 12.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        ),
+                        textStyle = codeTextStyle,
                         shape = RoundedCornerShape(16.dp),
                         colors = authFieldColors(inputBg, border, onBg),
                         modifier = Modifier.fillMaxWidth()

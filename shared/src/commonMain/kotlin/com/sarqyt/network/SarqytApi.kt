@@ -132,9 +132,10 @@ class SarqytApi(
         gender: Gender?,
         age: Int?,
         city: String?,
+        phone: String?,
     ): MeResponse {
         val r = client.post(url(Api.Auth.ONBOARDING)) {
-            jsonBody(OnboardingRequest(firstName, lastName, gender, age, city))
+            jsonBody(OnboardingRequest(firstName, lastName, gender, age, city, phone))
         }
         return checked(r).body()
     }

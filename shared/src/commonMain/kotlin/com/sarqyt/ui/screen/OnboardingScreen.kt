@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,15 +34,19 @@ import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Gender
 
 /**
- * Онбординг после регистрации: имя → пол (необязательно) → возраст → готово.
- * Перенесён из web/index.html (секция ONBOARDING SCREEN).
- * TODO: подключить к POST /auth/onboarding.
+ * Онбординг после входа: телефон → имя → пол (необязательно) → возраст → готово.
+ *
+ * Телефон спрашивается первым и пропустить его нельзя. Он нужен заведению,
+ * чтобы позвонить, если с заказом что-то не так, и без него сервер не даёт
+ * оформить заказ ([com.sarqyt.api.ErrorCode.PHONE_REQUIRED]). Раньше человек
+ * узнавал об этом на кассе оплаты — в самый неподходящий момент.
  */
 @Composable
 fun OnboardingScreen(
     initialFirstName: String,
-    onComplete: (firstName: String, lastName: String, gender: Gender?, age: Int?) -> Unit,
-    onSkip: () -> Unit
+    initialPhone: String,
+    onComplete: (firstName: String, lastName: String, gender: Gender?, age: Int?, phone: String) -> Unit,
+    onSkip: (phone: String) -> Unit
 ) {
     val isDark = LocalDarkTheme.current
     val bg = if (isDark) DarkBackground else SlateCard
@@ -57,16 +63,21 @@ fun OnboardingScreen(
 
     var step by remember { mutableIntStateOf(1) }
     var firstName by remember { mutableStateOf(initialFirstName) }
+    // Храним только национальные 10 цифр: «+7» дорисовывает поле, а на
+    // сервер уходит уже собранный номер.
+    var phoneDigits by remember { mutableStateOf(kzNationalDigits(initialPhone)) }
     var gender by remember { mutableStateOf<Gender?>(null) }
     var age by remember { mutableIntStateOf(25) }
 
     val stepTitle = when (step) {
-        1 -> t("Как вас зовут?", "Атыңыз кім?", "What is your name?")
-        2 -> t("Ваш пол", "Жынысыңыз", "Your gender")
-        3 -> t("Ваш возраст", "Жасыңыз", "Your age")
+        1 -> t("Ваш телефон", "Телефоныңыз", "Your phone")
+        2 -> t("Как вас зовут?", "Атыңыз кім?", "What is your name?")
+        3 -> t("Ваш пол", "Жынысыңыз", "Your gender")
+        4 -> t("Ваш возраст", "Жасыңыз", "Your age")
         else -> t("Всё готово!", "Бәрі дайын!", "All set!")
     }
-    val progress by animateFloatAsState(targetValue = step / 4f, label = "onboardProgress")
+    val phoneReady = phoneDigits.length == KZ_PHONE_DIGITS
+    val progress by animateFloatAsState(targetValue = step / 5f, label = "onboardProgress")
 
     Column(
         modifier = Modifier
@@ -97,7 +108,7 @@ fun OnboardingScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (step in 2..3) {
+            if (step in 2..4) {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -113,7 +124,7 @@ fun OnboardingScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    t("ШАГ $step ИЗ 4", "4 ҚАДАМНЫҢ $step-і", "STEP $step OF 4"),
+                    t("ШАГ $step ИЗ 5", "5 ҚАДАМНЫҢ $step-і", "STEP $step OF 5"),
                     color = subtle,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -121,13 +132,17 @@ fun OnboardingScreen(
                 )
                 Text(stepTitle, color = onBg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
-            if (step < 4) {
+            // Телефон пропустить нельзя: без него заказ не оформится,
+            // и «Пропустить» здесь означало бы тупик на кассе.
+            if (step in 2..4) {
                 Text(
                     t("Пропустить", "Өткізіп жіберу", "Skip"),
                     color = subtle,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(onClick = onSkip)
+                    // Пропуск уносит с собой уже введённый номер: иначе
+                    // человек вводит телефон и теряет его на следующем шаге.
+                    modifier = Modifier.clickable { onSkip(kzPhone(phoneDigits)) }
                 )
             }
         }
@@ -153,22 +168,28 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 when (currentStep) {
-                    1 -> NameStep(
+                    1 -> PhoneStep(
+                        digits = phoneDigits,
+                        onDigitsChange = { phoneDigits = it },
+                        cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle,
+                        isDark = isDark
+                    )
+                    2 -> NameStep(
                         firstName = firstName,
                         onFirstNameChange = { firstName = it },
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle,
                         isDark = isDark
                     )
-                    2 -> GenderStep(
+                    3 -> GenderStep(
                         selected = gender,
                         onSelect = { g ->
                             gender = g
-                            step = 3
+                            step = 4
                         },
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle,
                         isDark = isDark
                     )
-                    3 -> AgeStep(
+                    4 -> AgeStep(
                         age = age,
                         onAgeChange = { age = it.coerceIn(14, 80) },
                         cardBg = cardBg, onBg = onBg, muted = muted, subtle = subtle, isDark = isDark
@@ -188,14 +209,19 @@ fun OnboardingScreen(
             Button(
                 onClick = {
                     when (step) {
-                        1 -> if (firstName.isNotBlank()) step = 2
-                        2 -> step = 3 // пол необязателен
-                        3 -> step = 4
+                        1 -> if (phoneReady) step = 2
+                        2 -> if (firstName.isNotBlank()) step = 3
+                        3 -> step = 4 // пол необязателен
+                        4 -> step = 5
                         // Фамилия в анкете не спрашивается — на сервер уходит пустой.
-                        else -> onComplete(firstName.trim(), "", gender, age)
+                        else -> onComplete(firstName.trim(), "", gender, age, kzPhone(phoneDigits))
                     }
                 },
-                enabled = step != 1 || firstName.isNotBlank(),
+                enabled = when (step) {
+                    1 -> phoneReady
+                    2 -> firstName.isNotBlank()
+                    else -> true
+                },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -208,7 +234,7 @@ fun OnboardingScreen(
                 )
             ) {
                 Text(
-                    if (step == 4) {
+                    if (step == 5) {
                         t("Начать спасать еду", "Тағам құтқаруды бастау", "Start saving food")
                     } else {
                         t("Далее", "Әрі қарай", "Next")
@@ -225,7 +251,7 @@ fun OnboardingScreen(
 
 /**
  * Единая «шапка» шага вместо эмодзи: круг в фирменном градиенте с тонким
- * ореолом и иконкой внутри. Один визуальный ритм на все четыре шага.
+ * ореолом и иконкой внутри. Один визуальный ритм на все шаги.
  */
 @Composable
 private fun StepIcon(icon: ImageVector, isDark: Boolean) {
@@ -249,7 +275,92 @@ private fun StepIcon(icon: ImageVector, isDark: Boolean) {
     }
 }
 
-// ── Шаг 1: Имя ──
+// ── Шаг 1: Телефон ──
+
+/** Столько цифр в казахстанском номере без кода страны: 7XX XXX XX XX. */
+private const val KZ_PHONE_DIGITS = 10
+
+/**
+ * Из любого написания номера — только национальные цифры.
+ *
+ * Человек вводит и «+7 707…», и «8 707…», и просто «707…». Хранить и
+ * показывать надо одно и то же, иначе «8» из начала уедет в номер и
+ * сервер вернёт «некорректный номер» на верную запись.
+ */
+private fun kzNationalDigits(raw: String): String {
+    val digits = raw.filter(Char::isDigit)
+    val national = when {
+        digits.length > KZ_PHONE_DIGITS && (digits.startsWith("7") || digits.startsWith("8")) ->
+            digits.drop(digits.length - KZ_PHONE_DIGITS)
+        else -> digits
+    }
+    return national.take(KZ_PHONE_DIGITS)
+}
+
+/** Номер в том виде, в каком его ждёт сервер. */
+private fun kzPhone(digits: String): String = if (digits.length == KZ_PHONE_DIGITS) "+7$digits" else ""
+
+/** «7071234567» → «707 123 45 67»: группы читаются глазом, а не пересчитываются. */
+private fun formatKzPhone(digits: String): String = buildString {
+    digits.forEachIndexed { i, c ->
+        if (i == 3 || i == 6 || i == 8) append(' ')
+        append(c)
+    }
+}
+
+/**
+ * Телефон — единственный обязательный шаг анкеты.
+ *
+ * Кодом он не подтверждается: вход в приложение идёт по почте, а номер
+ * нужен заведению для звонка по конкретному заказу. Поэтому здесь нет ни
+ * SMS, ни повторной отправки — только поле и понятное объяснение, зачем.
+ */
+@Composable
+private fun PhoneStep(
+    digits: String,
+    onDigitsChange: (String) -> Unit,
+    cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color,
+    isDark: Boolean
+) {
+    StepIcon(SqIcons.Phone, isDark)
+    Spacer(Modifier.height(20.dp))
+    Text(t("Ваш телефон", "Телефоныңыз", "Your phone"), color = onBg, fontSize = 28.sp, fontWeight = FontWeight.Black)
+    Spacer(Modifier.height(8.dp))
+    Text(
+        t(
+            "Заведение позвонит по нему, если с вашим заказом что-то не так. Код входа мы по-прежнему шлём на почту.",
+            "Тапсырысыңызбен бірдеңе болса, мекеме осы нөмірге қоңырау шалады. Кіру коды бұрынғыдай поштаға келеді.",
+            "The venue calls this number if something is wrong with your order. Sign-in codes still go to your email.",
+        ),
+        color = muted, fontSize = 14.sp, textAlign = TextAlign.Center
+    )
+    Spacer(Modifier.height(28.dp))
+    OutlinedTextField(
+        value = formatKzPhone(digits),
+        // Читаем только цифры: пробелы расставляет формат, и стирание
+        // должно убирать цифру, а не пробел перед ней.
+        onValueChange = { onDigitsChange(kzNationalDigits(it)) },
+        placeholder = { Text("707 123 45 67", color = subtle) },
+        prefix = { Text("+7 ", color = onBg, fontWeight = FontWeight.Bold) },
+        leadingIcon = { Icon(SqIcons.Phone, contentDescription = null, tint = subtle) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+        textStyle = LocalTextStyle.current.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = cardBg,
+            unfocusedContainerColor = cardBg,
+            focusedBorderColor = SarqytGreen,
+            unfocusedBorderColor = border,
+            focusedTextColor = onBg,
+            unfocusedTextColor = onBg,
+            cursorColor = SarqytGreen
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+// ── Шаг 2: Имя ──
 
 /**
  * Фамилию здесь не спрашивают.
@@ -305,7 +416,7 @@ private fun OnboardField(
     )
 }
 
-// ── Шаг 2: Пол (необязательно) ──
+// ── Шаг 3: Пол (необязательно) ──
 
 @Composable
 private fun GenderStep(

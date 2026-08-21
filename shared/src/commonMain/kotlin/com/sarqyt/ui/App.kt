@@ -70,6 +70,7 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
             )
             AppStage.ONBOARDING -> OnboardingScreen(
                 initialFirstName = uiState.user.firstName,
+                initialPhone = uiState.user.phone,
                 onComplete = viewModel::completeOnboarding,
                 onSkip = viewModel::skipOnboarding
             )

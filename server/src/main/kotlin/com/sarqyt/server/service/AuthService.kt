@@ -279,15 +279,30 @@ class AuthService(
         city: String?,
         phone: String?,
     ): UserProfile = transaction {
+        // Номер уникален на всю базу. Занят чужим аккаунтом — это 400
+        // с внятным текстом, а не 500 от нарушения индекса: с тех пор,
+        // как телефон спрашивают в анкете, промахнуться цифрой стало
+        // обычным делом.
+        val normalized = phone?.takeIf { it.isNotBlank() }?.let(::normalizePhone)
+        if (normalized != null) {
+            val owner = Users.selectAll()
+                .where { (Users.phone eq normalized) and Users.deletedAt.isNull() }
+                .limit(1)
+                .map { it[Users.id] }
+                .firstOrNull()
+            if (owner != null && owner != userId) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Этот номер уже привязан к другому аккаунту")
+            }
+        }
         Users.update({ Users.id eq userId }) {
             it[Users.firstName] = firstName.take(100)
             it[Users.lastName] = lastName.take(100)
             it[Users.gender] = gender
             it[Users.age] = age
             if (city != null) it[Users.city] = city
-            // Телефон необязателен и не подтверждается. Пустую строку не
-            // пишем: колонка уникальна, и второй такой аккаунт не заведётся.
-            if (!phone.isNullOrBlank()) it[Users.phone] = normalizePhone(phone)
+            // Телефон не подтверждается кодом. Пустую строку не пишем:
+            // колонка уникальна, и второй такой аккаунт не заведётся.
+            if (!phone.isNullOrBlank()) it[Users.phone] = normalized!!
         }
         user(userId) ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Сессия недействительна")
     }
