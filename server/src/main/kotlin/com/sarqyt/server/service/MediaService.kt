@@ -5,6 +5,8 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.server.Config
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.security.randomToken
+import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -22,9 +24,26 @@ import java.nio.file.StandardCopyOption
  * него приезжают `../` — а угадать чужой адрес по случайным 16 символам
  * нельзя, и перебирать их бессмысленно.
  */
+private val log = LoggerFactory.getLogger("MediaService")
+
 class MediaService(private val config: Config) {
 
     private val dir: Path = Path.of(config.mediaDir).also { Files.createDirectories(it) }
+
+    init {
+        // Каталог может существовать и при этом быть чужим: именованный том
+        // Docker наследует владельца от каталога в образе, а процесс ходит
+        // под непривилегированным пользователем. Тогда всё поднимается как
+        // обычно, и ломается только загрузка фото — раз в неделю, у партнёра,
+        // без единой строки в журнале до самого падения.
+        if (!Files.isWritable(dir)) {
+            log.error(
+                "Каталог фотографий {} недоступен для записи — загрузка фото будет падать. " +
+                    "Проверь владельца тома: он должен принадлежать пользователю, под которым идёт процесс.",
+                dir.toAbsolutePath(),
+            )
+        }
+    }
 
     /**
      * Сохранить картинку и вернуть адрес, по которому её отдадут.
@@ -52,7 +71,19 @@ class MediaService(private val config: Config) {
         // Пишем во временный файл рядом и переименовываем: на половину
         // записанный файл иначе можно было бы получить по ссылке —
         // адрес возвращается клиенту сразу, а диск на сервере не быстрый.
-        val tmp = Files.createTempFile(dir, "upload", ".part")
+        val tmp = try {
+            Files.createTempFile(dir, "upload", ".part")
+        } catch (e: IOException) {
+            // Чаще всего это права на каталог, а не поломка диска. Общая
+            // «внутренняя ошибка сервера» здесь стоила бы недели переписки
+            // с партнёром, который считает, что дело в его фотографии.
+            log.error("Не удалось записать фото в {}", dir.toAbsolutePath(), e)
+            throw ApiException(
+                500,
+                ErrorCode.INTERNAL,
+                "Не удалось сохранить фото на сервере. Мы уже видим эту ошибку — напишите нам, если она повторится.",
+            )
+        }
         try {
             Files.write(tmp, bytes)
             Files.move(tmp, dir.resolve(name), StandardCopyOption.ATOMIC_MOVE)
