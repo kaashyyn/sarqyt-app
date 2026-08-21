@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sarqyt.ui.icons.CityIcons
 import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
@@ -35,8 +36,10 @@ fun CityBottomSheet(
     val subtle = if (isDark) DarkTextLight else SlateTextLight
     val activeBg = if (isDark) SarqytGreenDarker.copy(alpha = 0.35f) else SarqytGreenExtraLight
     val activeBorder = if (isDark) SarqytGreenDark else SarqytGreenLight
-    val monogramBg = if (isDark) DarkBorder.copy(alpha = 0.6f) else SlateBackground
-    val monogramFg = if (isDark) DarkTextMuted else SlateTextMuted
+    // Плитка невыбранного города: приглушённая, но не блёклая — силуэт в ней
+    // должен читаться, а не угадываться.
+    val glyphBg = if (isDark) DarkSurfaceAlt else SlateSurfaceAlt
+    val glyphFg = if (isDark) SarqytGreenBright else SarqytGreenDark
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -81,21 +84,20 @@ fun CityBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Монограмма вместо эмодзи: одна типографика на весь список,
-                    // читается одинаково на любой платформе и в любой теме.
+                    // Силуэт города вместо монограммы: горы, высотки, солнце,
+                    // трубы — город виден в самой плитке, а не только в подписи.
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isActive) SarqytGreen else monogramBg),
+                            .background(if (isActive) SarqytGreen else glyphBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            city.initials,
-                            color = if (isActive) Color.White else monogramFg,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp
+                        Icon(
+                            CityIcons.forCity(city.id),
+                            contentDescription = null,
+                            tint = if (isActive) Color.White else glyphFg,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {

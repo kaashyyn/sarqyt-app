@@ -10,9 +10,6 @@ data class City(
     val lat: Double,
     val lng: Double
 ) {
-    /** Монограмма для плитки в списке городов: «Ал», «Ас», «Шы», «Қа». */
-    val initials: String get() = name.take(2)
-
     companion object {
         val ALL = listOf(
             City("almaty", "Алматы", "Южная столица", 43.2566, 76.9430),

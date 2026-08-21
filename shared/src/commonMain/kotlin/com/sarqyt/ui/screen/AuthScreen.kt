@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -39,6 +41,16 @@ import com.sarqyt.ui.theme.*
  * четыре цифры перебирались, шесть — уже нет.
  */
 private const val CODE_LENGTH = 6
+
+/** Насколько карточка формы наезжает на нижний край зелёного хедера. */
+private val CARD_OVERLAP = 24.dp
+
+/**
+ * Насколько карточка опущена ниже геометрического центра экрана.
+ * Ровно по центру она смотрится высоковато: сверху её подпирает плотный
+ * хедер, снизу — только тонкая сноска, и глаз читает это как перекос вверх.
+ */
+private val CARD_DROP = 30.dp
 
 /**
  * Вход по адресу почты и коду из письма.
@@ -85,220 +97,232 @@ fun AuthScreen(
     // Вернулись к вводу адреса — старый код больше не актуален.
     LaunchedEffect(codeSent) { if (!codeSent) code = "" }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bg)
-            .verticalScroll(rememberScrollState())
-    ) {
-        // ── Градиентный хедер с маркетинговыми плашками ──
-        // Скруглён снизу и перекрывается карточкой формы — тот же приём,
-        // что у эко-карточки на витрине.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(SarqytGreen, SarqytGreenDarker),
-                        start = Offset(0f, 0f),
-                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                    )
-                )
-        ) {
-            Icon(
-                SqIcons.Eco,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.08f),
-                modifier = Modifier
-                    .size(160.dp)
-                    .align(Alignment.TopEnd)
-                    .offset(x = 40.dp, y = 8.dp)
-            )
-            Column(
-                modifier = Modifier
-                    .statusBarsPadding()
-                    .padding(horizontal = 24.dp)
-                    .padding(top = 36.dp, bottom = 44.dp)
-            ) {
-                // Тот же локап, что и в шапке приложения и на сайте,
-                // вместо набранного вручную «Sarqyt App.».
-                SarqytWordmark(fontSize = 32, subtitle = false, onBrand = true)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    t("Спасай еду · Береги планету", "Тағамды құтқар · Планетаны сақта", "Save food · Save the planet"),
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(24.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DiscountChip(SqIcons.BakeryDining, t("Выпечка", "Наубайхана", "Bakery"), "−70%", Modifier.weight(1f))
-                    DiscountChip(SqIcons.LunchDining, t("Фастфуд", "Фастфуд", "Fast food"), "−68%", Modifier.weight(1f))
-                    DiscountChip(SqIcons.Restaurant, t("Кафе", "Кафе", "Cafés"), "−65%", Modifier.weight(1f))
-                }
-            }
-        }
+    // Карточка формы стоит по центру экрана, а не липнет к верху: хедер
+    // растягивается ровно настолько, чтобы воздуха над карточкой стало
+    // столько же, сколько под ней. Высоту карточки узнаём после замера —
+    // на шаге с кодом она другая, и центр пересчитывается сам.
+    var cardHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
 
-        // ── Форма в карточке, наезжающей на хедер ──
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(bg)) {
+        val headerMin = ((maxHeight - cardHeight) / 2 + CARD_OVERLAP + CARD_DROP).coerceAtLeast(0.dp)
+
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .offset(y = (-24).dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(card)
-                .border(1.dp, border, RoundedCornerShape(24.dp))
-                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
         ) {
-
-            if (!codeSent) {
-                // ── Шаг 1: адрес почты ──
-                Text(
-                    t("Вход и регистрация", "Кіру және тіркелу", "Sign in or sign up"),
-                    color = onBg,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    t(
-                        "Отправим код на почту. Отдельный пароль придумывать не нужно.",
-                        "Кодты поштаға жібереміз. Бөлек құпиясөз ойлап табудың қажеті жоқ.",
-                        "We will email you a code. No password to invent.",
-                    ),
-                    color = muted,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-                Spacer(Modifier.height(24.dp))
-
-                FieldLabel(t("Почта", "Пошта", "Email"), muted)
-                OutlinedTextField(
-                    value = email,
-                    // Пробелы режем на вводе, а не при отправке: их приносит
-                    // автоподстановка, и человек их не видит.
-                    onValueChange = { input -> email = input.filterNot(Char::isWhitespace).take(200) },
-                    placeholder = { Text("you@example.com", color = subtle) },
-                    leadingIcon = {
-                        Icon(
-                            SqIcons.MailOutline,
-                            contentDescription = null,
-                            tint = if (email.isEmpty()) subtle else SarqytGreen,
-                            modifier = Modifier.size(20.dp)
+            // ── Градиентный хедер с маркетинговыми плашками ──
+            // Скруглён снизу и перекрывается карточкой формы — тот же приём,
+            // что у эко-карточки на витрине.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = headerMin)
+                    .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(SarqytGreen, SarqytGreenDarker),
+                            start = Offset(0f, 0f),
+                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
                         )
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = authFieldColors(inputBg, border, onBg),
-                    modifier = Modifier.fillMaxWidth()
+                    )
+            ) {
+                Icon(
+                    SqIcons.Eco,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier
+                        .size(160.dp)
+                        .align(Alignment.TopEnd)
+                        .offset(x = 40.dp, y = 8.dp)
                 )
-
-                Spacer(Modifier.height(20.dp))
-
-                BrandButton(
-                    text = t("Получить код", "Кодты алу", "Get the code"),
-                    enabled = !isLoading && emailOk,
-                    isLoading = isLoading,
-                    onClick = { if (emailOk) onRequestCode(email) }
-                )
-            } else {
-                // ── Шаг 2: код из письма ──
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(circleBg)
-                            .clickable(onClick = onChangePhone),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            SqIcons.ArrowBack,
-                            contentDescription = t("Изменить адрес", "Мекенжайды өзгерту", "Change address"),
-                            tint = muted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(t("Введите код", "Кодты енгізіңіз", "Enter the code"), color = onBg, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                        Text(t("Отправили письмо на $email", "$email мекенжайына хат жібердік", "We sent an email to $email"), color = muted, fontSize = 13.sp)
+                Column(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 36.dp, bottom = 44.dp)
+                ) {
+                    // Тот же локап, что и в шапке приложения и на сайте,
+                    // вместо набранного вручную «Sarqyt App.».
+                    SarqytWordmark(fontSize = 32, subtitle = false, onBrand = true)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        t("Спасай еду · Береги планету", "Тағамды құтқар · Планетаны сақта", "Save food · Save the planet"),
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DiscountChip(SqIcons.BakeryDining, t("Выпечка", "Наубайхана", "Bakery"), "−70%", Modifier.weight(1f))
+                        DiscountChip(SqIcons.LunchDining, t("Фастфуд", "Фастфуд", "Fast food"), "−68%", Modifier.weight(1f))
+                        DiscountChip(SqIcons.Restaurant, t("Кафе", "Кафе", "Cafés"), "−65%", Modifier.weight(1f))
                     }
                 }
+            }
 
-                Spacer(Modifier.height(24.dp))
+            // ── Форма в карточке, наезжающей на хедер ──
+            Column(
+                modifier = Modifier
+                    .onSizeChanged { cardHeight = with(density) { it.height.toDp() } }
+                    .padding(horizontal = 20.dp)
+                    .offset(y = -CARD_OVERLAP)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(card)
+                    .border(1.dp, border, RoundedCornerShape(24.dp))
+                    .padding(horizontal = 20.dp, vertical = 24.dp)
+            ) {
 
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { input -> code = input.filter { it.isDigit() }.take(CODE_LENGTH) },
-                    placeholder = { Text("000000", color = subtle) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    textStyle = LocalTextStyle.current.copy(
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 12.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = authFieldColors(inputBg, border, onBg),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!codeSent) {
+                    // ── Шаг 1: адрес почты ──
+                    Text(
+                        t("Вход и регистрация", "Кіру және тіркелу", "Sign in or sign up"),
+                        color = onBg,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        t(
+                            "Отправим код на почту. Отдельный пароль придумывать не нужно.",
+                            "Кодты поштаға жібереміз. Бөлек құпиясөз ойлап табудың қажеті жоқ.",
+                            "We will email you a code. No password to invent.",
+                        ),
+                        color = muted,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(24.dp))
 
-                // Сервер в демонстрационном режиме возвращает код в ответе —
-                // показываем его честно, а не притворяемся, что код доставлен.
-                if (devCode != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Box(
+                    FieldLabel(t("Почта", "Пошта", "Email"), muted)
+                    OutlinedTextField(
+                        value = email,
+                        // Пробелы режем на вводе, а не при отправке: их приносит
+                        // автоподстановка, и человек их не видит.
+                        onValueChange = { input -> email = input.filterNot(Char::isWhitespace).take(200) },
+                        placeholder = { Text("you@example.com", color = subtle) },
+                        leadingIcon = {
+                            Icon(
+                                SqIcons.MailOutline,
+                                contentDescription = null,
+                                tint = if (email.isEmpty()) subtle else SarqytGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = authFieldColors(inputBg, border, onBg),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+
+                    BrandButton(
+                        text = t("Получить код", "Кодты алу", "Get the code"),
+                        enabled = !isLoading && emailOk,
+                        isLoading = isLoading,
+                        onClick = { if (emailOk) onRequestCode(email) }
+                    )
+                } else {
+                    // ── Шаг 2: код из письма ──
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(circleBg)
+                                .clickable(onClick = onChangePhone),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                SqIcons.ArrowBack,
+                                contentDescription = t("Изменить адрес", "Мекенжайды өзгерту", "Change address"),
+                                tint = muted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(t("Введите код", "Кодты енгізіңіз", "Enter the code"), color = onBg, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(t("Отправили письмо на $email", "$email мекенжайына хат жібердік", "We sent an email to $email"), color = muted, fontSize = 13.sp)
+                        }
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { input -> code = input.filter { it.isDigit() }.take(CODE_LENGTH) },
+                        placeholder = { Text("000000", color = subtle) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        textStyle = LocalTextStyle.current.copy(
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 12.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = authFieldColors(inputBg, border, onBg),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // Сервер в демонстрационном режиме возвращает код в ответе —
+                    // показываем его честно, а не притворяемся, что код доставлен.
+                    if (devCode != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isDark) SarqytGreenDarker.copy(alpha = 0.4f) else SarqytGreenExtraLight)
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                t(
+                                    "Локальный режим: код никуда не отправляется. Ваш код — $devCode",
+                                    "Жергілікті режим: код ешқайда жіберілмейді. Сіздің кодыңыз — $devCode",
+                                    "Local mode: the code is sent nowhere. Your code is $devCode",
+                                ),
+                                color = sarqytAccent(),
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(20.dp))
+
+                    BrandButton(
+                        text = t("Войти", "Кіру", "Sign in"),
+                        enabled = !isLoading && code.length == CODE_LENGTH,
+                        isLoading = isLoading,
+                        onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) }
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        t("Отправить код повторно", "Кодты қайта жіберу", "Send the code again"),
+                        color = sarqytAccent(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDark) SarqytGreenDarker.copy(alpha = 0.4f) else SarqytGreenExtraLight)
+                            .clickable(enabled = !isLoading) { onRequestCode(email) }
                             .padding(12.dp)
-                    ) {
-                        Text(
-                            t(
-                                "Локальный режим: код никуда не отправляется. Ваш код — $devCode",
-                                "Жергілікті режим: код ешқайда жіберілмейді. Сіздің кодыңыз — $devCode",
-                                "Local mode: the code is sent nowhere. Your code is $devCode",
-                            ),
-                            color = sarqytAccent(),
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
+                    )
                 }
-
-                Spacer(Modifier.height(20.dp))
-
-                BrandButton(
-                    text = t("Войти", "Кіру", "Sign in"),
-                    enabled = !isLoading && code.length == CODE_LENGTH,
-                    isLoading = isLoading,
-                    onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) }
-                )
-
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    t("Отправить код повторно", "Кодты қайта жіберу", "Send the code again"),
-                    color = sarqytAccent(),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isLoading) { onRequestCode(email) }
-                        .padding(12.dp)
-                )
             }
+
+            // Дисклеймер — вне карточки, на фоне экрана: это сноска, а не часть формы.
+            LegalNotice(subtle)
+
+            Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
-
-        // Дисклеймер — вне карточки, на фоне экрана: это сноска, а не часть формы.
-        LegalNotice(subtle)
-
-        Spacer(Modifier.navigationBarsPadding().height(24.dp))
     }
 }
 
