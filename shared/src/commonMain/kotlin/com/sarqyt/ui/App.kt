@@ -441,6 +441,15 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         "Рахмет! Пікір жарияланды",
         "Thank you! Your review is published",
     )
+    // Заказ закрылся сканированием — человек должен увидеть подтверждение
+    // словами, а не только сменой статуса в билете, который он уже закрыл.
+    val pickupDoneText = t("Заказ выдан — приятного аппетита!", "Тапсырыс берілді — ас болсын!", "Order collected — enjoy your meal!")
+    LaunchedEffect(uiState.pickupConfirmedAt) {
+        if (uiState.pickupConfirmedAt != null) {
+            snackbarHostState.showSnackbar(pickupDoneText)
+            viewModel.consumePickupConfirmed()
+        }
+    }
     LaunchedEffect(uiState.reviewSentEvent) {
         if (uiState.reviewSentEvent) {
             snackbarHostState.showSnackbar(reviewSentText)
@@ -587,6 +596,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 Tab.ORDERS -> OrdersScreen(
                     orders = uiState.orders,
                     onCancelOrder = viewModel::cancelOrder,
+                    onScanPickupQr = viewModel::scanPickupQr,
                     onRefresh = viewModel::refreshOrders,
                     ticketToOpen = ticketToOpen,
                     onTicketOpened = { ticketToOpen = null },

@@ -50,8 +50,17 @@ xcrun simctl launch "iPhone 17" com.sarqytapp
 |---|---|---|
 | Карта | Google Maps Compose | MapKit (`MKMapView` через `UIKitView`) |
 | QR заказа | zxing | CoreImage (`CIQRCodeGenerator`) |
+| Сканирование QR | `zxing-android-embedded` | AVFoundation (`AVCaptureMetadataOutput`) |
 | Хранилище | DataStore, `filesDir` | DataStore, `Documents` |
 | Открытие ссылки оплаты | `Intent.ACTION_VIEW` | `UIApplication.openURL` |
+
+**Сканеру на iOS не нужна библиотека** — распознавание QR встроено в систему,
+экран камеры собран руками в `QrScanner.ios.kt`. На Android для этого подключён
+готовый экран `zxing-android-embedded`, и его нужно один раз зарегистрировать
+в активити (`initSarqytQrScanner` в `MainActivity`): позже создания активити
+`registerForActivityResult` вызывать нельзя. Камере нужен
+`NSCameraUsageDescription` в `Info.plist` — разрешение спрашивается по нажатию
+кнопки в билете заказа.
 
 **Карте на iOS не нужен ключ API** — MapKit встроен в систему. Это заметное отличие
 от Android, где без `MAPS_API_KEY` карта остаётся пустой.

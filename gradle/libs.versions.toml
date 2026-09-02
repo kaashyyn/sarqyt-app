@@ -28,6 +28,10 @@ uiautomator = "2.3.0"
 junit = "4.13.2"
 datastore = "1.1.7"
 zxing = "3.5.3"
+# Готовый экран сканирования QR для Android: камера, разрешение и рамка
+# наведения. Писать своё поверх CameraX ради одной кнопки не за что —
+# на iOS распознавание встроено в систему, а на Android нет.
+zxingEmbedded = "4.3.0"
 # Play Install Referrer: единственный способ узнать на Android, по чьей
 # ссылке поставили приложение. На iOS аналога не существует.
 installReferrer = "2.2"
@@ -80,6 +84,7 @@ androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiaut
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
+zxing-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 install-referrer = { group = "com.android.installreferrer", name = "installreferrer", version.ref = "installReferrer" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 

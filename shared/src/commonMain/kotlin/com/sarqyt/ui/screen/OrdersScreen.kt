@@ -31,7 +31,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.sarqyt.platform.openMap
 import com.sarqyt.ui.icons.SqIcons
 import coil3.compose.AsyncImage
+import androidx.compose.foundation.BorderStroke
 import com.sarqyt.platform.QrCodeImage
+import com.sarqyt.platform.qrScannerAvailable
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Order
@@ -43,6 +45,12 @@ import com.sarqyt.model.Review
 fun OrdersScreen(
     orders: List<Order>,
     onCancelOrder: (String) -> Unit = {},
+    /**
+     * Гость сам закрывает заказ, отсканировав QR заведения. Второй путь
+     * выдачи наравне с кодом: за прилавком очередь, и телефон сотрудника
+     * бывает занят — тогда камеру достаёт гость.
+     */
+    onScanPickupQr: () -> Unit = {},
     onRefresh: () -> Unit = {},
     ticketToOpen: String? = null,
     onTicketOpened: () -> Unit = {},
@@ -206,7 +214,8 @@ fun OrdersScreen(
             order = order,
             isDark = isDark,
             onDismiss = { ticketOrderId = null },
-            onCancelOrder = onCancelOrder
+            onCancelOrder = onCancelOrder,
+            onScanPickupQr = onScanPickupQr,
         )
     }
 }
@@ -467,7 +476,8 @@ private fun TicketDialog(
     order: Order,
     isDark: Boolean,
     onDismiss: () -> Unit,
-    onCancelOrder: (String) -> Unit
+    onCancelOrder: (String) -> Unit,
+    onScanPickupQr: () -> Unit = {},
 ) {
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
@@ -653,6 +663,31 @@ private fun TicketDialog(
                                     letterSpacing = 8.sp
                                 )
                             }
+                        }
+                    }
+                    if (qrScannerAvailable()) {
+                        Spacer(Modifier.height(12.dp))
+                        // Второй путь выдачи: у заведения на стойке висит свой
+                        // QR, и гость закрывает заказ сам. Раньше этот QR
+                        // рисовался в кабинете, а отсканировать его в
+                        // приложении было нечем.
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onScanPickupQr()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, border),
+                        ) {
+                            Icon(SqIcons.QrCode2, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                t("Отсканировать QR заведения", "Мекеменің QR-ын сканерлеу", "Scan the venue QR"),
+                                color = sarqytAccent(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                            )
                         }
                     }
                     TextButton(

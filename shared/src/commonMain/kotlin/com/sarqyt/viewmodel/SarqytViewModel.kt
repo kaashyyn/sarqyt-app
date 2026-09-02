@@ -37,6 +37,7 @@ import com.sarqyt.platform.cancelReminder
 import com.sarqyt.platform.ensureNotificationPermission
 import com.sarqyt.platform.scheduleReminder
 import com.sarqyt.platform.pickPhoto
+import com.sarqyt.platform.scanQrCode
 import com.sarqyt.ui.i18n.t
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -184,6 +185,8 @@ data class SarqytUiState(
     val reviewPhotoUploading: Boolean = false,
     /** Отзыв только что опубликован: экран показывает благодарность. */
     val reviewSentEvent: Boolean = false,
+    /** Гость отсканировал QR заведения и заказ закрылся: название заведения для подтверждения. */
+    val pickupConfirmedAt: String? = null,
 ) {
     /** Свои отзывы по номеру заказа: экран заказов ищет в них по id. */
     val reviewsByOrder: Map<String, Review> get() = myReviews.associateBy { it.orderId }
@@ -1488,6 +1491,60 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     _uiState.update { it.copy(errorMessage = e.userMessage()) }
                 }
         }
+    }
+
+    /**
+     * Выдача по QR заведения: гость наводит камеру и закрывает заказ сам.
+     *
+     * Сервер принимает токен из ссылки вида `…/q/<токен>` — её и печатает
+     * заведение на стойке. Чужой QR отсекается здесь же: без проверки
+     * человек ловил бы отказ сервера на любой посторонний код.
+     */
+    fun scanPickupQr() {
+        scanQrCode(
+            onResult = { scanned ->
+                val token = scanned.trim().trimEnd('/').substringAfterLast('/')
+                // Проверяем и адрес, а не только «/q/» в строке: под этот
+                // шаблон подходит и чужой QR вида `https://another.app/q/<секрет>`,
+                // и мы бы отправили чужой секрет на свой сервер.
+                val ours = scanned.startsWith("https://sarqytapp.com/q/") ||
+                    scanned.startsWith("https://www.sarqytapp.com/q/") ||
+                    scanned.startsWith("http://sarqytapp.com/q/")
+                if (!ours || token.isBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = t(
+                                it.language,
+                                "Это не код Sarqyt. Отсканируйте код на стойке заведения.",
+                                "Бұл Sarqyt коды емес. Мекеме сөресіндегі кодты сканерлеңіз.",
+                                "That is not a Sarqyt code. Scan the code at the venue counter.",
+                            ),
+                        )
+                    }
+                    return@scanQrCode
+                }
+                viewModelScope.launch {
+                    runCatching { api.pickupByQr(token) }
+                        .onSuccess { answer ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    orders = state.orders.map { if (it.id == answer.order.id) answer.order else it },
+                                    pickupConfirmedAt = answer.merchantName,
+                                )
+                            }
+                            cancelReminder(answer.order.id)
+                            persist()
+                            loadListings(showLoading = false)
+                        }
+                        .onFailure { e -> _uiState.update { it.copy(errorMessage = e.userMessage()) } }
+                }
+            },
+            onError = { message -> _uiState.update { it.copy(errorMessage = message) } },
+        )
+    }
+
+    fun consumePickupConfirmed() {
+        _uiState.update { it.copy(pickupConfirmedAt = null) }
     }
 
     fun clearError() {

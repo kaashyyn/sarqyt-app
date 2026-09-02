@@ -11,6 +11,7 @@ import com.sarqyt.ui.SarqytRoot
 import com.sarqyt.platform.AndroidBiometricHost
 import com.sarqyt.platform.initLocationPermission
 import com.sarqyt.platform.initNotificationPermission
+import com.sarqyt.platform.initSarqytQrScanner
 
 /**
  * Хост общего UI. Вся логика и экраны живут в модуле :shared — здесь остаётся
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
         // поэтому она здесь, а не в момент, когда разрешение понадобится.
         initLocationPermission(this)
         initNotificationPermission(this)
+        initSarqytQrScanner(this)
         enableEdgeToEdge()
         setContent {
             SarqytRoot()

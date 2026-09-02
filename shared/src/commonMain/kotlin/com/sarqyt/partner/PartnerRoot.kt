@@ -1,6 +1,7 @@
 package com.sarqyt.partner
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
@@ -70,6 +71,7 @@ import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.Lang
 import com.sarqyt.ui.i18n.LocalLang
 import com.sarqyt.ui.screen.AuthScreen
+import com.sarqyt.ui.screen.formatTenge
 import com.sarqyt.ui.theme.DarkBorder
 import com.sarqyt.ui.theme.DarkCard
 import com.sarqyt.ui.theme.DarkBackground
@@ -118,6 +120,9 @@ import sarqyt.shared.generated.resources.sarqyt_logo_mark
 
 private const val CODE_LENGTH = 6
 
+/** Анкета заведения живёт на сайте: в приложении её дублировать незачем. */
+private const val PARTNER_SITE = "https://partner.sarqytapp.com"
+
 private fun partnerDemoState(): PartnerUiState {
     val merchant = MerchantDto(
         id = "demo-cafe",
@@ -157,7 +162,7 @@ private fun partnerDemoState(): PartnerUiState {
         dashboard = MerchantStateResponse(merchant, listings, orders),
         payouts = payouts,
         reviews = reviews,
-        hasSavedSession = true,
+        demo = true,
     )
 }
 
@@ -188,6 +193,18 @@ data class PartnerUiState(
     val pickupRevision: Int = 0,
     val notice: String = "",
     val hasSavedSession: Boolean = false,
+    /** Человек сам нажал «Войти» или упёрся в действие, которому нужен аккаунт. */
+    val loginOpen: Boolean = false,
+    /**
+     * Кабинет открыт без входа и показывает демонстрационное заведение.
+     *
+     * App Store Review Guideline 5.1.1(v): приложение должно открываться
+     * самим приложением, а не формой входа. Поэтому до аккаунта человек
+     * видит рабочий кабинет с примерными данными и может ходить по всем
+     * вкладкам; вход спрашивается на первом же действии, которое меняет
+     * что-то в настоящем заведении.
+     */
+    val demo: Boolean = false,
     val language: PartnerLanguage = runCatching { PartnerLanguage.valueOf(loadPartnerLanguage()) }.getOrDefault(PartnerLanguage.RU),
 )
 
@@ -197,22 +214,30 @@ class PartnerViewModel : ViewModel() {
         baseUrl = AppConfig.apiBaseUrl.ifBlank { "https://api.sarqytapp.com" },
         tokenProvider = { token },
     )
-    private val mutable = MutableStateFlow(PartnerUiState(hasSavedSession = !token.isNullOrBlank()))
+    private val mutable = MutableStateFlow(
+        if (token.isNullOrBlank()) partnerDemoState() else PartnerUiState(hasSavedSession = true),
+    )
     val state: StateFlow<PartnerUiState> = mutable.asStateFlow()
 
     init {
         if (!token.isNullOrBlank()) refresh()
     }
 
-    fun email(value: String) = mutable.update { it.copy(email = value, error = "") }
-    fun code(value: String) = mutable.update { it.copy(code = value.filter(Char::isDigit).take(CODE_LENGTH), error = "") }
+    fun openLogin() = mutable.update { it.copy(loginOpen = true, error = "") }
+
+    /** Закрыть вход и вернуться к рассказу о кабинете. */
+    fun closeLogin() = mutable.update { it.copy(loginOpen = false, codeRequested = false, code = "", devCode = "", error = "") }
+
+    /** Назад к полю почты: код от прежнего адреса уже не подойдёт. */
+    fun changeEmail() = mutable.update { it.copy(codeRequested = false, code = "", devCode = "", error = "") }
     fun language(value: PartnerLanguage) {
         savePartnerLanguage(value.name)
         mutable.update { it.copy(language = value) }
     }
 
-    fun requestCode() = run {
-        val email = state.value.email.trim()
+    fun requestCode(value: String) = run {
+        val email = value.trim()
+        mutable.update { it.copy(email = email) }
         if (!email.contains('@')) {
             mutable.update { it.copy(error = tr(it.language, "Введите рабочую почту партнёра", "Серіктестің жұмыс поштасын енгізіңіз", "Enter the partner work email")) }
             return@run
@@ -223,17 +248,16 @@ class PartnerViewModel : ViewModel() {
         }
     }
 
-    fun verify() = run {
-        val current = state.value
-        if (current.code.length != CODE_LENGTH) {
+    fun verify(email: String, code: String) = run {
+        if (code.length != CODE_LENGTH) {
             mutable.update { it.copy(error = tr(it.language, "Введите код из письма", "Хаттағы кодты енгізіңіз", "Enter the email code")) }
             return@run
         }
         launchRequest {
-            val auth = api.verifyPartner(current.email.trim(), current.code)
+            val auth = api.verifyPartner(email.trim(), code)
             token = auth.token
             PartnerTokenStore.save(auth.token)
-            mutable.update { it.copy(dashboard = api.partnerState(), hasSavedSession = true) }
+            mutable.update { it.copy(dashboard = api.partnerState(), hasSavedSession = true, loginOpen = false, demo = false) }
         }
     }
 
@@ -280,17 +304,18 @@ class PartnerViewModel : ViewModel() {
         mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Отмечено: гость не пришёл", "Белгіленді: қонақ келмеді", "Marked as no-show")) }
     }
 
-    fun loadPayouts() = launchRequest { mutable.update { it.copy(payouts = api.partnerPayouts()) } }
-    fun loadReviews() = launchRequest { mutable.update { it.copy(reviews = api.partnerReviews()) } }
+    fun loadPayouts() = launchRequest(demoOpensLogin = false) { mutable.update { it.copy(payouts = api.partnerPayouts()) } }
+    fun loadReviews() = launchRequest(demoOpensLogin = false) { mutable.update { it.copy(reviews = api.partnerReviews()) } }
     fun replyToReview(reviewId: String, text: String) = launchRequest {
         api.replyToReview(reviewId, text)
         mutable.update { it.copy(reviews = api.partnerReviews(), notice = tr(it.language, "Ответ опубликован", "Жауап жарияланды", "Reply published")) }
     }
-    fun loadContract() = launchRequest { mutable.update { it.copy(contract = api.partnerContract()) } }
+    fun loadContract() = launchRequest(demoOpensLogin = false) { mutable.update { it.copy(contract = api.partnerContract()) } }
     fun loadQr() = launchRequest { mutable.update { it.copy(pickupQr = api.partnerPickupQr()) } }
     fun dismissQr() = mutable.update { it.copy(pickupQr = null) }
 
     fun pickAndUploadPhoto(onUploaded: (String) -> Unit) {
+        if (state.value.demo) return openLogin()
         pickPhoto(onResult = { bytes, mime ->
             viewModelScope.launch {
                 mutable.update { it.copy(photoUploading = true, error = "") }
@@ -349,19 +374,42 @@ class PartnerViewModel : ViewModel() {
             runCatching { api.partnerLogout() }
             token = null
             PartnerTokenStore.clear()
-            mutable.value = PartnerUiState()
+            // Не пустой экран и не форма входа: человек остаётся в приложении,
+            // просто снова на демонстрационном заведении.
+            mutable.value = partnerDemoState().copy(language = state.value.language)
         }
     }
 
-    private fun launchRequest(block: suspend () -> Unit) {
+    /**
+     * @param demoOpensLogin действие затеял человек, и в демо ему нужен вход.
+     *   Экраны, которые подгружают себя сами при открытии вкладки, ставят
+     *   `false`: иначе переход на «Договор» открывал форму входа так, будто
+     *   её попросили, — человек её не звал.
+     */
+    private fun launchRequest(demoOpensLogin: Boolean = true, block: suspend () -> Unit) {
+        // Единственная точка, через которую кабинет ходит на сервер. Поэтому
+        // и проверка здесь одна: в демо запрос без токена всё равно вернёт 401.
+        if (state.value.demo) {
+            if (demoOpensLogin) openLogin()
+            return
+        }
         viewModelScope.launch {
             mutable.update { it.copy(loading = true, error = "") }
             runCatching { block() }
                 .onFailure { failure ->
                     if (failure is SarqytApiException && failure.code == ErrorCode.UNAUTHORIZED) {
+                        // Сессия протухла. Возвращаем демо-кабинет, а не пустой
+                        // экран «Возвращаем вас в кабинет»: без dashboard человек
+                        // оставался на нём навсегда, и выйти можно было только
+                        // кнопкой «Войти в другой аккаунт».
                         token = null
                         PartnerTokenStore.clear()
-                        mutable.update { it.copy(hasSavedSession = false) }
+                        val language = state.value.language
+                        mutable.value = partnerDemoState().copy(
+                            language = language,
+                            error = tr(language, "Сессия истекла — войдите снова", "Сессия аяқталды — қайта кіріңіз", "Session expired — please sign in again"),
+                        )
+                        return@onFailure
                     }
                     mutable.update { it.copy(error = failure.message ?: "Не удалось связаться с сервером") }
                 }
@@ -373,56 +421,50 @@ class PartnerViewModel : ViewModel() {
 @Composable
 fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerViewModel() }) {
     val state by vm.state.collectAsState()
-    val visibleState = if (demoPage >= 0) remember { partnerDemoState() } else state
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = ink(),
-            onPrimary = Color.White,
-            secondary = accent(),
-            onSecondary = ink(),
-            background = canvas(),
-            onBackground = ink(),
-            surface = Color.White,
-            onSurface = ink(),
-            surfaceVariant = wash(),
-            outline = line(),
-            error = Color(0xFFC84535),
-        ),
-        typography = Typography(
-            headlineLarge = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp),
-            titleLarge = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-.25).sp),
-            titleMedium = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            bodyLarge = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
-            bodyMedium = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-        ),
-        shapes = Shapes(
-            extraSmall = RoundedCornerShape(10.dp),
-            small = RoundedCornerShape(14.dp),
-            medium = RoundedCornerShape(18.dp),
-            large = RoundedCornerShape(24.dp),
-            extraLarge = RoundedCornerShape(30.dp),
-        ),
-    ) {
-        CompositionLocalProvider(LocalPartnerLanguage provides visibleState.language) {
+    // demoPage — режим съёмки картинок для магазинов: там полоса «демо»
+    // не нужна, снимки должны показывать обычный кабинет.
+    val visibleState = if (demoPage >= 0) remember { partnerDemoState().copy(demo = false) } else state
+    // Тема — общая с покупательским приложением: те же токены, те же
+    // скругления, та же тёмная тема. Свой MaterialTheme кабинета жил
+    // на собственной палитре, и два приложения выглядели как два сервиса.
+    SarqytTheme {
+        CompositionLocalProvider(
+            LocalPartnerLanguage provides visibleState.language,
+            // Общие экраны (вход, локап, фоны) читают язык покупательского
+            // приложения. Без этой строки кабинет на казахском открывал бы
+            // русский экран входа.
+            LocalLang provides visibleState.language.shared(),
+        ) {
             Surface(Modifier.fillMaxSize(), color = canvas()) {
-                when {
-                    visibleState.dashboard != null -> PartnerDashboard(visibleState, vm, demoPage.coerceIn(0, 6))
-                    visibleState.hasSavedSession -> PartnerSessionRestore(visibleState, vm)
-                    else -> PartnerLogin(visibleState, vm)
+                Box(Modifier.fillMaxSize()) {
+                    when {
+                        visibleState.dashboard != null -> PartnerDashboard(visibleState, vm, demoPage.coerceIn(0, 6))
+                        else -> PartnerSessionRestore(visibleState, vm)
+                    }
+                    // Вход приходит поверх работающего кабинета и уходит,
+                    // не выкидывая человека из приложения, — так же, как
+                    // AuthScreen ложится поверх витрины у покупателя.
+                    if (visibleState.loginOpen) PartnerLogin(visibleState, vm)
                 }
             }
         }
     }
 }
 
+private fun PartnerLanguage.shared(): Lang = when (this) {
+    PartnerLanguage.RU -> Lang.RU
+    PartnerLanguage.KZ -> Lang.KZ
+    PartnerLanguage.EN -> Lang.EN
+}
+
 @Composable
 private fun PartnerSessionRestore(state: PartnerUiState, vm: PartnerViewModel) {
     Column(
-        Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(28.dp),
+        Modifier.fillMaxSize().sarqytBackground().padding(WindowInsets.safeDrawing.asPaddingValues()).padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Surface(color = Color.White, shape = RoundedCornerShape(24.dp), shadowElevation = 3.dp) {
+        Surface(color = card(), shape = RoundedCornerShape(24.dp), shadowElevation = 3.dp) {
             PartnerLogo(Modifier.size(82.dp).padding(14.dp))
         }
         Spacer(Modifier.height(22.dp))
@@ -447,6 +489,7 @@ private fun PartnerSessionRestore(state: PartnerUiState, vm: PartnerViewModel) {
                 onClick = vm::refresh,
                 modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp).height(54.dp),
                 shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen, contentColor = Color.White),
             ) { Text(pt("Повторить", "Қайталау", "Try again"), fontWeight = FontWeight.Bold) }
         }
         TextButton(onClick = vm::logout) {
@@ -455,120 +498,54 @@ private fun PartnerSessionRestore(state: PartnerUiState, vm: PartnerViewModel) {
     }
 }
 
+/**
+ * Вход — тот же экран, что и у покупателя (`ui/screen/AuthScreen`),
+ * с заголовками кабинета. Своя форма входа здесь была нарисована заново
+ * и жила своей жизнью: другая типографика, другие поля, другая кнопка.
+ */
 @Composable
 private fun PartnerLogin(state: PartnerUiState, vm: PartnerViewModel) {
-    BoxWithConstraints(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues())) {
-        val tablet = maxWidth > 720.dp
-        if (tablet) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Column(
-                    Modifier.weight(.9f).fillMaxHeight().background(ink()).padding(56.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text("SARQYT", color = accent(), fontWeight = FontWeight.Black, fontSize = 17.sp)
-                    Spacer(Modifier.height(20.dp))
-                    Text(pt("Еда не должна\nпропадать", "Тағам ысырап\nболмауы тиіс", "Food should\nnot go to waste"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 40.sp, lineHeight = 46.sp)
-                    Spacer(Modifier.height(18.dp))
-                    Text(pt("Публикуйте боксы, принимайте заказы и выдавайте их гостям — всё в одном месте.", "Бокстарды жариялаңыз, тапсырыстарды қабылдап, қонақтарға беріңіз — бәрі бір жерде.", "Publish boxes, accept orders and hand them to guests — all in one place."), color = Color.White.copy(alpha = .72f), fontSize = 18.sp, lineHeight = 27.sp)
-                }
-                Box(Modifier.weight(1.1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    LoginCard(state, vm, Modifier.widthIn(max = 480.dp).padding(24.dp), showBranding = true)
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
-                Column(
-                    Modifier.fillMaxWidth().height(300.dp).background(ink()).padding(horizontal = 28.dp, vertical = 34.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Surface(color = Color.White, shape = RoundedCornerShape(22.dp)) {
-                        PartnerLogo(Modifier.size(72.dp).padding(9.dp))
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    Text("Sarqyt Partner", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 31.sp)
-                    Spacer(Modifier.height(7.dp))
-                    Text(pt("Управляйте заведением\nв одном приложении", "Мекемені бір қолданбада\nбасқарыңыз", "Manage your venue\nin one app"), color = Color.White.copy(alpha = .72f), fontSize = 17.sp, lineHeight = 23.sp)
-                }
-                LoginCard(
-                    state,
-                    vm,
-                    Modifier.fillMaxWidth().offset(y = (-42).dp).padding(horizontal = 18.dp),
-                    showBranding = false,
-                )
-            }
-        }
-    }
+    AuthScreen(
+        isLoading = state.loading,
+        codeSent = state.codeRequested,
+        devCode = state.devCode.ifBlank { null },
+        errorMessage = state.error.ifBlank { null },
+        onRequestCode = vm::requestCode,
+        onVerify = vm::verify,
+        onChangePhone = vm::changeEmail,
+        onDismiss = vm::closeLogin,
+        title = pt("Вход в кабинет", "Кабинетке кіру", "Dashboard sign in"),
+        subtitle = pt(
+            "Код придёт на рабочую почту заведения — пароль не нужен.",
+            "Код мекеменің жұмыс поштасына келеді — құпиясөз қажет емес.",
+            "The code goes to your venue work email — no password needed.",
+        ),
+        tagline = pt("Кабинет партнёра", "Серіктес кабинеті", "Partner dashboard"),
+        banner = { PartnerAuthBanner() },
+        dismissLabel = pt("Назад", "Артқа", "Back"),
+    )
 }
 
+/** Плашка в шапке входа: витринная «до −70%» — это про покупателя, не про заведение. */
 @Composable
-private fun LoginCard(state: PartnerUiState, vm: PartnerViewModel, modifier: Modifier, showBranding: Boolean) {
-    val codeFocus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(state.codeRequested) {
-        if (state.codeRequested) {
-            codeFocus.requestFocus()
-            keyboard?.show()
-        }
-    }
-    Card(modifier, shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Column(Modifier.padding(if (showBranding) 30.dp else 24.dp), horizontalAlignment = Alignment.Start) {
-            LanguagePicker(state.language, vm::language)
-            Spacer(Modifier.height(12.dp))
-            if (showBranding) {
-                PartnerLogo(Modifier.size(78.dp))
-                Spacer(Modifier.height(24.dp))
-                Text("Sarqyt Partner", color = ink(), fontWeight = FontWeight.Bold, fontSize = 30.sp)
-            } else {
-                Text(pt("Вход в кабинет", "Кабинетке кіру", "Dashboard sign in"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 25.sp)
-                Spacer(Modifier.height(4.dp))
-            }
-            Text(if (state.codeRequested) pt("Введите код, который мы отправили на почту", "Поштаға жіберілген кодты енгізіңіз", "Enter the code sent to your email") else pt("Войдите в кабинет своего заведения", "Мекеме кабинетіне кіріңіз", "Sign in to your venue dashboard"), color = inkSoft())
-            Spacer(Modifier.height(32.dp))
-            OutlinedTextField(
-                value = state.email,
-                onValueChange = vm::email,
-                label = { Text(pt("Рабочая почта", "Жұмыс поштасы", "Work email")) },
-                singleLine = true,
-                enabled = !state.codeRequested,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-            )
-            if (state.codeRequested) {
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = state.code,
-                    onValueChange = vm::code,
-                    label = { Text(pt("Код из письма", "Хаттағы код", "Email code")) },
-                    placeholder = { Text("•  •  •  •  •  •") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { vm.verify() }),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().focusRequester(codeFocus),
-                    shape = RoundedCornerShape(16.dp),
-                )
-                if (state.devCode.isNotBlank()) Text("Тестовый код: ${state.devCode}", color = inkSoft())
-            }
-            if (state.error.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(state.error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = if (state.codeRequested) vm::verify else vm::requestCode,
-                enabled = !state.loading && if (state.codeRequested) state.code.length == CODE_LENGTH else state.email.contains('@'),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ink(), contentColor = Color.White),
-            ) {
-                if (state.loading) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text(if (state.codeRequested) pt("Войти", "Кіру", "Sign in") else pt("Получить код", "Код алу", "Get code"), color = Color.White, fontWeight = FontWeight.Bold)
-            }
-            if (state.codeRequested && !state.loading) {
-                TextButton(onClick = { vm.requestCode() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text(pt("Отправить код ещё раз", "Кодты қайта жіберу", "Send code again"), color = ink())
-                }
-            }
-        }
+private fun PartnerAuthBanner() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(SqIcons.Storefront, contentDescription = null, tint = SarqytGreenLight, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            pt("Заказы и выдача заведения", "Мекеменің тапсырыстары мен беруі", "Your venue orders and handover"),
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -584,7 +561,7 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
         val desktop = maxWidth >= 720.dp
         if (desktop) {
             Row(Modifier.fillMaxSize()) {
-                Column(Modifier.width(238.dp).fillMaxHeight().background(ink()).statusBarsPadding().padding(20.dp)) {
+                Column(Modifier.width(238.dp).fillMaxHeight().sarqytBrandBackground().statusBarsPadding().padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(color = Color.White, shape = RoundedCornerShape(13.dp)) {
                             PartnerLogo(Modifier.size(42.dp).padding(5.dp))
@@ -616,19 +593,23 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
                     LanguagePicker(state.language, vm::language, dark = true)
                     TextButton(onClick = vm::logout, contentPadding = PaddingValues(0.dp)) { Text(pt("Выйти", "Шығу", "Sign out"), color = Color.White.copy(alpha = .8f)) }
                 }
-                Column(Modifier.weight(1f).fillMaxHeight()) {
+                Column(Modifier.weight(1f).fillMaxHeight().sarqytBackground()) {
                     DashboardHeader(tabs[tab], state)
+                    if (state.demo) DemoStrip(vm)
                     DashboardContent(tab, data, state, vm, Modifier.fillMaxSize())
                 }
             }
         } else {
             Scaffold(
-                containerColor = canvas(),
+                // Орнамент рисуется под всем экраном (как на витрине),
+                // поэтому Scaffold своей заливки не кладёт.
+                containerColor = Color.Transparent,
+                modifier = Modifier.sarqytBackground(),
                 topBar = { MobileHeader(data, state, vm) },
                 bottomBar = {
                     val mobileTabs = listOf(tabs[0], tabs[1], tabs[2], tabs[3], pt("Ещё", "Тағы", "More"))
                     val mobileIcons = listOf(icons[0], icons[1], icons[2], icons[3], SqIcons.Person)
-                    NavigationBar(containerColor = Color.White, tonalElevation = 3.dp) {
+                    NavigationBar(containerColor = card(), tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding()) {
                         mobileTabs.forEachIndexed { index, title ->
                             val selectedMobileTab = if (tab >= 4) 4 else tab
                             NavigationBarItem(
@@ -636,14 +617,17 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
                                 onClick = { tab = if (index == 4) 7 else index },
                                 icon = { Icon(mobileIcons[index], null, modifier = Modifier.size(22.dp)) },
                                 label = { Text(title, fontSize = 10.sp, maxLines = 1, fontWeight = if (selectedMobileTab == index) FontWeight.Bold else FontWeight.Medium) },
-                                colors = NavigationBarItemDefaults.colors(selectedIconColor = ink(), selectedTextColor = ink(), unselectedIconColor = inkSoft(), unselectedTextColor = inkSoft(), indicatorColor = wash()),
+                                colors = NavigationBarItemDefaults.colors(selectedIconColor = accent(), selectedTextColor = accent(), unselectedIconColor = inkSoft(), unselectedTextColor = inkSoft(), indicatorColor = wash()),
                             )
                         }
                     }
                 }
             ) { padding ->
-                if (tab <= 6) DashboardContent(tab, data, state, vm, Modifier.padding(padding).fillMaxSize())
-                else MoreScreen(data, state, vm, Modifier.padding(padding).fillMaxSize(), onOpen = { tab = it })
+                Column(Modifier.padding(padding).fillMaxSize()) {
+                    if (state.demo) DemoStrip(vm)
+                    if (tab <= 6) DashboardContent(tab, data, state, vm, Modifier.fillMaxSize())
+                    else MoreScreen(data, state, vm, Modifier.fillMaxSize(), onOpen = { tab = it })
+                }
             }
         }
     }
@@ -651,18 +635,77 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
 
 @Composable
 private fun MobileHeader(data: MerchantStateResponse, state: PartnerUiState, vm: PartnerViewModel) {
-    Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(ink(), Color(0xFF0A5845)))).statusBarsPadding().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Surface(color = Color.White, shape = RoundedCornerShape(12.dp)) {
-            PartnerLogo(Modifier.size(40.dp).padding(5.dp))
+    // Шапка повторяет витрину: приподнятая светлая подложка и тот же локап,
+    // что в покупательском приложении и на сайте. Свой зелёный градиент
+    // кабинета делал из одного продукта два разных.
+    Surface(color = card(), shadowElevation = 0.dp) {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                SarqytWordmark(fontSize = 22, subtitle = false)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    data.merchant.name,
+                    color = inkSoft(),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                onClick = { vm.language(PartnerLanguage.entries[(state.language.ordinal + 1) % PartnerLanguage.entries.size]) },
+                color = wash(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    state.language.name,
+                    Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                    color = accent(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Честная подпись под демонстрационными данными.
+ *
+ * Кабинет до входа показывает примерное заведение — и человек должен
+ * понимать, что цифры не его. Здесь же и вход: он нужен ровно тогда,
+ * когда захочется что-то сделать по-настоящему.
+ */
+@Composable
+private fun DemoStrip(vm: PartnerViewModel) {
+    Row(
+        Modifier.fillMaxWidth().background(wash()).padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                pt("Демонстрационное заведение", "Көрсетілім мекемесі", "Demo venue"),
+                color = ink(),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                pt("Так выглядит кабинет. Войдите, чтобы вести своё.", "Кабинет осылай көрінеді. Өзіңіздікін жүргізу үшін кіріңіз.", "This is how the dashboard looks. Sign in to run your own."),
+                color = inkSoft(),
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(data.merchant.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(data.merchant.address, color = Color.White.copy(alpha = .68f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Surface(onClick = { vm.language(PartnerLanguage.entries[(state.language.ordinal + 1) % PartnerLanguage.entries.size]) }, color = Color.White.copy(alpha = .12f), shape = RoundedCornerShape(10.dp)) {
-            Text(state.language.name, Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
+        Button(
+            onClick = vm::openLogin,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen, contentColor = Color.White),
+        ) { Text(pt("Войти", "Кіру", "Sign in"), fontWeight = FontWeight.Bold, fontSize = 14.sp) }
     }
 }
 
@@ -677,7 +720,7 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
         item {
             Card(
                 Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = ink()),
+                colors = CardDefaults.cardColors(containerColor = SarqytGreenDarker),
                 shape = RoundedCornerShape(24.dp),
             ) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -698,11 +741,24 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
                 Text(pt("Обновить данные", "Деректерді жаңарту", "Refresh data"))
             }
         }
-        item {
-            TextButton(onClick = vm::logout, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                Icon(SqIcons.Logout, null, tint = danger(), modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(pt("Выйти из кабинета", "Кабинеттен шығу", "Sign out"), color = danger(), fontWeight = FontWeight.SemiBold)
+        if (state.demo) {
+            // Заведения, которого ещё нет в Sarqyt, тут и заявка: до анкеты
+            // на сайте из приложения иначе не дойти.
+            item {
+                MoreRow(
+                    SqIcons.Storefront,
+                    pt("Стать партнёром", "Серіктес болу", "Become a partner"),
+                    pt("Оставьте заявку — ответим в течение дня", "Өтінім қалдырыңыз — күн ішінде жауап береміз", "Leave a request — we reply within a day"),
+                    onClick = { openUrl(PARTNER_SITE) },
+                )
+            }
+        } else {
+            item {
+                TextButton(onClick = vm::logout, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Icon(SqIcons.Logout, null, tint = danger(), modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(pt("Выйти из кабинета", "Кабинеттен шығу", "Sign out"), color = danger(), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -710,10 +766,10 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
 
 @Composable
 private fun MoreRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = Color.White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
+    Surface(onClick = onClick, color = card(), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
         Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(wash()), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = ink(), modifier = Modifier.size(22.dp))
+                Icon(icon, null, tint = accent(), modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -730,8 +786,8 @@ private fun LanguagePicker(language: PartnerLanguage, onChange: (PartnerLanguage
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         PartnerLanguage.entries.forEach { value ->
             val active = value == language
-            Surface(onClick = { onChange(value) }, color = if (active) accent() else if (dark) Color.White.copy(alpha = .1f) else canvas(), shape = RoundedCornerShape(9.dp)) {
-                Text(value.name, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), color = if (active || dark) Color.White else ink(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Surface(onClick = { onChange(value) }, color = if (active) accent() else if (dark) Color.White.copy(alpha = .1f) else wash(), shape = RoundedCornerShape(9.dp)) {
+                Text(value.name, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), color = if (active || dark) Color.White else inkSoft(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -748,7 +804,7 @@ private fun PartnerLogo(modifier: Modifier = Modifier) {
 
 @Composable
 private fun DashboardHeader(title: String, state: PartnerUiState) {
-    Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 32.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(card()).padding(horizontal = 32.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, color = ink(), fontWeight = FontWeight.Bold, fontSize = 23.sp); Text(pt("Кабинет партнёра", "Серіктес кабинеті", "Partner dashboard"), color = inkSoft(), fontSize = 12.sp) }
         if (state.loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = accent())
     }
@@ -757,6 +813,9 @@ private fun DashboardHeader(title: String, state: PartnerUiState) {
 
 @Composable
 private fun DashboardContent(tab: Int, data: MerchantStateResponse, state: PartnerUiState, vm: PartnerViewModel, modifier: Modifier) {
+    // QR заведения показывается поверх любой вкладки: за ним приходят
+    // и с «Сегодня», и из заказа, который прямо сейчас выдают.
+    state.pickupQr?.let { qr -> PickupQrDialog(qr.url, vm::dismissQr) }
     BoxWithConstraints(modifier) {
         val contentWidth = if (maxWidth > 1000.dp) 920.dp else maxWidth
         val contentModifier = Modifier.width(contentWidth).align(Alignment.TopCenter)
@@ -770,11 +829,43 @@ private fun DashboardContent(tab: Int, data: MerchantStateResponse, state: Partn
             else -> ProfileScreen(state, contentModifier, vm)
         }
         if (state.error.isNotBlank()) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = Color(0xFFFFE8E5), shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.error, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = Color(0xFF8B2920)) }
+            Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.error, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer) }
         } else if (state.notice.isNotBlank()) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = ink(), shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.notice, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = Color.White) }
+            Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = SarqytGreenDarker, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.notice, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = Color.White) }
         }
     }
+}
+
+/** QR заведения: гость наводит камеру и закрывает заказ сам. */
+@Composable
+private fun PickupQrDialog(url: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(pt("QR для гостей", "Қонақтарға арналған QR", "Guest QR"), color = ink(), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Белая подложка обязательна: на тёмной теме QR на
+                // фоне карточки не считывается ни одной камерой.
+                Box(
+                    Modifier.size(260.dp).background(Color.White, RoundedCornerShape(20.dp)).padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    QrCodeImage(payload = url, modifier = Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    pt(
+                        "Гость сканирует код камерой телефона и подтверждает получение заказа.",
+                        "Қонақ кодты телефон камерасымен сканерлеп, тапсырысты алғанын растайды.",
+                        "The guest scans the code and confirms collection.",
+                    ),
+                    color = inkSoft(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        },
+        confirmButton = { Button(onClick = onDismiss) { Text(pt("Готово", "Дайын", "Done")) } },
+    )
 }
 
 @Composable
@@ -784,25 +875,6 @@ private fun Today(data: MerchantStateResponse, modifier: Modifier, vm: PartnerVi
     var pickupCode by remember { mutableStateOf("") }
     val state by vm.state.collectAsState()
     LaunchedEffect(state.pickupRevision) { if (state.pickupRevision > 0) pickupCode = "" }
-    state.pickupQr?.let { qr ->
-        AlertDialog(
-            onDismissRequest = vm::dismissQr,
-            title = { Text(pt("QR для гостей", "Қонақтарға арналған QR", "Guest QR"), color = ink(), fontWeight = FontWeight.Bold) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier.size(260.dp).background(Color.White, RoundedCornerShape(20.dp)).padding(16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        QrCodeImage(payload = qr.url, modifier = Modifier.fillMaxSize())
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(pt("Гость сканирует код камерой телефона и подтверждает получение заказа.", "Қонақ кодты телефон камерасымен сканерлеп, тапсырысты алғанын растайды.", "The guest scans the code and confirms collection."), color = inkSoft(), textAlign = TextAlign.Center)
-                }
-            },
-            confirmButton = { Button(onClick = vm::dismissQr) { Text(pt("Готово", "Дайын", "Done")) } },
-        )
-    }
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
         item { Text(pt("Сегодня", "Бүгін", "Today"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 28.sp) }
         item {
@@ -813,7 +885,7 @@ private fun Today(data: MerchantStateResponse, modifier: Modifier, vm: PartnerVi
         }
         item { SectionTitle(pt("Выдача заказа", "Тапсырысты беру", "Order pickup"), pt("Введите код с экрана гостя", "Қонақ экранындағы кодты енгізіңіз", "Enter the code shown to the guest")) }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, line())) {
+            Card(colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, line())) {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(18.dp)) {
                     if (maxWidth < 340.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -841,19 +913,53 @@ private fun Today(data: MerchantStateResponse, modifier: Modifier, vm: PartnerVi
 }
 
 @Composable private fun Metric(title: String, value: String, suffix: String, modifier: Modifier) {
-    Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-        Column(Modifier.padding(18.dp)) {
+    Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+        // Минимальная высота выравнивает пару карточек в ряду: заголовок
+        // в одну строку рядом с заголовком в две иначе даёт разные карточки.
+        Column(Modifier.padding(18.dp).defaultMinSize(minHeight = 112.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(accent()))
                 Spacer(Modifier.width(8.dp))
-                Text(title, color = inkSoft(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(title, color = inkSoft(), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(8.dp))
-            Text(value, color = ink(), fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold)
+            // Сумма не переносится: «148 500 ₸», разорванное на «14850»
+            // и «0 ₸», читается как другое число. Раз ширину карточки
+            // менять нельзя, уменьшаем кегль под длину значения.
+            val valueSize = when {
+                value.length <= 6 -> 32.sp
+                value.length <= 9 -> 25.sp
+                else -> 20.sp
+            }
+            Text(
+                value,
+                color = ink(),
+                fontSize = valueSize,
+                lineHeight = valueSize * 1.12f,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+            )
             Text(suffix, color = inkSoft(), fontSize = 12.sp)
         }
     }
 }
+
+/**
+ * Дата в приложении — привычные 02.09.2026, а на сервере — ISO.
+ *
+ * Партнёр набирает дату руками, и «2026-09-02» он читает как чужой
+ * формат: в Казахстане пишут день, месяц, год. Перевод держим в одном
+ * месте, чтобы форма и запрос не разошлись.
+ */
+private fun String.isoDateToHuman(): String =
+    split("-").let { if (it.size == 3) "${it[2]}.${it[1]}.${it[0]}" else this }
+
+private fun String.humanDateToIso(): String =
+    split(".").let { if (it.size == 3) "${it[2]}-${it[1]}-${it[0]}" else this }
+
+private val HUMAN_DATE = Regex("""\d{2}\.\d{2}\.\d{4}""")
 
 @Composable
 private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerViewModel, loading: Boolean) {
@@ -866,7 +972,7 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
     var bags by remember { mutableStateOf("4") }
     var from by remember { mutableStateOf("21:00") }
     var to by remember { mutableStateOf("22:30") }
-    var date by remember { mutableStateOf(partnerToday()) }
+    var date by remember { mutableStateOf(partnerToday().isoDateToHuman()) }
     var itemKind by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Listing?>(null) }
     var pendingWithdraw by remember { mutableStateOf<Listing?>(null) }
@@ -890,25 +996,33 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
         item { SectionTitle(pt("Боксы", "Бокстар", "Boxes"), pt("Выставьте то, что иначе уйдёт в мусор к концу смены", "Ауысым соңында ысырап болатын тағамды жариялаңыз", "Publish food that would otherwise go to waste")) }
         item {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(pt("Выставить позицию", "Позицияны жариялау", "Publish an item"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Row { FilterChip(!itemKind, { itemKind = false }, { Text(pt("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box")) }); Spacer(Modifier.width(8.dp)); FilterChip(itemKind, { itemKind = true }, { Text(pt("Конкретная позиция", "Нақты позиция", "Specific item")) }) }
+                    // Цвета чипа заданы явно: у Material по умолчанию выбранный
+                    // чип сиреневый (secondaryContainer), и на зелёном экране
+                    // он выглядел деталью из чужого приложения.
+                    Row {
+                        KindChip(!itemKind, pt("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box")) { itemKind = false }
+                        Spacer(Modifier.width(8.dp))
+                        KindChip(itemKind, pt("Конкретная позиция", "Нақты позиция", "Specific item")) { itemKind = true }
+                    }
                     if (itemKind) PartnerField(title, { title = it }, pt("Название позиции", "Позиция атауы", "Item name"))
                     PartnerField(description, { description = it }, pt("Состав (необязательно)", "Құрамы (міндетті емес)", "Contents (optional)"))
-                    PartnerField(photoUrl, { photoUrl = it }, pt("Ссылка на фото (необязательно)", "Фото сілтемесі (міндетті емес)", "Photo URL (optional)"), keyboard = KeyboardType.Uri)
+                    // Фото обязательно: карточка без него уходит на витрину
+                    // с фотографией заведения, и гость видит вывеску вместо
+                    // еды — по такой карточке не покупают.
+                    PartnerField(photoUrl, { photoUrl = it }, pt("Ссылка на фото", "Фото сілтемесі", "Photo URL"), keyboard = KeyboardType.Uri)
                     OutlinedButton(onClick = { vm.pickAndUploadPhoto { photoUrl = it } }, enabled = !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
                         Text(if (state.photoUploading) pt("Загружаем фото…", "Фото жүктелуде…", "Uploading photo…") else if (photoUrl.isBlank()) pt("Выбрать фото", "Фото таңдау", "Choose photo") else pt("Заменить фото", "Фотоны ауыстыру", "Replace photo"))
                     }
-                    Text(pt("Быстрая цена", "Жылдам баға", "Quick price"), color = inkSoft(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) { listOf("700", "850", "1200", "1500").forEach { value -> SuggestionChip(onClick = { price = value }, label = { Text("$value ₸") }, colors = SuggestionChipDefaults.suggestionChipColors(containerColor = if (price == value) wash() else Color.White)) } }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PartnerField(price, { price = it.filter(Char::isDigit) }, pt("Цена, ₸", "Бағасы, ₸", "Price, ₸"), Modifier.weight(1f), KeyboardType.Number)
                         PartnerField(oldPrice, { oldPrice = it.filter(Char::isDigit) }, pt("Обычная цена", "Қалыпты баға", "Regular price"), Modifier.weight(1f), KeyboardType.Number)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PartnerField(bags, { bags = it.filter(Char::isDigit) }, pt("Порций", "Порция", "Servings"), Modifier.weight(1f), KeyboardType.Number)
-                        PartnerField(date, { date = it }, pt("Дата YYYY-MM-DD", "Күні YYYY-MM-DD", "Date YYYY-MM-DD"), Modifier.weight(2f))
+                        PartnerField(date, { input -> date = input.filter { it.isDigit() || it == '.' }.take(10) }, pt("Дата дд.мм.гггг", "Күні кк.аа.жжжж", "Date dd.mm.yyyy"), Modifier.weight(2f), KeyboardType.Number)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PartnerField(from, { from = it }, "С", Modifier.weight(1f))
@@ -918,13 +1032,23 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
                     val priceValue = price.toIntOrNull() ?: 0
                     val oldPriceValue = oldPrice.toIntOrNull() ?: 0
                     val bagsValue = bags.toIntOrNull() ?: 0
-                    val dateOk = Regex("\\d{4}-\\d{2}-\\d{2}").matches(date)
+                    val dateOk = HUMAN_DATE.matches(date)
                     val timeOk = Regex("(?:[01]\\d|2[0-3]):[0-5]\\d").matches(from) && Regex("(?:[01]\\d|2[0-3]):[0-5]\\d").matches(to) && from < to
-                    val formOk = priceValue > 0 && oldPriceValue >= priceValue && bagsValue > 0 && dateOk && timeOk && (!itemKind || title.isNotBlank())
+                    val photoOk = photoUrl.isNotBlank()
+                    val formOk = priceValue > 0 && oldPriceValue >= priceValue && bagsValue > 0 && dateOk && timeOk && photoOk && (!itemKind || title.isNotBlank())
                     Text("Вам придёт ${price.ifBlank { "0" }} ₸ с позиции, $amount ₸ если разберут всё.", color = inkSoft(), fontSize = 13.sp)
-                    if (!formOk) Text("Проверьте цену, обычную цену, количество, дату и окно выдачи.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    if (!photoOk) Text(
+                        pt("Добавьте фото — без него позицию опубликовать нельзя.", "Фото қосыңыз — онсыз позицияны жариялау мүмкін емес.", "Add a photo — an item cannot be published without one."),
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                    )
+                    if (!formOk && photoOk) Text(
+                        pt("Проверьте цену, обычную цену, количество, дату и окно выдачи.", "Бағаны, қалыпты бағаны, санын, күні мен беру уақытын тексеріңіз.", "Check the price, regular price, count, date and pickup window."),
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                    )
                     Button(
-                        onClick = { vm.publishListing(title, description, photoUrl, priceValue, oldPriceValue, bagsValue, date, from, to, if (itemKind) ListingKind.ITEM else ListingKind.SURPRISE_BOX) },
+                        onClick = { vm.publishListing(title, description, photoUrl, priceValue, oldPriceValue, bagsValue, date.humanDateToIso(), from, to, if (itemKind) ListingKind.ITEM else ListingKind.SURPRISE_BOX) },
                         enabled = !loading && formOk,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(pt("Опубликовать", "Жариялау", "Publish")) }
@@ -934,7 +1058,7 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
         item { SectionTitle(pt("Опубликованные", "Жарияланған", "Published"), pt("Гости видят их в приложении прямо сейчас", "Қонақтар оларды қазір қолданбада көреді", "Guests can see them in the app now")) }
         if (listings.isEmpty()) item { EmptyCard(pt("Сейчас нет опубликованных боксов", "Қазір жарияланған бокстар жоқ", "No published boxes")) }
         items(listings, key = { it.id }) { listing ->
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                 Column(Modifier.padding(18.dp)) {
                     Text(listing.title.ifBlank { listing.description.ifBlank { "Сюрприз-бокс" } }, color = ink(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text("${listing.price} ₸  •  ${listing.pickupTime}", color = inkSoft())
@@ -949,6 +1073,28 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
             }
         }
     }
+}
+
+@Composable
+private fun KindChip(selected: Boolean, label: String, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+        shape = RoundedCornerShape(12.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = card(),
+            labelColor = inkSoft(),
+            selectedContainerColor = wash(),
+            selectedLabelColor = accent(),
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = line(),
+            selectedBorderColor = accent(),
+        ),
+    )
 }
 
 @Composable
@@ -975,7 +1121,7 @@ private fun EditListingDialog(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (listing.kind == ListingKind.ITEM) PartnerField(title, { title = it }, "Название")
                 PartnerField(description, { description = it }, "Состав")
-                PartnerField(photoUrl, { photoUrl = it }, "Ссылка на фото", keyboard = KeyboardType.Uri)
+                PartnerField(photoUrl, { photoUrl = it }, pt("Ссылка на фото", "Фото сілтемесі", "Photo URL"), keyboard = KeyboardType.Uri)
                 OutlinedButton(onClick = { vm.pickAndUploadPhoto { photoUrl = it } }, enabled = !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
                     Text(if (state.photoUploading) "Загружаем фото…" else "Выбрать другое фото")
                 }
@@ -993,7 +1139,7 @@ private fun EditListingDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(title, description, photoUrl, price.toIntOrNull() ?: 0, oldPrice.toIntOrNull() ?: 0, bags.toIntOrNull() ?: 0, from, to) },
-                enabled = (price.toIntOrNull() ?: 0) > 0 && (oldPrice.toIntOrNull() ?: 0) >= (price.toIntOrNull() ?: 0) && (bags.toIntOrNull() ?: 0) > 0 && from < to,
+                enabled = (price.toIntOrNull() ?: 0) > 0 && (oldPrice.toIntOrNull() ?: 0) >= (price.toIntOrNull() ?: 0) && (bags.toIntOrNull() ?: 0) > 0 && from < to && photoUrl.isNotBlank(),
             ) { Text(pt("Сохранить", "Сақтау", "Save")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(pt("Отмена", "Болдырмау", "Cancel")) } },
@@ -1021,7 +1167,7 @@ private fun OrderCard(order: MerchantOrderDto, vm: PartnerViewModel) {
             dismissButton = { TextButton(onClick = { confirmNoShow = false }) { Text(pt("Отмена", "Болдырмау", "Cancel")) } },
         )
     }
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, line())) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line())) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -1032,7 +1178,18 @@ private fun OrderCard(order: MerchantOrderDto, vm: PartnerViewModel) {
                 Text("${order.pricePaid} ₸", color = ink(), fontWeight = FontWeight.Bold)
             }
             if (order.status == OrderStatus.ACTIVE) {
-                TextButton(onClick = { confirmNoShow = true }, modifier = Modifier.align(Alignment.End)) { Text(pt("Не забрали", "Алып кетпеді", "No-show")) }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Выдать заказ можно двумя путями, и оба должны быть
+                    // под рукой там, где заказ и лежит: назвать код гостя
+                    // или дать ему отсканировать QR заведения.
+                    OutlinedButton(onClick = vm::loadQr, modifier = Modifier.weight(1f)) {
+                        Icon(SqIcons.QrCode2, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(pt("Показать QR", "QR көрсету", "Show QR"), maxLines = 1)
+                    }
+                    TextButton(onClick = { confirmNoShow = true }) { Text(pt("Не забрали", "Алып кетпеді", "No-show"), maxLines = 1) }
+                }
             }
         }
     }
@@ -1113,7 +1270,7 @@ private fun ReviewsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
 @Composable
 private fun PartnerReviewCard(review: Review, onReply: (String, String) -> Unit) {
     var reply by remember(review.id, review.merchantReply) { mutableStateOf(review.merchantReply) }
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(review.authorName, color = ink(), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -1172,17 +1329,96 @@ private fun PayoutsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
         if (p == null) item { EmptyCard(pt("Загружаем выплаты…", "Төлемдер жүктелуде…", "Loading payouts…")) } else {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Metric(pt("Ближайший перевод", "Келесі аударым", "Next transfer"), "${p.pending} ₸", pt("к выплате", "төленеді", "due"), Modifier.weight(1f))
-                    Metric(pt("Перечислено", "Аударылды", "Transferred"), "${p.paid} ₸", pt("за всё время", "барлық уақытта", "all time"), Modifier.weight(1f))
+                    Metric(pt("Ближайший перевод", "Келесі аударым", "Next transfer"), "${p.pending.formatTenge()} ₸", pt("к выплате", "төленеді", "due"), Modifier.weight(1f))
+                    Metric(pt("Перечислено", "Аударылды", "Transferred"), "${p.paid.formatTenge()} ₸", pt("за всё время", "барлық уақытта", "all time"), Modifier.weight(1f))
                 }
             }
-            item { Text("Оплачено покупателями: ${p.gross} ₸\nЦена за сервис: −${p.commission} ₸\nЗакрытых боксов: ${p.closedOrders}", color = ink(), lineHeight = 24.sp) }
+            // Сервисный сбор покупатель платит сверх цены бокса, и «−21 400 ₸»
+            // читалось как удержание из денег заведения. Заведению уходит
+            // полная цена боксов, поэтому так и написано.
+            item { PayoutBreakdown(p) }
             item { SectionTitle(pt("Переводы", "Аударымдар", "Transfers"), pt("Сверяйте с банковской выпиской", "Банк көшірмесімен салыстырыңыз", "Reconcile with your bank statement")) }
             if (p.payouts.isEmpty()) item { EmptyCard(pt("Переводов ещё не было", "Аударымдар әлі болған жоқ", "No transfers yet")) }
             items(p.payouts, key = { it.id }) { payout ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) { Row(Modifier.fillMaxWidth().padding(18.dp)) { Column(Modifier.weight(1f)) { Text(payout.paidAt, color = inkSoft()); Text("${payout.orders} заказов") }; Text("${payout.amount} ₸", color = ink(), fontWeight = FontWeight.Bold) } }
+                Card(colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
+                    Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(payout.paidAt, color = ink(), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                pt("Заказов: ${payout.orders}", "Тапсырыс: ${payout.orders}", "Orders: ${payout.orders}"),
+                                color = inkSoft(),
+                                fontSize = 13.sp,
+                            )
+                            if (payout.destination.isNotBlank()) {
+                                Text(payout.destination, color = inkSoft(), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text("${payout.amount.formatTenge()} ₸", color = ink(), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
+    }
+}
+
+/**
+ * Из чего складывается перевод.
+ *
+ * Сервисный сбор Sarqyt покупатель платит сверх цены бокса, поэтому
+ * он не вычитается из денег заведения: заведению уходит полная цена.
+ * Прежняя строка «Цена за сервис: −21 400 ₸» читалась ровно наоборот.
+ */
+@Composable
+private fun PayoutBreakdown(p: PayoutsResponse) {
+    Card(colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, line())) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PayoutLine(
+                pt("Ваша выручка за боксы", "Бокстар бойынша түсім", "Your revenue for boxes"),
+                "${p.net.formatTenge()} ₸",
+                strong = true,
+            )
+            PayoutLine(pt("Закрытых боксов", "Жабылған бокстар", "Closed boxes"), p.closedOrders.toString())
+            HorizontalDivider(color = line())
+            PayoutLine(pt("Покупатели заплатили всего", "Сатып алушылар барлығы төледі", "Guests paid in total"), "${p.gross.formatTenge()} ₸")
+            PayoutLine(
+                pt("Из них сервисный сбор Sarqyt", "Оның ішінде Sarqyt қызмет ақысы", "Of which Sarqyt service fee"),
+                "${p.commission.formatTenge()} ₸",
+            )
+            Text(
+                pt(
+                    "Сервисный сбор платит покупатель сверх цены бокса — из вашей выручки он не удерживается.",
+                    "Қызмет ақысын сатып алушы бокс бағасының үстіне төлейді — сіздің түсіміңізден ұсталмайды.",
+                    "The service fee is paid by the guest on top of the box price — it is not deducted from your revenue.",
+                ),
+                color = inkSoft(),
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PayoutLine(title: String, value: String, strong: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            color = if (strong) ink() else inkSoft(),
+            fontSize = if (strong) 15.sp else 14.sp,
+            fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+            lineHeight = 19.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            value,
+            color = ink(),
+            fontSize = if (strong) 17.sp else 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -1193,7 +1429,7 @@ private fun ContractScreen(state: PartnerUiState, modifier: Modifier, vm: Partne
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 36.dp)) {
         item { SectionTitle(pt("Договор", "Шарт", "Contract"), pt("Юридическое основание работы с Sarqyt", "Sarqyt-пен жұмыс істеудің құқықтық негізі", "Legal basis for working with Sarqyt")) }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(20.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(22.dp)) {
                     if (contract == null) {
                         Text(pt("Договор ещё не сформирован", "Шарт әлі жасалмаған", "Contract has not been generated"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 19.sp)
@@ -1237,7 +1473,7 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 36.dp)) {
         item { SectionTitle(pt("Профиль", "Профиль", "Profile"), pt("Так заведение выглядит для покупателя и получает выплаты", "Мекеме сатып алушыға осылай көрінеді және төлем алады", "How guests see the venue and where payouts are sent")) }
         item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, line())) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, line())) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(pt("Заведение", "Мекеме", "Venue"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 19.sp)
                     PartnerField(name, { name = it }, pt("Название", "Атауы", "Name"))
@@ -1268,7 +1504,7 @@ private fun PartnerField(value: String, onValueChange: (String) -> Unit, label: 
 }
 
 @Composable private fun EmptyCard(text: String) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
         Text(text, Modifier.fillMaxWidth().padding(32.dp), color = inkSoft(), textAlign = TextAlign.Center)
     }
 }

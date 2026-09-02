@@ -28,7 +28,10 @@ import okio.Path.Companion.toPath
 
 actual fun openUrl(url: String) {
     val nsUrl = NSURL.URLWithString(url) ?: return
-    UIApplication.sharedApplication.openURL(nsUrl)
+    // openURL(url:) без options устарел с iOS 10 и на свежих системах
+    // молча ничего не делает: нажатие на ссылку выглядело как мёртвая
+    // кнопка. Современный вызов — с options и completionHandler.
+    UIApplication.sharedApplication.openURL(nsUrl, options = mapOf<Any?, Any>(), completionHandler = null)
 }
 
 actual fun openMap(lat: Double, lng: Double, label: String) {
@@ -42,7 +45,7 @@ actual fun openMap(lat: Double, lng: Double, label: String) {
     val dgis = NSURL.URLWithString("dgis://2gis.ru/geo/$lng,$lat")
     val app = UIApplication.sharedApplication
     if (dgis != null && app.canOpenURL(dgis)) {
-        app.openURL(dgis)
+        app.openURL(dgis, options = mapOf<Any?, Any>(), completionHandler = null)
         return
     }
     // Apple Maps есть на каждом iPhone, и ссылка maps.apple.com

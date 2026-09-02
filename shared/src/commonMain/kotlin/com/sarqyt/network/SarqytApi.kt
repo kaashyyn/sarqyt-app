@@ -3,6 +3,8 @@ package com.sarqyt.network
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
 import com.sarqyt.api.AttachReferralRequest
+import com.sarqyt.api.PickupByQrRequest
+import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.AttachReferralResponse
 import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CreateOrderRequest
@@ -382,6 +384,18 @@ class SarqytApi(
     suspend fun myReviews(): List<Review> {
         val r = client.get(url(Api.Reviews.MINE)) { auth() }
         return checked(r).body<ReviewsResponse>().reviews
+    }
+
+    /**
+     * Гость отсканировал QR заведения — сервер закрывает заказ сам.
+     *
+     * Второй путь выдачи: заведение вводит код с экрана гостя, гость
+     * сканирует код заведения. Второй нужен, когда за прилавком очередь
+     * и телефон сотрудника занят.
+     */
+    suspend fun pickupByQr(token: String): PickupByQrResponse {
+        val r = client.post(url(Api.Orders.PICKUP_QR)) { jsonBody(PickupByQrRequest(token)) }
+        return checked(r).body()
     }
 
     suspend fun createReview(orderId: String, rating: Int, text: String, imageUrl: String = ""): Review {
