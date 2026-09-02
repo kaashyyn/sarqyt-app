@@ -73,13 +73,29 @@ class RateLimiter(
  * `$remote_addr` на `$proxy_add_x_forwarded_for` — правка, которую делают
  * «чтобы видеть реальные IP за Cloudflare», — мгновенно делала и лимиты,
  * и баны обходимыми одним заголовком.
+ *
+ * Цепочку читаем справа налево, а не берём первый элемент. Слева в ней
+ * лежит то, что мог прислать сам клиент, справа — то, что дописали наши
+ * прокси; настоящий адрес — крайний справа из тех, что нашим прокси не
+ * принадлежат. При первом элементе достаточно было одного
+ * `proxy_add_x_forwarded_for` где-нибудь по пути (а в
+ * `webApp/nginx.conf` он и стоит), чтобы присланное клиентом значение
+ * стало ответом этой функции.
  */
-fun ApplicationCall.clientIp(): String {
-    val direct = request.origin.remoteHost
+fun ApplicationCall.clientIp(): String =
+    clientIpFrom(request.origin.remoteHost, request.header("X-Forwarded-For"))
+
+/** Та же логика без вызова — чтобы её можно было проверить тестом. */
+internal fun clientIpFrom(direct: String, forwarded: String?): String {
     if (!isTrustedProxy(direct)) return direct
-    return request.header("X-Forwarded-For")
-        ?.split(',')?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
-        ?: direct
+    val chain = forwarded
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotBlank() }
+        .orEmpty()
+    // Ни одного чужого адреса в цепочке — так бывает в разработке и при
+    // запросе изнутри сети; тогда честнее прямой адрес, чем чужой хоп.
+    return chain.lastOrNull { !isTrustedProxy(it) } ?: direct
 }
 
 /**

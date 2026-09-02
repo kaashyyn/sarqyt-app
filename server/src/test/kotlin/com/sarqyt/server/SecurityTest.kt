@@ -6,6 +6,7 @@ import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.security.constantTimeEquals
+import com.sarqyt.server.security.clientIpFrom
 import com.sarqyt.server.security.isTrustedProxy
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.numericCode
@@ -283,6 +284,50 @@ class SecurityTest {
         assertFalse(isTrustedProxy("203.0.113.7"), "публичный адрес — не наш прокси")
         assertFalse(isTrustedProxy("172.32.0.1"), "172.32 вне диапазона 172.16/12")
         assertFalse(isTrustedProxy("8.8.8.8"))
+    }
+
+    @Test
+    fun `в цепочке X-Forwarded-For берём крайний справа чужой адрес`() {
+        // Прокси дописывают справа, а всё, что слева, мог прислать сам
+        // клиент. Пока брали первый элемент, `proxy_add_x_forwarded_for`
+        // где-нибудь по пути (а в webApp/nginx.conf он стоит) означал,
+        // что присланное клиентом значение и есть ответ функции.
+        assertEquals(
+            "203.0.113.7",
+            clientIpFrom("127.0.0.1", "203.0.113.7"),
+            "хостовый nginx перезаписывает заголовок — адрес один",
+        )
+        assertEquals(
+            "203.0.113.7",
+            clientIpFrom("172.18.0.4", "203.0.113.7, 172.18.0.1"),
+            "витрина дописала свой хоп справа",
+        )
+        assertEquals(
+            "203.0.113.7",
+            clientIpFrom("172.18.0.4", "1.2.3.4, 203.0.113.7"),
+            "присланное клиентом значение слева не должно побеждать",
+        )
+        assertEquals(
+            "203.0.113.7",
+            clientIpFrom("172.18.0.4", "1.2.3.4, 10.0.0.1, 203.0.113.7, 172.18.0.1"),
+            "чужой приватный адрес в подделке тоже не считается хопом",
+        )
+
+        assertEquals(
+            "203.0.113.7",
+            clientIpFrom("203.0.113.7", "1.2.3.4"),
+            "от постороннего адреса заголовок игнорируется целиком",
+        )
+        assertEquals(
+            "172.18.0.4",
+            clientIpFrom("172.18.0.4", null),
+            "заголовка нет — остаётся прямой адрес",
+        )
+        assertEquals(
+            "172.18.0.4",
+            clientIpFrom("172.18.0.4", "10.0.0.1, 172.18.0.1"),
+            "вся цепочка своя — честнее прямой адрес",
+        )
     }
 
     // ── Подпись вебхука ──────────────────────────────────────
