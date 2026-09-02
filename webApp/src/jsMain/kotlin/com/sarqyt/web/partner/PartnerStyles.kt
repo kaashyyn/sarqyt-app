@@ -468,6 +468,45 @@ object PS : StyleSheet() {
 
     val accent by style { property("color", Tok.accent); property("font-weight", "800") }
 
+    // ── Отзывы о заведении ───────────────────────────────────
+
+    val reviewCard by style {
+        property("margin-top", "12px")
+    }
+
+    val reviewHead by style {
+        property("display", "flex")
+        property("align-items", "center")
+        property("gap", "12px")
+    }
+
+    val reviewAuthor by style {
+        property("font-weight", "800")
+        property("font-size", "15px")
+    }
+
+    /** Звёзды крупнее текста: оценку читают первой, до самого отзыва. */
+    val reviewStars by style {
+        property("margin-left", "auto")
+        property("color", Tok.accent)
+        property("font-size", "15px")
+        property("letter-spacing", "1px")
+        property("white-space", "nowrap")
+    }
+
+    val reviewText by style {
+        property("margin", "10px 0 0")
+        property("font-size", "14px")
+        property("line-height", "1.65")
+        property("color", Tok.textMuted)
+    }
+
+    val reviewMeta by style {
+        property("margin", "8px 0 0")
+        property("font-size", "12px")
+        property("color", Tok.textDim)
+    }
+
     val emptyState by style {
         property("padding", "44px 20px")
         property("text-align", "center")

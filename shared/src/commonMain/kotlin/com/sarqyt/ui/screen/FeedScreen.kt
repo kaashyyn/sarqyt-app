@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,6 +33,7 @@ import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
+import com.sarqyt.platform.GeoPoint
 import kotlin.math.*
 
 /**
@@ -51,14 +53,47 @@ import kotlin.math.*
 fun FeedScreen(
     listings: List<Listing>,
     selectedCategory: Category,
+    /**
+     * Запрос из панели поиска в шапке. Пока он не пуст, витрина уступает
+     * место выдаче: hero, подборки и эко-вклад к запросу отношения не
+     * имеют, и человек, который ищет конкретное кафе, пролистывал бы их
+     * каждый раз заново. Ровно так же ведёт себя сайт.
+     */
+    query: String,
     isLoading: Boolean,
-    origin: City,
+    origin: GeoPoint,
+    /** Точка взята с устройства, а не из центра города. */
+    hasLocation: Boolean,
+    locating: Boolean,
+    favourites: Set<String>,
+    favouritesOnly: Boolean,
     savedMoney: Int,
     savedCo2: Float,
     onCategorySelect: (Category) -> Unit,
     onListingClick: (Listing) -> Unit,
-    onRetry: () -> Unit
+    onToggleFavourite: (Listing) -> Unit,
+    onToggleFavouritesOnly: () -> Unit,
+    onUseLocation: () -> Unit,
+    onAddToCart: (Listing) -> Unit,
+    onMapClick: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    if (query.isNotBlank()) {
+        SearchResults(
+            listings = listings,
+            query = query,
+            isLoading = isLoading,
+            origin = origin,
+            favourites = favourites,
+            onListingClick = onListingClick,
+            onToggleFavourite = onToggleFavourite,
+            onAddToCart = onAddToCart,
+            modifier = modifier,
+        )
+        return
+    }
+
     val isDark = LocalDarkTheme.current
     // Список категорий неизменен: собирать его заново на каждой перерисовке
     // ленты незачем.
@@ -67,30 +102,28 @@ fun FeedScreen(
     // свечение и орнамент. Сплошной прямоугольник закрывал его целиком,
     // и витрина оставалась плоской, хотя фон под ней рисовался.
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 100.dp)
     ) {
-        // В мобильной витрине сначала выбор еды, затем личная статистика:
-        // пользователь сразу понимает, что доступно рядом, и только потом
-        // видит свой накопленный вклад.
+        // Компактный визуальный вход в витрину. Фото берём из первого живого
+        // предложения, поэтому главный экран не обещает еду, которой сегодня
+        // нет, и не требует отдельного рекламного баннера на сервере.
+        item(key = "hero", contentType = "hero") {
+            FeedHero(
+                listing = listings.firstOrNull(),
+                onClick = { listings.firstOrNull()?.let(onListingClick) },
+            )
+        }
+
+        // После hero — быстрый фильтр, затем личная статистика.
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text(
-                    text = t("Что спасаем сегодня?", "Бүгін нені құтқарамыз?", "What are we saving today?"),
+                    text = t("Выбрать категорию", "Санатты таңдау", "Choose a category"),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
+                    fontSize = 16.sp,
                     color = if (isDark) DarkText else SlateText,
                     modifier = Modifier.padding(bottom = 12.dp)
-                )
-                Text(
-                    text = t(
-                        "Сюрприз-боксы из заведений рядом — со скидкой до 70%",
-                        "Маңайдағы мекемелердің сюрприз-бокстары — 70%-ға дейін жеңілдікпен",
-                        "Surprise boxes from venues nearby — up to 70% off",
-                    ),
-                    fontSize = 13.sp,
-                    color = if (isDark) DarkTextMuted else SlateTextMuted,
-                    modifier = Modifier.padding(bottom = 18.dp)
                 )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -107,6 +140,38 @@ fun FeedScreen(
             }
         }
 
+        // Два быстрых переключателя витрины: откуда считать расстояние
+        // и показывать ли только свои заведения. Отдельной строкой, а не
+        // в заголовке «Рядом с вами»: там уже живёт ссылка на карту, и
+        // третья кнопка в одну строку на телефон не помещается.
+        item(key = "feed_chips", contentType = "chips") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FeedChip(
+                    icon = SqIcons.MyLocation,
+                    label = when {
+                        locating -> t("Ищем вас…", "Сізді іздеп жатырмыз…", "Locating…")
+                        hasLocation -> t("Рядом со мной", "Маған жақын", "Near me")
+                        else -> t("Показать рядом", "Жақынды көрсету", "Show near me")
+                    },
+                    selected = hasLocation,
+                    enabled = !locating,
+                    onClick = onUseLocation,
+                )
+                FeedChip(
+                    icon = if (favouritesOnly) SqIcons.Favorite else SqIcons.FavoriteBorder,
+                    label = t("Избранное", "Таңдаулы", "Favourites"),
+                    selected = favouritesOnly,
+                    enabled = true,
+                    onClick = onToggleFavouritesOnly,
+                )
+            }
+        }
+
         item {
             EcoStatsCard(
                 savedMoney = savedMoney,
@@ -118,6 +183,36 @@ fun FeedScreen(
         // первое, что человек читает о Сарқыте, и внизу витрины, за
         // десятком карточек, до неё доходили единицы.
         item(key = "news", contentType = "news") { NewsFeed() }
+
+        item(key = "nearby_header", contentType = "section_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, top = 22.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    SqIcons.LocationOn,
+                    contentDescription = null,
+                    tint = if (isDark) DarkText else SlateText,
+                    modifier = Modifier.size(24.dp),
+                )
+                Text(
+                    text = t("Рядом с вами", "Сізге жақын", "Near you"),
+                    color = if (isDark) DarkText else SlateText,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(start = 6.dp).weight(1f),
+                )
+                TextButton(onClick = onMapClick) {
+                    Text(
+                        text = t("На карте →", "Картада →", "Map →"),
+                        color = sarqytAccent(),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
 
         // Content
         if (isLoading) {
@@ -131,12 +226,21 @@ fun FeedScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = t(
-                            "В этой категории пока ничего нет.",
-                            "Бұл санатта әзірге ештеңе жоқ.",
-                            "Nothing in this category yet.",
-                        ),
-                        color = if (isDark) DarkTextMuted else SlateTextMuted
+                        text = if (favouritesOnly) {
+                            t(
+                                "У избранных заведений сейчас нет боксов.",
+                                "Таңдаулы мекемелерде әзірге бокс жоқ.",
+                                "Your favourite venues have nothing right now.",
+                            )
+                        } else {
+                            t(
+                                "В этой категории пока ничего нет.",
+                                "Бұл санатта әзірге ештеңе жоқ.",
+                                "Nothing in this category yet.",
+                            )
+                        },
+                        color = if (isDark) DarkTextMuted else SlateTextMuted,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
             }
@@ -145,10 +249,238 @@ fun FeedScreen(
                 ListingCard(
                     listing = listing,
                     origin = origin,
-                    onClick = { onListingClick(listing) }
+                    isFavourite = listing.venueKey in favourites,
+                    onClick = { onListingClick(listing) },
+                    onToggleFavourite = { onToggleFavourite(listing) },
+                    onAddToCart = { onAddToCart(listing) },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ListingBadge(text: String, color: Color = SarqytGreenBright) {
+    Text(
+        text = text,
+        color = Color(0xFF071A13),
+        fontSize = 9.sp,
+        fontWeight = FontWeight.ExtraBold,
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(color).padding(horizontal = 7.dp, vertical = 4.dp),
+        maxLines = 1,
+    )
+}
+
+/** Переключатель над лентой: иконка и подпись в таблетке. */
+@Composable
+private fun FeedChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val isDark = LocalDarkTheme.current
+    val accent = sarqytAccent()
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) accent.copy(alpha = 0.16f) else if (isDark) DarkCard else SlateCard)
+            .border(1.dp, if (selected) accent else accent.copy(alpha = 0.22f), shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (selected) accent else if (isDark) DarkTextMuted else SlateTextMuted,
+            modifier = Modifier.size(17.dp),
+        )
+        Text(
+            label,
+            color = if (selected) accent else if (isDark) DarkText else SlateText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Выдача поиска: только карточки и строка о том, сколько нашлось.
+ *
+ * Фильтрует и сортирует не экран, а модель ([SarqytUiState.visibleListings]) —
+ * то же правило совпадения, что и на сайте.
+ */
+@Composable
+private fun SearchResults(
+    listings: List<Listing>,
+    query: String,
+    isLoading: Boolean,
+    origin: GeoPoint,
+    favourites: Set<String>,
+    onListingClick: (Listing) -> Unit,
+    onToggleFavourite: (Listing) -> Unit,
+    onAddToCart: (Listing) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LocalDarkTheme.current
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
+    ) {
+        item(key = "search_header", contentType = "section_header") {
+            Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)) {
+                Text(
+                    text = t("Поиск: «$query»", "Іздеу: «$query»", "Search: “$query”"),
+                    color = if (isDark) DarkText else SlateText,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (!isLoading) {
+                    Text(
+                        text = t(
+                            "Нашлось ${listings.size}",
+                            "${listings.size} табылды",
+                            "${listings.size} found",
+                        ),
+                        color = if (isDark) DarkTextMuted else SlateTextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        }
+
+        if (isLoading) {
+            items(3) { SkeletonCard() }
+        } else if (listings.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        SqIcons.Search,
+                        contentDescription = null,
+                        tint = if (isDark) DarkTextLight else SlateTextLight,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(
+                        text = t(
+                            "По запросу ничего не нашлось",
+                            "Сұрау бойынша ештеңе табылмады",
+                            "Nothing matched your search",
+                        ),
+                        color = if (isDark) DarkText else SlateText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(top = 14.dp),
+                    )
+                    Text(
+                        text = t(
+                            "Попробуйте название заведения, блюдо или улицу — или смените город в профиле.",
+                            "Мекеменің атын, тағамды немесе көшені жазып көріңіз — не профильде қаланы ауыстырыңыз.",
+                            "Try a venue name, a dish or a street — or change the city in your profile.",
+                        ),
+                        color = if (isDark) DarkTextMuted else SlateTextMuted,
+                        fontSize = 13.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        } else {
+            items(listings, key = { it.id }, contentType = { "listing" }) { listing ->
+                ListingCard(
+                    listing = listing,
+                    origin = origin,
+                    isFavourite = listing.venueKey in favourites,
+                    onClick = { onListingClick(listing) },
+                    onToggleFavourite = { onToggleFavourite(listing) },
+                    onAddToCart = { onAddToCart(listing) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedHero(listing: Listing?, onClick: () -> Unit) {
+    val isDark = LocalDarkTheme.current
+    val shape = RoundedCornerShape(28.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(224.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .clip(shape)
+            .background(if (isDark) DarkCard else SlateCard)
+            .border(1.dp, sarqytAccent().copy(alpha = 0.35f), shape)
+            .clickable(enabled = listing != null, onClick = onClick),
+    ) {
+        if (!listing?.imageUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = listing.imageUrl,
+                contentDescription = listing?.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // Слева почти непрозрачно для текста, справа фото остаётся живым.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0f to Color(0xF2071A13),
+                        0.58f to Color(0xB5071A13),
+                        1f to Color(0x26071A13),
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(22.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(SqIcons.Eco, contentDescription = null, tint = SarqytGreenBright, modifier = Modifier.size(24.dp))
+            Text(
+                t("Спасите\nвкусное сегодня", "Дәмдіні бүгін\nқұтқарыңыз", "Save something\ndelicious today"),
+                color = Color(0xFFF8F2E5),
+                fontSize = 36.sp,
+                lineHeight = 36.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-1.2).sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                HeroChip(SqIcons.Payments, t("До −60%", "−60%-ға дейін", "Up to −60%"), coral = true)
+                HeroChip(SqIcons.LocationOn, t("Рядом", "Жақын", "Nearby"))
+                HeroChip(SqIcons.Schedule, t("Сегодня", "Бүгін", "Today"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroChip(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, coral: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xD9142A21))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = if (coral) Color(0xFFFF7257) else Color.White, modifier = Modifier.size(15.dp))
+        Text(text, color = if (coral) Color(0xFFFF7257) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 
@@ -342,147 +674,221 @@ private fun categoryColors(category: Category, isDark: Boolean): Pair<Color, Col
 
 
 @Composable
-private fun ListingCard(listing: Listing, origin: City, onClick: () -> Unit) {
+private fun ListingCard(
+    listing: Listing,
+    origin: GeoPoint,
+    isFavourite: Boolean,
+    onClick: () -> Unit,
+    onToggleFavourite: () -> Unit,
+    onAddToCart: () -> Unit,
+) {
     // Расстояние считается один раз на карточку, а не на каждую перерисовку:
     // в ленте это тригонометрия и форматирование строки на каждый бокс.
-    val distance = remember(listing.id, listing.lat, listing.lng, origin.id) {
+    val distance = remember(listing.id, listing.lat, listing.lng, origin) {
         haversine(origin.lat, origin.lng, listing.lat, listing.lng)
     }
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
-    val iconBg = if (isDark) DarkSurfaceAlt else SlateBackground
-    Card(
+    val page = if (isDark) DarkBackground else SlateBackground
+    val coral = Color(0xFFF56B4F)
+    val ticketShape = RoundedCornerShape(26.dp)
+    BoxWithConstraints(
         modifier = Modifier
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            .height(238.dp)
     ) {
-        Column {
-            // Image with gradient overlay
-            Box(modifier = Modifier.fillMaxWidth().height(160.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(ticketShape)
+                .background(surface)
+                .border(1.dp, sarqytAccent().copy(alpha = 0.3f), ticketShape),
+        ) {
+            Box(modifier = Modifier.fillMaxHeight().weight(0.42f).clickable(onClick = onClick)) {
                 AsyncImage(
                     model = listing.imageUrl,
                     contentDescription = listing.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (listing.isNewPartner) ListingBadge(t("Новый", "Жаңа", "New"))
+                    if (listing.isPopular) ListingBadge(t("Популярно", "Танымал", "Popular"))
+                    if (listing.isRunningLow) ListingBadge(t("Мало", "Аз", "Low"), Color(0xFFFF7257))
+                }
+                // Сердечко на фото, а не под ним: единственное место в
+                // карточке, где есть свободный угол, — и оно же там, где
+                // его ищут глазами по привычке из других приложений.
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)),
-                                startY = 0.3f * 160.dp.value
-                            )
-                        )
-                )
-                // Category badge (top-left)
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0B1F18).copy(alpha = 0.62f))
+                        .clickable(onClick = onToggleFavourite),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (isFavourite) SqIcons.Favorite else SqIcons.FavoriteBorder,
+                        contentDescription = if (isFavourite) {
+                            t("Убрать из избранного", "Таңдаулыдан алу", "Remove from favourites")
+                        } else {
+                            t("В избранное", "Таңдаулыға", "Add to favourites")
+                        },
+                        tint = if (isFavourite) Color(0xFFFF7257) else Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
-                    text = listing.category.displayName.uppercase(),
+                    text = t(
+                        "Осталось ${listing.bagsLeft}",
+                        "${listing.bagsLeft} қалды",
+                        "${listing.bagsLeft} left",
+                    ),
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(12.dp)
+                        .padding(10.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White.copy(alpha = 0.2f))
-                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    letterSpacing = 1.sp
+                        .background(Color(0xFF1E5B43).copy(alpha = 0.92f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                 )
-                // Bags left badge (top-right)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .weight(0.58f)
+                    .padding(start = 14.dp, top = 14.dp, end = 12.dp, bottom = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = t("БИЛЕТ НА СПАСЕНИЕ", "ҚҰТҚАРУ БИЛЕТІ", "RESCUE TICKET"),
+                        color = muted,
+                        fontSize = 8.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "№ ${listing.id.toString().padStart(4, '0').takeLast(4)}",
+                        color = sarqytAccent(),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
+                        textAlign = TextAlign.End,
+                    )
+                }
+
                 Text(
-                    text = t(
-                        "Осталось: ${listing.bagsLeft}",
-                        "Қалды: ${listing.bagsLeft}",
-                        "Left: ${listing.bagsLeft}",
-                    ),
-                    color = Color.White,
-                    fontSize = 10.sp,
+                    text = if (listing.kind == ListingKind.ITEM) listing.name else listing.headline,
+                    color = if (isDark) DarkText else SlateText,
+                    fontSize = 18.sp,
+                    lineHeight = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFFEF4444))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 8.dp),
                 )
-                // Name + distance (bottom)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
+                Text(
+                    text = listing.category.displayName,
+                    color = sarqytAccent(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                Row(
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
                     Text(
-                        text = listing.headline,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
+                        text = "${listing.price.formatTenge()} ₸",
+                        color = if (isDark) DarkText else SlateText,
                         fontSize = 22.sp,
-                        lineHeight = 24.sp
+                        fontWeight = FontWeight.ExtraBold,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(SqIcons.LocationOn, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
-                        Text(
-                            // У позиции крупно стоит её название, поэтому
-                            // заведение уходит сюда: без него непонятно, куда идти.
-                            text = if (listing.kind == ListingKind.ITEM) {
-                                "${listing.name} · $distance км"
-                            } else {
-                                "$distance км от вас"
-                            },
-                            color = Color.White.copy(alpha = 0.8f),
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-            // Bottom info row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(surface)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.size(32.dp).clip(CircleShape).background(iconBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(SqIcons.AccessTime, contentDescription = null, tint = muted, modifier = Modifier.size(16.dp))
-                    }
-                    Text(listing.pickupTime, color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = "${listing.oldPrice.formatTenge()} ₸",
                         color = subtle,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        textDecoration = TextDecoration.LineThrough
+                        textDecoration = TextDecoration.LineThrough,
+                        modifier = Modifier.padding(start = 8.dp, bottom = 3.dp),
                     )
-                    Text(
-                        text = "${listing.price.formatTenge()} ₸",
-                        color = sarqytAccent(),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                }
+
+                Text(
+                    text = "◷ ${listing.pickupTime}   ⊙ $distance км",
+                    color = muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+
+                Spacer(Modifier.weight(1f))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = onClick,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(15.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = coral),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text(
+                            t("Забрать сегодня", "Бүгін алып кету", "Pick up today"),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    // Прямо из ленты: собрать три бокса по дороге домой
+                    // не должно стоить трёх открытий карточки.
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(sarqytAccent().copy(alpha = 0.16f))
+                            .border(1.dp, sarqytAccent().copy(alpha = 0.5f), RoundedCornerShape(15.dp))
+                            .clickable(enabled = !listing.soldOut, onClick = onAddToCart),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            SqIcons.ShoppingCart,
+                            contentDescription = t("В корзину", "Себетке", "Add to cart"),
+                            tint = sarqytAccent(),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
         }
+
+        // Два выреза превращают обычную карточку в узнаваемый билет.
+        val seamX = maxWidth * 0.42f - 10.dp
+        Box(
+            Modifier.offset(x = seamX, y = (-10).dp).size(20.dp).background(page, CircleShape),
+        )
+        Box(
+            Modifier.align(Alignment.BottomStart).offset(x = seamX, y = 10.dp)
+                .size(20.dp).background(page, CircleShape),
+        )
     }
 }
 

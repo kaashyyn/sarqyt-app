@@ -59,6 +59,8 @@ class AdminPaths(slug: String) {
     val users: String = "$root/users"
     val merchants: String = "$root/merchants"
     val listings: String = "$root/listings"
+    val reviews: String = "$root/reviews"
+    fun reviewVisibility(id: String) = "$reviews/$id/visibility"
     /** Заявки заведений на подключение: их рассматривает человек. */
     val applications: String = "$root/applications"
     /**
@@ -82,6 +84,8 @@ class AdminPaths(slug: String) {
 
     /** Адрес заявки → точка на карте: координаты руками больше не ищут. */
     val geocode: String = "$root/geocode"
+
+
 
     fun confirmPayment(id: String) = "$payments/$id/confirm"
     fun cancelPayment(id: String) = "$payments/$id/cancel"
@@ -126,6 +130,12 @@ data class AdminLoginRequest(val password: String)
 
 @Serializable
 data class AdminAuthResponse(val token: String)
+
+@Serializable
+data class ReviewVisibilityRequest(val hidden: Boolean)
+
+@Serializable
+data class AdminReviewsResponse(val reviews: List<com.sarqyt.model.Review>)
 
 // ── Обзор ────────────────────────────────────────────────────
 

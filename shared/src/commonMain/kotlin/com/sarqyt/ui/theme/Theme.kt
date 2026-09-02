@@ -31,7 +31,8 @@ val SarqytGreenBright = Color(0xFF34D399) // green400
  *  со своим цветом — подгонять его под UI значит рисовать не тот знак. */
 val SarqytBrandMark = Color(0xFF5F9774)
 
-val KaspiYellow = Color(0xFFF1C40F)
+/** Красный цвет платёжной кнопки Kaspi; не смешиваем его с акцентами Sarqyt. */
+val KaspiRed = Color(0xFFF14635)
 
 // Светлая тема (html[data-theme='light'])
 val SlateBackground = Color(0xFFF6F9F7)

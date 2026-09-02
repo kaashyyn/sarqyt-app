@@ -13,10 +13,13 @@ import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PayoutAccountDto
+
 import com.sarqyt.api.PendingPaymentDto
+
 import com.sarqyt.web.tenge
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.model.Review
 import com.sarqyt.web.i18n.apiErrorText
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
@@ -53,6 +56,8 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var merchants by mutableStateOf<List<AdminMerchantDto>>(emptyList())
         private set
+    var reviews by mutableStateOf<List<Review>>(emptyList())
+        private set
 
     /**
      * Покупатели. Отдельно от [overview]: там два числа для сводки,
@@ -75,6 +80,7 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
         private set
+
 
     /**
      * Кому и сколько мы должны прямо сейчас. Отдельно от [payments]:
@@ -157,6 +163,7 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         security = null
         orders = emptyList()
         merchants = emptyList()
+        reviews = emptyList()
         payments = emptyList()
         applications = emptyList()
     }
@@ -315,6 +322,20 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         loadOrders()
     }
 
+    fun loadReviews() = scope.launch {
+        runCatching { api.adminReviews() }
+            .onSuccess { reviews = it.reviews }
+            .onFailure { failed(it) }
+    }
+
+    fun setReviewHidden(review: Review, hidden: Boolean) = act(
+        if (hidden) t("Отзыв скрыт", "Пікір жасырылды", "Review hidden")
+        else t("Отзыв опубликован", "Пікір жарияланды", "Review published"),
+    ) {
+        api.adminSetReviewHidden(review.id, hidden)
+        loadReviews()
+    }
+
     // ── Действия ─────────────────────────────────────────────
 
     fun cancelOrder(id: String) = act(
@@ -399,6 +420,9 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 .onFailure { codeToast = false; toast = it.userMessage() }
         }
     }
+
+
+
 
     // ── Заявки ───────────────────────────────────────────────
 

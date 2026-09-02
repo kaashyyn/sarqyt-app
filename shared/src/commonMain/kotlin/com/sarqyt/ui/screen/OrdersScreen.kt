@@ -36,17 +36,35 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.model.Review
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrdersScreen(
     orders: List<Order>,
     onCancelOrder: (String) -> Unit = {},
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    ticketToOpen: String? = null,
+    onTicketOpened: () -> Unit = {},
+    /**
+     * Приложение открыто без входа. Вкладка при этом открывается как обычно
+     * и объясняет, что здесь появится, — вход предлагается кнопкой, а не
+     * выталкиванием с вкладки: заказы у гостя не спрятаны, их просто ещё нет.
+     */
+    isGuest: Boolean = false,
+    onSignIn: () -> Unit = {},
+    /**
+     * Свои отзывы по номеру заказа. Приходят с сервера: отзыв могли
+     * написать с другого устройства, и «Оценить» на нём — обещание,
+     * которое сервер не выполнит.
+     */
+    reviewsByOrder: Map<String, Review> = emptyMap(),
+    onReview: (Order) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     // Статус меняет заведение при выдаче, поэтому список подтягиваем
-    // при каждом открытии вкладки.
-    LaunchedEffect(Unit) { onRefresh() }
+    // при каждом открытии вкладки. Гостю обновлять нечего.
+    LaunchedEffect(isGuest) { if (!isGuest) onRefresh() }
 
     val isDark = LocalDarkTheme.current
     val onBg = if (isDark) DarkText else SlateText
@@ -54,6 +72,17 @@ fun OrdersScreen(
     val subtle = if (isDark) DarkTextLight else SlateTextLight
 
     var ticketOrderId by remember { mutableStateOf<String?>(null) }
+
+    // После подтверждения оплаты открываем именно созданный билет. Если
+    // список ещё перечитывается с сервера, ждём появления заказа вместо
+    // того, чтобы погасить событие слишком рано.
+    LaunchedEffect(ticketToOpen, orders) {
+        val id = ticketToOpen ?: return@LaunchedEffect
+        if (orders.any { it.id == id }) {
+            ticketOrderId = id
+            onTicketOpened()
+        }
+    }
 
     // Билет всегда показывает актуальный статус заказа из state
     val currentTicket = ticketOrderId?.let { id -> orders.find { it.id == id } }
@@ -64,6 +93,7 @@ fun OrdersScreen(
     // Без своей заливки: под вкладкой лежит общий фон приложения.
     Column(
         modifier = Modifier
+            .then(modifier)
             .fillMaxSize()
             .padding(horizontal = 20.dp)
     ) {
@@ -75,7 +105,56 @@ fun OrdersScreen(
             modifier = Modifier.padding(top = 16.dp, bottom = 20.dp)
         )
 
-        if (orders.isEmpty()) {
+        if (isGuest) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(bottom = 80.dp),
+                ) {
+                    Icon(
+                        SqIcons.ConfirmationNumber,
+                        contentDescription = null,
+                        tint = subtle,
+                        modifier = Modifier.size(64.dp),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        t("Здесь будут ваши билеты", "Мұнда билеттеріңіз болады", "Your tickets will be here"),
+                        color = onBg,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        t(
+                            "Заказы и коды выдачи привязаны к аккаунту. Витрину и карту можно смотреть и без него.",
+                            "Тапсырыстар мен беру кодтары аккаунтқа байланысты. Витрина мен картаны онсыз да қарауға болады.",
+                            "Orders and pickup codes belong to your account. The storefront and map stay open without one.",
+                        ),
+                        color = muted,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 320.dp),
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    Button(
+                        onClick = onSignIn,
+                        colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().height(52.dp),
+                    ) {
+                        Text(
+                            t("Войти", "Кіру", "Sign in"),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+            }
+        } else if (orders.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
@@ -108,7 +187,13 @@ fun OrdersScreen(
                         )
                     }
                     items(pastOrders, key = { it.id }) { order ->
-                        OrderCard(order, isDark, onOpenTicket = { ticketOrderId = order.id })
+                        OrderCard(
+                            order,
+                            isDark,
+                            onOpenTicket = { ticketOrderId = order.id },
+                            myReview = reviewsByOrder[order.id],
+                            onReview = { onReview(order) },
+                        )
                     }
                 }
             }
@@ -128,7 +213,14 @@ fun OrdersScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
+private fun OrderCard(
+    order: Order,
+    isDark: Boolean,
+    onOpenTicket: () -> Unit,
+    /** Свой отзыв за этот заказ, если он уже написан. */
+    myReview: Review? = null,
+    onReview: () -> Unit = {},
+) {
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -272,6 +364,60 @@ private fun OrderCard(order: Order, isDark: Boolean, onOpenTicket: () -> Unit) {
                         },
                         color = muted, fontSize = 12.sp, fontWeight = FontWeight.Medium
                     )
+                }
+
+                // Оценить можно то, что заведение закрыло: выданный бокс
+                // и несостоявшуюся выдачу. Отменённый заказ — событие,
+                // которого не было, оценивать в нём нечего.
+                val reviewable = order.status == OrderStatus.PICKED_UP || order.status == OrderStatus.NO_SHOW
+                if (reviewable && myReview != null) {
+                    // Свою оценку показываем на месте кнопки: иначе
+                    // человек не знает, дошла ли она, и ставит ещё раз.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            t("Ваша оценка", "Сіздің бағаңыз", "Your rating"),
+                            color = subtle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        StarRow(myReview.rating, size = 14.dp, inactiveColor = subtle)
+                    }
+                } else if (reviewable) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isDark) SarqytGreenDarker.copy(alpha = 0.4f) else SarqytGreenExtraLight)
+                            .clickable(onClick = onReview)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            SqIcons.StarBorder,
+                            contentDescription = null,
+                            tint = sarqytAccent(),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            t("Оценить заведение", "Орынды бағалау", "Rate this place"),
+                            color = sarqytAccent(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            SqIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = sarqytAccent(),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
         }

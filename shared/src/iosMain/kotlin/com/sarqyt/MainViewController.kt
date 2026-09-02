@@ -3,6 +3,7 @@ package com.sarqyt
 import androidx.compose.ui.window.ComposeUIViewController
 import com.sarqyt.ui.AppConfig
 import com.sarqyt.ui.SarqytRoot
+
 import platform.Foundation.NSBundle
 import platform.UIKit.UIViewController
 
@@ -21,4 +22,12 @@ fun MainViewController(): UIViewController {
         NSBundle.mainBundle.objectForInfoDictionaryKey("KaspiPayUrl") as? String ?: ""
 
     return ComposeUIViewController { SarqytRoot() }
+}
+
+/** Отдельная точка входа для приложения Sarqyt Partner. */
+fun PartnerMainViewController(demoPage: Int = -1): UIViewController {
+    AppConfig.apiBaseUrl =
+        NSBundle.mainBundle.objectForInfoDictionaryKey("ApiBaseUrl") as? String
+            ?: "https://api.sarqytapp.com"
+
 }

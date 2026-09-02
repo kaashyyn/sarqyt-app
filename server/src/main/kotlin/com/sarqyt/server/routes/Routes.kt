@@ -29,6 +29,9 @@ import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
 import com.sarqyt.api.UpdateMerchantProfileRequest
+import com.sarqyt.api.CreateReviewRequest
+import com.sarqyt.api.ReviewsResponse
+import com.sarqyt.api.ReviewReplyRequest
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.SignContractRequest
 import com.sarqyt.api.RequestCodeResponse
@@ -50,6 +53,7 @@ import com.sarqyt.server.service.MediaService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PartnerService
+import com.sarqyt.server.service.ReviewService
 import com.sarqyt.server.service.normalizeEmail
 import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
@@ -98,7 +102,7 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitorin
     // register() отдаёт лимитер админке: из панели его можно сбросить по IP,
     // когда в лимит упёрся не перебор, а живой человек.
     val byIp = monitor.register(RateLimiter(20, Duration.ofMinutes(10), "Слишком много запросов, попробуйте позже"))
-    val byEmail = monitor.register(RateLimiter(5, Duration.ofMinutes(10), "Слишком много запросов на этот адрес"))
+    val byEmail = monitor.register(RateLimiter(10, Duration.ofMinutes(10), "Слишком много запросов на этот адрес. Подождите 10 минут"))
     val verifyByIp = monitor.register(RateLimiter(30, Duration.ofMinutes(10), "Слишком много попыток, попробуйте позже"))
 
     post(Api.Auth.REQUEST_CODE) {
@@ -117,6 +121,10 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitorin
         val (profile, isNew) = auth.verify(body.email, body.code)
         val userId = auth.userIdByEmail(profile.email)
             ?: throw ApiException(500, ErrorCode.INTERNAL, "Не удалось создать пользователя")
+        // После успешного входа это уже не спам по чужому адресу. Сбрасываем
+        // лимит доставки, чтобы выход/повторный вход и App Review не упирались
+        // в предыдущие корректные запросы пользователя.
+        byEmail.reset(normalizeEmail(body.email))
         verifyByIp.reset(call.clientIp())
         call.respond(AuthResponse(token = auth.issueToken(userId), user = profile, isNew = isNew))
     }
@@ -189,6 +197,68 @@ fun Route.catalogRoutes(catalog: CatalogService) {
     }
 
     get(Api.Catalog.CITIES) { call.respond(CitiesResponse(catalog.cities())) }
+}
+
+// ── Отзывы ───────────────────────────────────────────────────
+
+/**
+ * Отзывы покупателей.
+ *
+ * Чтение открыто всем: витрину смотрят и без входа, а оценка, за которой
+ * нельзя прочитать текст, ничего не сообщает. Запись — только по токену
+ * и только за свой закрытый заказ; всё это проверяет [ReviewService].
+ */
+fun Route.reviewRoutes(reviews: ReviewService, media: MediaService, monitor: Monitoring) {
+
+    // Лимит по автору, а не по IP: за одним мобильным NAT сидит полгорода.
+    // Потолок низкий намеренно — отзыв пишут раз в несколько дней, и
+    // десять публикаций за десять минут значат не покупки, а накрутку.
+    val writeByUser = monitor.register(
+        RateLimiter(10, Duration.ofMinutes(10), "Слишком много отзывов подряд, попробуйте позже"),
+    )
+    val photoByUser = monitor.register(
+        RateLimiter(20, Duration.ofHours(1), "Слишком много загрузок, попробуйте позже"),
+    )
+
+    get(Api.Reviews.forMerchant("{id}")) {
+        val merchantId = call.parameters["id"]?.takeIf { it.isNotBlank() }
+            ?: throw ApiException(400, ErrorCode.VALIDATION, "Некорректный идентификатор заведения")
+        call.respond(reviews.forMerchant(merchantId))
+    }
+
+    authenticate("user") {
+        get(Api.Reviews.MINE) {
+            call.respond(ReviewsResponse(reviews.mine(subject())))
+        }
+
+        post(Api.Reviews.ROOT) {
+            val userId = subject()
+            writeByUser.check(userId)
+            val body = call.receive<CreateReviewRequest>()
+            call.respond(
+                HttpStatusCode.Created,
+                reviews.create(userId, body.orderId.trim(), body.rating, body.text, body.imageUrl),
+            )
+        }
+
+        post(Api.Reviews.PHOTO) {
+            photoByUser.check(subject())
+            val part = call.receiveMultipart().readPart()
+            val file = part as? PartData.FileItem
+                ?: throw ApiException(400, ErrorCode.VALIDATION, "Файл не приложен")
+            val bytes = try {
+                file.streamProvider().use { it.readNBytes(MediaService.MAX_BYTES + 1) }
+            } finally {
+                file.dispose()
+            }
+            call.respond(PhotoUploadResponse(media.save(bytes)))
+        }
+
+        post(Api.Reviews.report("{id}")) {
+            reviews.report(subject(), call.parameters["id"].orEmpty())
+            call.respond(OkResponse())
+        }
+    }
 }
 
 // ── Заказы и оплата ──────────────────────────────────────────
@@ -599,6 +669,7 @@ fun Route.merchantRoutes(
     media: MediaService,
     geocoder: Geocoder,
     contracts: ContractService,
+    reviews: ReviewService,
 ) {
 
     /**
@@ -780,6 +851,15 @@ fun Route.merchantRoutes(
                     lng = place?.lng,
                 ),
             )
+        }
+
+        get(Api.Merchant.REVIEWS) {
+            call.respond(reviews.forMerchant(subject()))
+        }
+
+        post(Api.Merchant.reviewReply("{id}")) {
+            val body = call.receive<ReviewReplyRequest>()
+            call.respond(reviews.reply(subject(), call.parameters["id"].orEmpty(), body.text))
         }
 
         get(Api.Merchant.PAYOUTS) {

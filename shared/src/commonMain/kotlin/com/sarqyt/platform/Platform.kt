@@ -39,3 +39,22 @@ internal fun String.urlEncoded(): String = buildString {
         }
     }
 }
+
+/**
+ * Текущее время в секундах эпохи UTC.
+ *
+ * Нужно сроку службы карточки: список боксов живёт в памяти приложения
+ * между запросами каталога, и просроченное из него убирается по часам,
+ * а не по факту следующего ответа сервера. Общего источника времени в
+ * Kotlin здесь нет, поэтому каждая платформа берёт свои часы.
+ */
+expect fun nowEpochSeconds(): Long
+
+/** Системный выбор фотографии; возвращает сжатые/исходные байты и MIME. */
+expect fun pickPhoto(onResult: (ByteArray, String) -> Unit, onError: (String) -> Unit = {})
+
+/** Сохраняет файл во временный каталог и открывает системный Share Sheet. */
+expect fun shareFile(bytes: ByteArray, fileName: String, mimeType: String)
+
+expect fun loadPartnerLanguage(): String
+expect fun savePartnerLanguage(value: String)

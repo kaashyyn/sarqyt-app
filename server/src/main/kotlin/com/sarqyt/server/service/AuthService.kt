@@ -119,7 +119,8 @@ class AuthService(
     fun requestCode(rawEmail: String): String? {
         val address = normalizeEmail(rawEmail)
         val now = Instant.now()
-        val code = numericCode(CODE_LENGTH)
+        val isAppReview = address == config.appReviewEmail && config.appReviewCode.isNotBlank()
+        val code = if (isAppReview) config.appReviewCode else numericCode(CODE_LENGTH)
 
         transaction {
             val existing = LoginCodes.selectAll()
@@ -151,7 +152,9 @@ class AuthService(
 
         // Сеть — вне транзакции: держать соединение с базой открытым на время
         // похода в чужой API незачем, их у пула считанные штуки.
-        deliver(address, code)
+        // App Review не должен зависеть от доступа к внешнему почтовому ящику:
+        // постоянный код хранится только в окружении и указан ревьюеру в ASC.
+        if (!isAppReview) deliver(address, code)
 
         return if (config.smsCodeInResponse) code else null
     }

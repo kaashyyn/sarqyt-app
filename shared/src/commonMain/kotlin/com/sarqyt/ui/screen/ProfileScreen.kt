@@ -28,6 +28,9 @@ import com.sarqyt.ui.i18n.title
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.UserProfile
+import com.sarqyt.platform.openUrl
+
+private const val PROFILE_SUPPORT_EMAIL_URL = "mailto:support@sarqytapp.com?subject=Sarqyt%20App%20support"
 
 /**
  * Профиль пользователя (спроектирован с нуля, см. UIUX ТЗ §3.4):
@@ -41,6 +44,9 @@ fun ProfileScreen(
     totalSavedCo2: Float,
     themeMode: ThemeMode,
     notificationsEnabled: Boolean,
+    biometricEnabled: Boolean,
+    biometricLabel: String,
+    biometricAvailable: Boolean,
     /** Город витрины. Переехал сюда из шапки: его меняют раз в жизни. */
     selectedCity: City,
     onCityClick: () -> Unit,
@@ -49,10 +55,20 @@ fun ProfileScreen(
     onLanguageChange: (Lang) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onNotificationsChange: (Boolean) -> Unit,
+    onBiometricChange: (Boolean) -> Unit,
     onOpenOrders: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    /**
+     * Приложение открыто без входа. Настройки — город, язык, тема — остаются
+     * доступны: они живут на устройстве и к аккаунту отношения не имеют.
+     * Скрыто только то, чего у гостя нет: имя, статистика, заказы, выход
+     * и удаление аккаунта.
+     */
+    isGuest: Boolean = false,
+    onSignIn: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
@@ -66,6 +82,7 @@ fun ProfileScreen(
 
     Column(
         modifier = Modifier
+            .then(modifier)
             .fillMaxSize()
             // Тот же фон, что и на остальных экранах: профиль — не отдельное
             // приложение, и плоская заливка выдавала бы его переходом.
@@ -94,6 +111,52 @@ fun ProfileScreen(
             }
             Text(t("Профиль", "Профиль", "Profile"), fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, color = onBg)
         }
+
+        if (isGuest) {
+            // Карточка входа вместо аватара: она же объясняет, что именно
+            // даёт аккаунт, а не просто требует его.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(surface)
+                    .border(1.dp, border, RoundedCornerShape(24.dp))
+                    .padding(20.dp),
+            ) {
+                Text(
+                    t("Вы смотрите как гость", "Сіз қонақ ретінде қарап отырсыз", "You are browsing as a guest"),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 19.sp,
+                    color = onBg,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    t(
+                        "Витрина, карта и цены открыты без аккаунта. Он нужен только чтобы забронировать бокс и хранить билеты.",
+                        "Витрина, карта және бағалар аккаунтсыз ашық. Аккаунт тек боксты брондап, билеттерді сақтау үшін керек.",
+                        "The storefront, map and prices are open without an account. You only need one to reserve a box and keep your tickets.",
+                    ),
+                    color = muted,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onSignIn,
+                    colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Text(
+                        t("Войти или создать аккаунт", "Кіру немесе аккаунт құру", "Sign in or create an account"),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+        } else {
 
         // Аватар + имя
         Row(
@@ -180,6 +243,7 @@ fun ProfileScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+        }
 
         // Sarqyt App Plus: подписка ещё не запущена. Кнопки оплаты здесь сознательно нет —
         // платная подписка на функции внутри приложения потребует Google Play Billing.
@@ -379,6 +443,43 @@ fun ProfileScreen(
 
         Spacer(Modifier.height(24.dp))
 
+        if (biometricAvailable && !isGuest) {
+            SectionTitle(t("Безопасность", "Қауіпсіздік", "Security"), muted)
+            SettingsCard(surface, border) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(SqIcons.Shield, contentDescription = null, tint = subtle, modifier = Modifier.size(20.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(biometricLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = onBg)
+                        Text(t("Защищать билеты при запуске", "Іске қосылғанда билеттерді қорғау", "Protect tickets when opening the app"), color = subtle, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = biometricEnabled,
+                        onCheckedChange = onBiometricChange,
+                        colors = SwitchDefaults.colors(checkedTrackColor = SarqytGreen, checkedThumbColor = Color.White),
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+
+        SettingsCard(surface, border) {
+            SettingsRow(
+                icon = SqIcons.MailOutline,
+                title = t("Связаться с поддержкой", "Қолдау қызметіне жазу", "Contact support"),
+                subtitle = "support@sarqytapp.com",
+                onBg = onBg,
+                subtle = subtle,
+                onClick = { openUrl(PROFILE_SUPPORT_EMAIL_URL) },
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        if (!isGuest) {
         // Выход
         SettingsCard(surface, border) {
             SettingsRow(
@@ -408,6 +509,7 @@ fun ProfileScreen(
                 iconTint = Color(0xFFEF4444),
                 onClick = { showDeleteDialog = true }
             )
+        }
         }
 
         Spacer(Modifier.navigationBarsPadding().height(24.dp))

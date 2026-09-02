@@ -65,13 +65,15 @@ services:
       TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
       # Не наследуем локальный дефолт: на сервере код входа наружу не отдаём.
       SMS_CODE_IN_RESPONSE: "false"
-      PAYMENTS_SIMULATED: ${PAYMENTS_SIMULATED:?задай явно в .env}
+      # Постоянный 6-значный код только для учётной записи App Review.
+      APP_REVIEW_EMAIL: ${APP_REVIEW_EMAIL:-}
+      APP_REVIEW_CODE: ${APP_REVIEW_CODE:-}
+      # На проде симуляция оплаты невозможна даже при ошибочном значении в .env.
+      PAYMENTS_SIMULATED: "false"
       # Ручное подтверждение оплаты через удалённый счёт Kaspi Pay.
       PAYMENTS_MANUAL: ${PAYMENTS_MANUAL:-false}
       SEED_ON_START: ${SEED_ON_START:-false}
-      # Осознанное разрешение работать наружу с симуляциями. По умолчанию
-      # false: публичный сервер, раздающий заказы без оплаты, не должен
-      # получаться сам собой из незаполненного .env.
+      # Разрешение временной симуляции только доставки кода.
       ALLOW_DEMO_MODE: ${ALLOW_DEMO_MODE:-false}
       # Пусто — берётся JWT_SECRET (см. env.example).
       CODE_HMAC_KEY: ${CODE_HMAC_KEY:-}

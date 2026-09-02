@@ -23,13 +23,14 @@ import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 
 private enum class Tab {
-    TODAY, BOXES, ORDERS, PAYOUTS, CONTRACT, PROFILE;
+    TODAY, BOXES, ORDERS, REVIEWS, PAYOUTS, CONTRACT, PROFILE;
 
     val title: String
         get() = when (this) {
             TODAY -> t("Сегодня", "Бүгін", "Today")
             BOXES -> t("Боксы", "Бокстар", "Boxes")
             ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
+            REVIEWS -> t("Отзывы", "Пікірлер", "Reviews")
             PAYOUTS -> t("Выплаты", "Төлемдер", "Payouts")
             CONTRACT -> t("Договор", "Шарт", "Contract")
             PROFILE -> t("Профиль", "Профиль", "Profile")
@@ -145,6 +146,7 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                 Tab.TODAY -> TodayScreen(store) { tab = Tab.BOXES }
                 Tab.BOXES -> BoxesScreen(store)
                 Tab.ORDERS -> OrdersScreen(store)
+                Tab.REVIEWS -> ReviewsScreen(store)
                 Tab.PAYOUTS -> PayoutsScreen(store)
                 Tab.CONTRACT -> ContractScreen(store)
                 Tab.PROFILE -> ProfileScreen(store)

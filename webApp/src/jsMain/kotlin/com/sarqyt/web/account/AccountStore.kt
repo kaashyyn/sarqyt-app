@@ -5,7 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import com.sarqyt.web.ui.looksLikeEmail
 import androidx.compose.runtime.setValue
 import com.sarqyt.model.Order
+import com.sarqyt.model.REVIEW_RATINGS
+import com.sarqyt.model.Review
 import com.sarqyt.model.UserProfile
+import com.sarqyt.api.ErrorCode
 import com.sarqyt.web.i18n.apiErrorText
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
@@ -182,6 +185,9 @@ class AccountStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
             if (user != null) {
                 runCatching { api.myOrders() }.onSuccess { orders = it }
+                // Вместе с заказами — свои отзывы: без них страница
+                // предлагает оценить то, что уже оценено в приложении.
+                runCatching { api.myReviews() }.onSuccess { myReviews = it }
             }
         }
     }
@@ -198,6 +204,63 @@ class AccountStore(private val api: WebApi, private val scope: CoroutineScope) {
                     refresh()
                 }
                 .onFailure { toast = it.message() }
+        }
+    }
+
+    // ── Отзывы ───────────────────────────────────────────────
+
+    /** Свои отзывы. По ним видно, за какие заказы оценка уже стоит. */
+    var myReviews by mutableStateOf<List<Review>>(emptyList())
+        private set
+
+    /** Заказ, форма отзыва по которому раскрыта. null — все свёрнуты. */
+    var reviewOrderId by mutableStateOf<String?>(null)
+        private set
+
+    var reviewSending by mutableStateOf(false)
+        private set
+
+    /** Заказы, за которые оценка уже стоит. */
+    val reviewedOrderIds: Set<String> get() = myReviews.map { it.orderId }.toSet()
+
+    fun openReview(orderId: String) {
+        reviewOrderId = orderId
+    }
+
+    fun closeReview() {
+        reviewOrderId = null
+        reviewSending = false
+    }
+
+    /**
+     * Публикация отзыва.
+     *
+     * `ALREADY_REVIEWED` человеку не показываем: оценка есть, просто
+     * список во вкладке устарел — перечитываем его, и форма уходит сама.
+     */
+    fun submitReview(orderId: String, rating: Int, text: String) {
+        if (rating !in REVIEW_RATINGS || reviewSending) return
+        reviewSending = true
+        scope.launch {
+            runCatching { api.createReview(orderId, rating, text.trim()) }
+                .onSuccess { review ->
+                    myReviews = myReviews + review
+                    reviewOrderId = null
+                    toast = t(
+                        "Спасибо! Отзыв опубликован",
+                        "Рахмет! Пікір жарияланды",
+                        "Thank you! Your review is published",
+                    )
+                }
+                .onFailure { e ->
+                    reviewOrderId = null
+                    if (e is WebApiException && e.code == ErrorCode.ALREADY_REVIEWED) {
+                        runCatching { api.myReviews() }.onSuccess { myReviews = it }
+                    } else {
+                        toast = e.message()
+                    }
+                }
+            reviewSending = false
         }
     }
 
@@ -264,6 +327,9 @@ class AccountStore(private val api: WebApi, private val scope: CoroutineScope) {
         sessionStorage.removeItem(K_TOKEN)
         user = null
         orders = emptyList()
+        // Отзывы привязаны к аккаунту: на устройстве остался другой человек.
+        myReviews = emptyList()
+        reviewOrderId = null
         savedMoney = 0
         savedCo2 = 0f
         deleteOpen = false

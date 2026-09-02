@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.platform.openMap
@@ -24,13 +25,20 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
+import com.sarqyt.model.MerchantReviews
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailBottomSheet(
     listing: Listing,
+    isFavourite: Boolean,
+    reviews: MerchantReviews?,
+    reviewsLoading: Boolean,
     onDismiss: () -> Unit,
     onReserve: () -> Unit,
+    onAddToCart: () -> Unit,
+    onToggleFavourite: () -> Unit,
+    onReportReview: (String) -> Unit,
     sheetState: SheetState
 ) {
     val isDark = LocalDarkTheme.current
@@ -88,6 +96,59 @@ fun DetailBottomSheet(
 
             Spacer(Modifier.height(20.dp))
 
+            // Публичный профиль заведения: как в Wolt/Glovo, покупатель
+            // сразу видит, кто отвечает за бокс, а не только название блюда.
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (isDark) DarkSurfaceAlt else Color.White.copy(alpha = 0.72f))
+                    .border(1.dp, border, RoundedCornerShape(18.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AsyncImage(
+                    model = listing.imageUrl,
+                    contentDescription = listing.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "ПРОФИЛЬ ЗАВЕДЕНИЯ",
+                        color = muted,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
+                    )
+                    Text(
+                        listing.name,
+                        color = onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${listing.category.displayName} • ${listing.city}",
+                        color = subtle,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                }
+                Icon(
+                    SqIcons.CheckCircle,
+                    contentDescription = "Проверенное заведение",
+                    tint = sarqytAccent(),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
             // Name + rating
             Row(
                 modifier = Modifier.padding(horizontal = 24.dp),
@@ -121,6 +182,18 @@ fun DetailBottomSheet(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    // Число отзывов рядом с оценкой: «4.8» у заведения
+                    // с сорока отзывами и у только что подключённого —
+                    // это разные 4.8, и человек вправе их различать.
+                    val count = reviews?.count ?: listing.reviewCount
+                    if (count > 0) {
+                        Text(
+                            "($count)",
+                            color = sarqytAccent().copy(alpha = 0.7f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
 
@@ -144,6 +217,9 @@ fun DetailBottomSheet(
                     color = sarqytAccent(),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Icon(
                     SqIcons.ChevronRight,
@@ -174,7 +250,7 @@ fun DetailBottomSheet(
                 ) {
                     Icon(SqIcons.CardGiftcard, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(24.dp))
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         if (listing.kind == ListingKind.ITEM) listing.title else t("Пакет-Сюрприз", "Сюрприз-бокс", "Surprise box"),
                         fontWeight = FontWeight.Bold,
@@ -223,6 +299,16 @@ fun DetailBottomSheet(
                     )
                 }
             }
+
+            HorizontalDivider(color = border, modifier = Modifier.padding(horizontal = 24.dp))
+
+            ReviewsSection(
+                reviews = reviews,
+                loading = reviewsLoading,
+                isDark = isDark,
+                onReport = onReportReview,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+            )
 
             HorizontalDivider(color = border, modifier = Modifier.padding(horizontal = 24.dp))
 
@@ -279,6 +365,53 @@ fun DetailBottomSheet(
                         fontSize = 17.sp
                     )
                 }
+
+                // Второй ряд — то, что не оформляет заказ прямо сейчас:
+                // отложить бокс в корзину и запомнить заведение.
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = onAddToCart,
+                        enabled = listing.bagsLeft > 0,
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, sarqytAccent().copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = sarqytAccent()),
+                    ) {
+                        Icon(SqIcons.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            t("В корзину", "Себетке", "Add to cart"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(inputBg)
+                            .border(1.dp, border, RoundedCornerShape(16.dp))
+                            .clickable(onClick = onToggleFavourite),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (isFavourite) SqIcons.Favorite else SqIcons.FavoriteBorder,
+                            contentDescription = if (isFavourite) {
+                                t("Убрать из избранного", "Таңдаулыдан алу", "Remove from favourites")
+                            } else {
+                                t("В избранное", "Таңдаулыға", "Add to favourites")
+                            },
+                            tint = if (isFavourite) Color(0xFFFF7257) else muted,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
             }
         }
     }

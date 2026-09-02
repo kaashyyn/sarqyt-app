@@ -44,7 +44,7 @@ val generateWebConfig by tasks.registering {
 
 kotlin {
     js(IR) {
-        moduleName = "sarqyt-web"
+        outputModuleName.set("sarqyt-web")
         browser {
             commonWebpackConfig {
                 outputFileName = "sarqyt-web.js"

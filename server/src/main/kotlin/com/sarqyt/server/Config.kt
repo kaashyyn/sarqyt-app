@@ -149,12 +149,10 @@ data class Config(
      */
     val codeHmacKey: String,
     /**
-     * Осознанное разрешение работать наружу с симуляциями.
+     * Осознанное разрешение работать наружу с симуляцией доставки кода.
      *
-     * Без него публичный сервер с PAYMENTS_SIMULATED=true не поднимется:
-     * такой сервер раздаёт заказы с кодами выдачи, не взяв денег, — это
-     * состояние должно быть выбрано человеком, а не унаследовано из
-     * дефолтов, о которых все забыли.
+     * Симуляция оплаты на публичном сервере запрещена безусловно: этот
+     * флаг оставлен только для закрытой витрины до подключения доставки.
      */
     val allowDemoMode: Boolean,
     /**
@@ -182,6 +180,11 @@ data class Config(
     val contractFont: String,
     /** Куда присылать второй экземпляр подписанного договора. */
     val legalEmail: String,
+    /** Отдельный аккаунт App Review с постоянным шестизначным кодом. */
+    val appReviewEmail: String = "",
+    /** Секрет задаётся только в окружении прод-сервера и в App Store Connect. */
+    val appReviewCode: String = "",
+
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -281,6 +284,9 @@ data class Config(
                 ncaTrustDir = str("NCA_TRUST_DIR", "data/nca-roots"),
                 contractFont = str("CONTRACT_FONT", ""),
                 legalEmail = str("LEGAL_EMAIL", "info@sarqytapp.com"),
+                appReviewEmail = str("APP_REVIEW_EMAIL", "").trim().lowercase(),
+                appReviewCode = str("APP_REVIEW_CODE", "").trim(),
+
             )
         }
 
@@ -311,6 +317,8 @@ data class Config(
          * заказов с телефонами покупателей и кнопка бана.
          */
         const val MIN_ADMIN_PASSWORD_LENGTH = 12
+
+
     }
 
     /** Панель работает, только если заданы и пароль, и секретный адрес. */
@@ -333,6 +341,12 @@ data class Config(
     val adminPaths: AdminPaths get() = AdminPaths(adminPath)
 
     fun validate() {
+        require(appReviewEmail.isBlank() == appReviewCode.isBlank()) {
+            "APP_REVIEW_EMAIL и APP_REVIEW_CODE должны быть заданы вместе."
+        }
+        require(appReviewEmail.isBlank() || (appReviewEmail.contains('@') && appReviewCode.length == 6 && appReviewCode.all(Char::isDigit))) {
+            "APP_REVIEW_CODE должен состоять ровно из 6 цифр, а APP_REVIEW_EMAIL должен быть адресом почты."
+        }
         require(!(isProduction && jwtSecret == DEV_SECRET)) {
             "JWT_SECRET не задан, а боевой режим включён. Сгенерируй: openssl rand -base64 36"
         }
@@ -471,19 +485,21 @@ data class Config(
             "Админ-панель включена, а CORS_HOSTS пуст: API отвечал бы любому сайту в браузере. " +
                 "Укажи домены явно, например CORS_HOSTS=https://sarqytapp.com"
         }
-        // Демо-режим наружу — только осознанно. Такой сервер отдаёт коды
-        // выдачи, не взяв денег, и пишет коды входа в лог контейнера;
-        // унаследовать это состояние из дефолтов нельзя. Проверка идёт
+        // Публичный сервер никогда не создаёт заказы без оплаты. Раньше
+        // ALLOW_DEMO_MODE позволял обойти эту границу, поэтому одна ошибка
+        // в prod .env превращала настоящие боксы в бесплатные заказы.
+        require(!(isPublicDeployment && paymentsSimulated)) {
+            "PAYMENTS_SIMULATED=true запрещён на публичном сервере: " +
+                "подключи PAYMENTS_MANUAL=true или боевой платёжный провайдер."
+        }
+
+        // Симуляция доставки кода наружу — только осознанно. Проверка идёт
         // последней: сначала должны сработать более конкретные — про
         // ключ подписи, секрет вебхука и формат адреса панели.
-        require(!(isPublicDeployment && isDemoMode && !allowDemoMode)) {
+        require(!(isPublicDeployment && codeDeliverySimulated && !allowDemoMode)) {
             buildString {
-                append("Сервер выставлен наружу, но работает понарошку: ")
-                if (paymentsSimulated) append("оплата симулируется (заказ с кодом выдачи создаётся без денег)")
-                if (paymentsSimulated && codeDeliverySimulated) append(", ")
-                if (codeDeliverySimulated) append("код входа пишется в лог контейнера, а не пользователю")
-                append(". Подключи оплату (PAYMENTS_MANUAL=true для счетов Kaspi Pay ")
-                append("или эквайринг) и EMAIL_API_KEY — либо, если это осознанно ")
+                append("Сервер выставлен наружу, но код входа пишется в лог контейнера, а не пользователю")
+                append(". Подключи EMAIL_API_KEY — либо, если это осознанно ")
                 append("(витрина до запуска), поставь ALLOW_DEMO_MODE=true в .env.")
             }
         }

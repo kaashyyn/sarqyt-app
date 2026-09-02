@@ -56,9 +56,11 @@ class AdminTest {
                 "ADMIN_PASSWORD" -> PASSWORD
                 "ADMIN_PATH" -> SLUG
                 // Включённая админка означает публичный сервер: с неё
-                // требуются непустой CORS_HOSTS и осознанный демо-режим.
+                // требуются непустой CORS_HOSTS и настоящая оплата.
                 "CORS_HOSTS" -> "sarqytapp.com"
                 "ALLOW_DEMO_MODE" -> "true"
+                "PAYMENTS_SIMULATED" -> "false"
+                "PAYMENTS_MANUAL" -> "true"
                 else -> null
             }
         }
@@ -140,11 +142,11 @@ class AdminTest {
     }
 
     @Test
-    fun `публичный сервер в демо-режиме требует явного разрешения`() {
-        // Заказ с кодом выдачи создаётся без денег, код входа уходит в лог:
-        // это состояние выбирают, а не наследуют из незаполненного .env.
-        val e = assertFailsWith<IllegalArgumentException> { config("ALLOW_DEMO_MODE" to "false").validate() }
-        assertTrue(e.message!!.contains("ALLOW_DEMO_MODE"))
+    fun `публичный сервер безусловно запрещает симуляцию оплаты`() {
+        val e = assertFailsWith<IllegalArgumentException> {
+            config("PAYMENTS_SIMULATED" to "true").validate()
+        }
+        assertTrue(e.message!!.contains("PAYMENTS_SIMULATED"))
     }
 
     // ── Секретный адрес ──────────────────────────────────────

@@ -30,3 +30,14 @@ deploy/.env
 
 # Пакет юридических документов собирается tools/generate_legal_package.py
 docs/legal.zip
+
+# Скриншоты для сторов: генерируются заново под каждый релиз, весят
+# десятки мегабайт, а git хранит каждую версию картинки целиком и
+# навсегда. Готовые наборы лежат в App Store Connect и Play Console.
+store/appstore/screenshots/
+store/play/screenshots/launch/
+store/partner-screenshots/
+
+# Архивы юридического пакета — собираются из docs/legal-review/
+docs/legal-review.zip
+docs/sarqyt-legal-review.zip

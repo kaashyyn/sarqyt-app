@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,12 +17,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.icons.SqIcons
@@ -43,15 +46,13 @@ import com.sarqyt.ui.theme.*
 private const val CODE_LENGTH = 6
 
 /** Насколько карточка формы наезжает на нижний край зелёного хедера. */
-private val CARD_OVERLAP = 24.dp
+private val CARD_OVERLAP = 30.dp
 
 /**
  * Насколько карточка опущена ниже геометрического центра экрана.
  * Ровно по центру она смотрится высоковато: сверху её подпирает плотный
  * хедер, снизу — только тонкая сноска, и глаз читает это как перекос вверх.
  */
-private val CARD_DROP = 30.dp
-
 /**
  * Вход по адресу почты и коду из письма.
  *
@@ -59,19 +60,30 @@ private val CARD_DROP = 30.dp
  * его не принимал, а вход спрашивал только телефон. Теперь пароля нет —
  * подтверждение идёт кодом через POST /auth/request-code и /auth/verify.
  *
+ * Экран не является входной дверью в приложение: витрину, карту и карточки
+ * боксов человек смотрит без аккаунта. Сюда он попадает только с действия,
+ * которое без аккаунта не выполнить, и [onDismiss] возвращает его ровно туда,
+ * откуда он пришёл.
+ *
  * @param codeSent сервер принял адрес и ждёт код
  * @param devCode код из ответа, когда сервер поднят с SMS_CODE_IN_RESPONSE=true
+ * @param reason подпись «зачем вход» под заголовком; null — вход открыт сам по себе
+ * @param onDismiss закрыть вход и продолжить без аккаунта
  */
 @Composable
 fun AuthScreen(
     isLoading: Boolean,
     codeSent: Boolean,
     devCode: String?,
+    errorMessage: String?,
     onRequestCode: (email: String) -> Unit,
     onVerify: (email: String, code: String) -> Unit,
-    onChangePhone: () -> Unit
+    onChangePhone: () -> Unit,
+    reason: String? = null,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val isDark = LocalDarkTheme.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     // Фон и карточка — те же, что на витрине: экран входа не должен
     // выглядеть чужим по отношению к остальному приложению.
     val bg = if (isDark) DarkBackground else SlateBackground
@@ -97,15 +109,10 @@ fun AuthScreen(
     // Вернулись к вводу адреса — старый код больше не актуален.
     LaunchedEffect(codeSent) { if (!codeSent) code = "" }
 
-    // Карточка формы стоит по центру экрана, а не липнет к верху: хедер
-    // растягивается ровно настолько, чтобы воздуха над карточкой стало
-    // столько же, сколько под ней. Высоту карточки узнаём после замера —
-    // на шаге с кодом она другая, и центр пересчитывается сам.
-    var cardHeight by remember { mutableStateOf(0.dp) }
-    val density = LocalDensity.current
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(bg)) {
-        val headerMin = ((maxHeight - cardHeight) / 2 + CARD_OVERLAP + CARD_DROP).coerceAtLeast(0.dp)
+        // Макет держит сильную вертикальную композицию: бренд находится не
+        // под status bar, а в нижней половине высокого зелёного полотна.
+        val headerHeight = (maxHeight * 0.46f).coerceIn(370.dp, 430.dp)
 
         Column(
             modifier = Modifier
@@ -118,46 +125,72 @@ fun AuthScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = headerMin)
+                    .height(headerHeight)
                     .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(SarqytGreen, SarqytGreenDarker),
-                            start = Offset(0f, 0f),
-                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-                        )
-                    )
+                    .sarqytBrandBackground()
             ) {
-                Icon(
-                    SqIcons.Eco,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier
-                        .size(160.dp)
-                        .align(Alignment.TopEnd)
-                        .offset(x = 40.dp, y = 8.dp)
-                )
                 Column(
                     modifier = Modifier
                         .statusBarsPadding()
                         .padding(horizontal = 24.dp)
-                        .padding(top = 36.dp, bottom = 44.dp)
+                        .padding(top = 100.dp, bottom = 48.dp)
                 ) {
                     // Тот же локап, что и в шапке приложения и на сайте,
                     // вместо набранного вручную «Sarqyt App.».
-                    SarqytWordmark(fontSize = 32, subtitle = false, onBrand = true)
-                    Spacer(Modifier.height(6.dp))
+                    SarqytWordmark(fontSize = 34, subtitle = false, onBrand = true)
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         t("Спасай еду · Береги планету", "Тағамды құтқар · Планетаны сақта", "Save food · Save the planet"),
                         color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Spacer(Modifier.height(24.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        DiscountChip(SqIcons.BakeryDining, t("Выпечка", "Наубайхана", "Bakery"), "−70%", Modifier.weight(1f))
-                        DiscountChip(SqIcons.LunchDining, t("Фастфуд", "Фастфуд", "Fast food"), "−68%", Modifier.weight(1f))
-                        DiscountChip(SqIcons.Restaurant, t("Кафе", "Кафе", "Cafés"), "−65%", Modifier.weight(1f))
+                    Spacer(Modifier.height(30.dp))
+                    DiscountBanner()
+                }
+
+                // Крестик, а не только ссылка внизу: вход открылся поверх
+                // витрины, и закрыть его должно быть видно сразу, не пролистывая
+                // форму до конца.
+                if (onDismiss != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 8.dp, end = 16.dp)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable {
+                                keyboardController?.hide()
+                                onDismiss()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            SqIcons.Close,
+                            contentDescription = t("Закрыть", "Жабу", "Close"),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                if (errorMessage != null) {
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
                     }
                 }
             }
@@ -165,35 +198,46 @@ fun AuthScreen(
             // ── Форма в карточке, наезжающей на хедер ──
             Column(
                 modifier = Modifier
-                    .onSizeChanged { cardHeight = with(density) { it.height.toDp() } }
+                    .widthIn(max = 620.dp)
+                    .align(Alignment.CenterHorizontally)
                     .padding(horizontal = 20.dp)
                     .offset(y = -CARD_OVERLAP)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(30.dp))
                     .background(card)
-                    .border(1.dp, border, RoundedCornerShape(24.dp))
-                    .padding(horizontal = 20.dp, vertical = 24.dp)
+                    .border(1.dp, border, RoundedCornerShape(30.dp))
+                    .padding(horizontal = 28.dp, vertical = 34.dp)
             ) {
 
                 if (!codeSent) {
                     // ── Шаг 1: адрес почты ──
                     Text(
-                        t("Вход и регистрация", "Кіру және тіркелу", "Sign in or sign up"),
+                        t("Вход в Sarqyt", "Sarqyt-қа кіру", "Sign in to Sarqyt"),
                         color = onBg,
-                        fontSize = 22.sp,
+                        fontSize = 25.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         t(
-                            "Отправим код на почту. Отдельный пароль придумывать не нужно.",
-                            "Кодты поштаға жібереміз. Бөлек құпиясөз ойлап табудың қажеті жоқ.",
-                            "We will email you a code. No password to invent.",
+                            "Получите код на почту — пароль не нужен.",
+                            "Кодты поштаға алыңыз — құпиясөз қажет емес.",
+                            "Get a code by email — no password needed.",
                         ),
                         color = muted,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp
                     )
-                    Spacer(Modifier.height(24.dp))
+                    if (reason != null) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            reason,
+                            color = sarqytAccent(),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.height(30.dp))
 
                     FieldLabel(t("Почта", "Пошта", "Email"), muted)
                     OutlinedTextField(
@@ -201,7 +245,9 @@ fun AuthScreen(
                         // Пробелы режем на вводе, а не при отправке: их приносит
                         // автоподстановка, и человек их не видит.
                         onValueChange = { input -> email = input.filterNot(Char::isWhitespace).take(200) },
-                        placeholder = { Text("you@example.com", color = subtle) },
+                        placeholder = {
+                            Text(t("Введите e-mail", "E-mail енгізіңіз", "Enter your email"), color = subtle)
+                        },
                         leadingIcon = {
                             Icon(
                                 SqIcons.MailOutline,
@@ -211,19 +257,31 @@ fun AuthScreen(
                             )
                         },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                if (!isLoading && emailOk) onRequestCode(email)
+                            }
+                        ),
                         shape = RoundedCornerShape(16.dp),
                         colors = authFieldColors(inputBg, border, onBg),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(64.dp)
                     )
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(24.dp))
 
                     BrandButton(
                         text = t("Получить код", "Кодты алу", "Get the code"),
                         enabled = !isLoading && emailOk,
                         isLoading = isLoading,
-                        onClick = { if (emailOk) onRequestCode(email) }
+                        onClick = {
+                            keyboardController?.hide()
+                            if (emailOk) onRequestCode(email)
+                        }
                     )
                 } else {
                     // ── Шаг 2: код из письма ──
@@ -233,7 +291,10 @@ fun AuthScreen(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(circleBg)
-                                .clickable(onClick = onChangePhone),
+                                .clickable {
+                                    keyboardController?.hide()
+                                    onChangePhone()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -264,7 +325,15 @@ fun AuthScreen(
 
                     OutlinedTextField(
                         value = code,
-                        onValueChange = { input -> code = input.filter { it.isDigit() }.take(CODE_LENGTH) },
+                        onValueChange = { input ->
+                            val digits = input.filter { it.isDigit() }.take(CODE_LENGTH)
+                            code = digits
+                            // Цифровая клавиатура iPhone не имеет системной
+                            // клавиши Return/Done и игнорирует imeAction. После
+                            // последней цифры закрываем её сами, чтобы сразу
+                            // открыть кнопку входа под полем.
+                            if (digits.length == CODE_LENGTH) keyboardController?.hide()
+                        },
                         // Не нули: «000000» в пустом поле читается как уже
                         // введённый код — человек жмёт «Войти» и получает
                         // отказ. Шесть точек — это шесть пустых мест.
@@ -277,7 +346,16 @@ fun AuthScreen(
                             )
                         },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                if (!isLoading && code.length == CODE_LENGTH) onVerify(email, code)
+                            }
+                        ),
                         textStyle = codeTextStyle,
                         shape = RoundedCornerShape(16.dp),
                         colors = authFieldColors(inputBg, border, onBg),
@@ -314,7 +392,10 @@ fun AuthScreen(
                         text = t("Войти", "Кіру", "Sign in"),
                         enabled = !isLoading && code.length == CODE_LENGTH,
                         isLoading = isLoading,
-                        onClick = { if (code.length == CODE_LENGTH) onVerify(email, code) }
+                        onClick = {
+                            keyboardController?.hide()
+                            if (code.length == CODE_LENGTH) onVerify(email, code)
+                        }
                     )
 
                     Spacer(Modifier.height(8.dp))
@@ -327,16 +408,43 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !isLoading) { onRequestCode(email) }
+                            .clickable(enabled = !isLoading) {
+                                keyboardController?.hide()
+                                onRequestCode(email)
+                            }
                             .padding(12.dp)
                     )
                 }
             }
 
+            // Просмотр без аккаунта — не запасной выход, а обычный режим:
+            // витрина, карта и карточки боксов открыты всем.
+            if (onDismiss != null) {
+                Text(
+                    t("Продолжить без аккаунта", "Аккаунтсыз жалғастыру", "Continue without an account"),
+                    color = sarqytAccent(),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier
+                        .widthIn(max = 620.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .fillMaxWidth()
+                        .offset(y = -CARD_OVERLAP)
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            keyboardController?.hide()
+                            onDismiss()
+                        }
+                        .padding(vertical = 12.dp),
+                )
+            }
+
             // Дисклеймер — вне карточки, на фоне экрана: это сноска, а не часть формы.
             LegalNotice(subtle)
 
-            Spacer(Modifier.navigationBarsPadding().height(24.dp))
+            Spacer(Modifier.navigationBarsPadding().height(18.dp))
         }
     }
 }
@@ -364,7 +472,7 @@ private fun BrandButton(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
@@ -406,21 +514,20 @@ private fun BrandButton(
 }
 
 @Composable
-private fun DiscountChip(icon: ImageVector, label: String, discount: String, modifier: Modifier = Modifier) {
+private fun DiscountBanner() {
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.15f))
-            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
-            .padding(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = SarqytGreenLight, modifier = Modifier.size(22.dp))
-        Column {
-            Text(label, color = SarqytGreenLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text(discount, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
-        }
+        Icon(SqIcons.ShoppingBasket, contentDescription = null, tint = SarqytGreenLight, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(t("До −70% на еду рядом", "Жақын тағамға −70% дейін", "Up to −70% on food nearby"), color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Icon(SqIcons.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
     }
 }
 

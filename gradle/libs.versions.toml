@@ -1,6 +1,6 @@
 [versions]
 agp = "8.11.1"
-kotlin = "2.0.21"
+kotlin = "2.2.21"
 compose = "1.7.0"
 composeBom = "2025.06.01"
 activityCompose = "1.10.1"
@@ -23,10 +23,12 @@ splashscreen = "1.0.1"
 benchmark = "1.4.1"
 profileinstaller = "1.4.1"
 androidxTest = "1.2.1"
+androidxTestRunner = "1.6.2"
 uiautomator = "2.3.0"
 junit = "4.13.2"
 datastore = "1.1.7"
 zxing = "3.5.3"
+# ссылке поставили приложение. На iOS аналога не существует.
 serializationJson = "1.7.3"
 # Multiplatform-версии androidx-библиотек от JetBrains: те же API, но с iOS-таргетами.
 lifecycleMultiplatform = "2.8.4"
@@ -71,6 +73,7 @@ androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscree
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTest" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }

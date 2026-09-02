@@ -12,6 +12,9 @@ import com.sarqyt.api.CityDto
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.Listing
+import com.sarqyt.model.MerchantReviews
+import com.sarqyt.model.matchesQuery
+import com.sarqyt.model.searchScore
 import com.sarqyt.api.isValidAdminSlug
 import com.sarqyt.web.account.ACS
 import com.sarqyt.web.account.AccountDialogs
@@ -38,17 +41,28 @@ import com.sarqyt.web.ui.FS
 import kotlinx.browser.document
 import kotlinx.browser.localStorage
 import kotlinx.browser.window
+import kotlin.js.Date
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.web.css.Style
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.Main
+import org.jetbrains.compose.web.dom.Style
 import org.jetbrains.compose.web.renderComposable
 import org.w3c.dom.get
 import org.w3c.dom.set
 
 /** Разделитель для списка избранного в localStorage. */
 private const val SEP = "\u001F"
+
+/** Как часто перечитывать остатки, пока вкладка открыта и видима. */
+private const val STOCK_REFRESH_INTERVAL_MS = 60_000L
+
+/** Как часто сверять витрину с часами: срок службы карточки. */
+private const val EXPIRY_TICK_MS = 30_000L
+
+/** Текущее время в секундах эпохи UTC — для срока службы карточек. */
+internal fun nowEpochSeconds(): Long = (Date.now() / 1000).toLong()
 
 /**
  * Состояние витрины.
@@ -95,6 +109,29 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
             runCatching { api.cities() }.onSuccess { cities = it }
         }
         reload()
+
+        // Вкладку не закрывают. Её оставляют открытой на день, а к вечеру
+        // возвращаются — и без этого цикла видят утренние остатки и боксы,
+        // которые давно разобрали. Пока страница на экране, тихо
+        // перечитываем витрину; в свёрнутой вкладке сеть не тратим.
+        scope.launch {
+            while (true) {
+                delay(STOCK_REFRESH_INTERVAL_MS)
+                // `hidden` в типах Kotlin/JS не описан, а браузеры его
+                // держат с незапамятных времён.
+                if (document.asDynamic().hidden != true) refreshStock()
+            }
+        }
+
+        // Срок службы карточки — по часам, а не по ответу сервера: вкладка
+        // могла остаться со вчера, и до первого удачного запроса человек
+        // смотрит на боксы, которые выдавали вчера вечером.
+        scope.launch {
+            while (true) {
+                delay(EXPIRY_TICK_MS)
+                dropExpired()
+            }
+        }
     }
 
     fun reload() {
@@ -102,13 +139,41 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
             loading = true
             loadFailed = false
             runCatching { api.listings(city, Category.ALL) }
-                .onSuccess { listings = it }
+                .onSuccess { publish(it) }
                 .onFailure {
                     loadFailed = true
                     listings = emptyList()
                 }
             loading = false
         }
+    }
+
+    /**
+     * Принять свежий каталог.
+     *
+     * Просроченное отсекается и здесь: между ответом сервера и его
+     * разбором проходят доли секунды, но бокс мог закрыться ровно на
+     * границе, и показывать его до следующего тика незачем.
+     *
+     * Заодно обновляется корзина: её строки — снимки карточек на момент
+     * нажатия «Забрать», и без этого человек видел в корзине остаток,
+     * которого на витрине уже нет.
+     */
+    private fun publish(fresh: List<Listing>) {
+        val now = nowEpochSeconds()
+        listings = fresh.filterNot { it.isExpiredAt(now) }
+        cart.sync(listings)
+    }
+
+    /** Убрать карточки, у которых окно выдачи закрылось. */
+    private fun dropExpired() {
+        val now = nowEpochSeconds()
+        val alive = listings.filterNot { it.isExpiredAt(now) }
+        if (alive.size != listings.size) {
+            listings = alive
+            cart.sync(alive)
+        }
+        elsewhere = elsewhere.filterNot { it.isExpiredAt(now) }
     }
 
     /**
@@ -120,8 +185,44 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
      */
     fun refreshStock() {
         scope.launch {
-            runCatching { api.listings(city, Category.ALL) }.onSuccess { listings = it }
+            runCatching { api.listings(city, Category.ALL) }.onSuccess { publish(it) }
         }
+    }
+
+    // ── Отзывы ───────────────────────────────────────────────
+
+    /** Заведение, чьи отзывы открыты окном. null — окно закрыто. */
+    var reviewsFor by mutableStateOf<Listing?>(null)
+        private set
+    var venueReviews by mutableStateOf<MerchantReviews?>(null)
+        private set
+    var venueReviewsLoading by mutableStateOf(false)
+        private set
+
+    /**
+     * Открыть отзывы заведения.
+     *
+     * Ошибку наружу не выносим отдельным баннером: окно само скажет,
+     * что загрузить не удалось, — витрина при этом продолжает работать.
+     */
+    fun openReviews(listing: Listing) {
+        reviewsFor = listing
+        venueReviews = null
+        venueReviewsLoading = true
+        scope.launch {
+            val loaded = runCatching { api.merchantReviews(listing.merchantId) }.getOrNull()
+            // Пока грузили, окно могли закрыть или открыть другое заведение.
+            if (reviewsFor?.merchantId == listing.merchantId) {
+                venueReviews = loaded
+                venueReviewsLoading = false
+            }
+        }
+    }
+
+    fun closeReviews() {
+        reviewsFor = null
+        venueReviews = null
+        venueReviewsLoading = false
     }
 
     fun selectCity(id: String) {
@@ -200,7 +301,12 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
             searchingElsewhere = true
             // Пустой город — сервер отдаёт каталог целиком; фильтруем уже здесь.
             runCatching { api.listings(city = "", category = Category.ALL) }
-                .onSuccess { all -> elsewhere = all.filter { it.city != city && matches(it, query) } }
+                .onSuccess { all ->
+                    val now = nowEpochSeconds()
+                    elsewhere = all.filter {
+                        it.city != city && matches(it, query) && !it.isExpiredAt(now)
+                    }
+                }
                 .onFailure { elsewhere = emptyList() }
             searchedElsewhere = true
             searchingElsewhere = false
@@ -214,42 +320,21 @@ class AppState(private val api: WebApi, private val scope: CoroutineScope) {
 }
 
 // ── Совпадение и вес ─────────────────────────────────────────
+//
+// Само правило живёт в `core` (`model/ListingSearch.kt`): по нему ищет
+// и приложение. Здесь остаётся только то, чего в модели нет, —
+// название категории на языке интерфейса.
 
-/** «Ё» и регистр не должны мешать: «Неделька» ищется и как «неделька». */
-private fun norm(value: String): String = value.lowercase().replace('ё', 'е').trim()
+private fun matches(listing: Listing, rawQuery: String): Boolean =
+    listing.matchesQuery(rawQuery, extra = listing.category.title())
 
-/**
- * Ищем по всем словам запроса сразу: «кафе абая» должно находить кафе
- * на Абая, а не всё, где встретилось слово «кафе». Каждое слово должно
- * найтись хоть в одном поле — названии, адресе, описании или категории.
- */
-private fun matches(listing: Listing, rawQuery: String): Boolean {
-    val words = norm(rawQuery).split(' ').filter { it.isNotBlank() }
-    if (words.isEmpty()) return true
-    // Категорию ищем и по русскому названию из модели, и по названию на
-    // текущем языке: «bakery» должно находить выпечку, когда включён English.
-    val haystack = norm(
-        listing.name + " " + listing.address + " " + listing.description + " " +
-            listing.category.displayName + " " + listing.category.title(),
-    )
-    return words.all { haystack.contains(it) }
-}
-
-private fun score(listing: Listing, rawQuery: String): Int {
-    val q = norm(rawQuery)
-    if (q.isBlank()) return 0
-    val name = norm(listing.name)
-    return when {
-        name.startsWith(q) -> 100
-        name.contains(q) -> 80
-        norm(listing.category.title()).contains(q) -> 60
-        norm(listing.category.displayName).contains(q) -> 60
-        norm(listing.address).contains(q) -> 40
-        else -> 20
-    }
-}
+private fun score(listing: Listing, rawQuery: String): Int =
+    listing.searchScore(rawQuery, extra = listing.category.title())
 
 fun main() {
+    val cspNonce = document.querySelector("meta[name='csp-nonce']")
+        ?.getAttribute("content")
+        .orEmpty()
     // Партнёрская часть живёт на своём поддомене (partner.sarqytapp.com),
     // админка — на секретном сегменте из ADMIN_PATH. Бандл один: nginx
     // отдаёт тот же index.html обоим хостам, а маршрут выбирается здесь.
@@ -269,15 +354,16 @@ fun main() {
     val maybeAdmin = !isPartner && !isPickup && isValidAdminSlug(lastSegment)
 
     renderComposable(rootElementId = "root") {
-        Style(S)
-        Style(FS)
-        Style(PS)
-        Style(PSS)
-        Style(ACS)
-        Style(OS)
-        Style(CS)
-        Style(AS)
-        Style(MS)
+        Style({ attr("nonce", cspNonce) }, S.cssRules)
+        Style({ attr("nonce", cspNonce) }, FS.cssRules)
+        Style({ attr("nonce", cspNonce) }, PS.cssRules)
+        Style({ attr("nonce", cspNonce) }, PSS.cssRules)
+        Style({ attr("nonce", cspNonce) }, ACS.cssRules)
+        Style({ attr("nonce", cspNonce) }, OS.cssRules)
+        Style({ attr("nonce", cspNonce) }, CS.cssRules)
+        Style({ attr("nonce", cspNonce) }, AS.cssRules)
+        Style({ attr("nonce", cspNonce) }, MS.cssRules)
+        Style({ attr("nonce", cspNonce) }, RS.cssRules)
 
         when {
             isPartner -> PartnerSite()
@@ -428,6 +514,10 @@ private fun Storefront() {
     // Диалоги — последними в дереве: они перекрывают страницу целиком
     // и не должны зависеть от контекста наложения шапки или сетки.
     AccountDialogs(state.account, state.city)
+    // Отзывы заведения — поверх витрины: их открывают, чтобы решиться
+    // на бокс, и уводить ради этого на отдельную страницу незачем.
+    ReviewsDialog(state)
+    StorageNotice()
 }
 
 /** Точка-разделитель между мета-полями карточки. */

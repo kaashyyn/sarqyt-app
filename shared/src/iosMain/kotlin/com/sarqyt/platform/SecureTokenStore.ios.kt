@@ -103,3 +103,53 @@ actual object SecureTokenStore {
         CFRelease(query)
     }
 }
+
+private const val PARTNER_SERVICE = "com.sarqytapp.partner.session"
+private const val PARTNER_ACCOUNT = "partner-jwt"
+
+@OptIn(ExperimentalForeignApi::class)
+actual object PartnerTokenStore {
+    actual fun save(token: String) {
+        clear()
+        if (token.isBlank()) return
+        val data = (token as NSString).dataUsingEncoding(NSUTF8StringEncoding) ?: return
+        val query = CFDictionaryCreateMutable(kCFAllocatorDefault, 5, null, null)
+        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+        val service = CFBridgingRetain(PARTNER_SERVICE as NSString)
+        val account = CFBridgingRetain(PARTNER_ACCOUNT as NSString)
+        val value = CFBridgingRetain(data)
+        CFDictionarySetValue(query, kSecAttrService, service)
+        CFDictionarySetValue(query, kSecAttrAccount, account)
+        CFDictionarySetValue(query, kSecValueData, value)
+        CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+        SecItemAdd(query, null)
+        CFRelease(service); CFRelease(account); CFRelease(value); CFRelease(query)
+    }
+
+    actual fun load(): String? = memScoped {
+        val query = CFDictionaryCreateMutable(kCFAllocatorDefault, 4, null, null)
+        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+        val service = CFBridgingRetain(PARTNER_SERVICE as NSString)
+        val account = CFBridgingRetain(PARTNER_ACCOUNT as NSString)
+        CFDictionarySetValue(query, kSecAttrService, service)
+        CFDictionarySetValue(query, kSecAttrAccount, account)
+        CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
+        val result = alloc<CFTypeRefVar>()
+        val status = SecItemCopyMatching(query, result.ptr)
+        CFRelease(service); CFRelease(account); CFRelease(query)
+        if (status != errSecSuccess) return@memScoped null
+        val data = CFBridgingRelease(result.value) as? NSData ?: return@memScoped null
+        NSString.create(data, NSUTF8StringEncoding) as String?
+    }
+
+    actual fun clear() {
+        val query = CFDictionaryCreateMutable(kCFAllocatorDefault, 3, null, null)
+        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+        val service = CFBridgingRetain(PARTNER_SERVICE as NSString)
+        val account = CFBridgingRetain(PARTNER_ACCOUNT as NSString)
+        CFDictionarySetValue(query, kSecAttrService, service)
+        CFDictionarySetValue(query, kSecAttrAccount, account)
+        SecItemDelete(query)
+        CFRelease(service); CFRelease(account); CFRelease(query)
+    }
+}

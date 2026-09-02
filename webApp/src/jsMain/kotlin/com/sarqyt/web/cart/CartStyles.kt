@@ -6,6 +6,16 @@ import org.jetbrains.compose.web.css.*
 /** Стили страницы корзины. */
 object CS : StyleSheet() {
 
+    private val paymentPulseAnimation by keyframes {
+        from { property("box-shadow", "0 0 0 0 rgba(16,185,129,.38)") }
+        to { property("box-shadow", "0 0 0 14px rgba(16,185,129,0)") }
+    }
+
+    private val paidInAnimation by keyframes {
+        from { property("opacity", "0"); property("transform", "scale(.65) rotate(-8deg)") }
+        to { property("opacity", "1"); property("transform", "scale(1) rotate(0)") }
+    }
+
     val page by style {
         property("max-width", "1180px")
         property("margin", "0 auto")
@@ -335,6 +345,24 @@ object CS : StyleSheet() {
         property("margin-bottom", "6px")
     }
 
+    val paymentPulse by style {
+        property("display", "flex")
+        property("justify-content", "center")
+        property("margin", "2px 0 12px")
+    }
+
+    val paymentPulseRing by style {
+        property("width", "54px")
+        property("height", "54px")
+        property("display", "grid")
+        property("place-items", "center")
+        property("border-radius", "50%")
+        property("color", Tok.green400)
+        property("background", "rgba(16,185,129,.14)")
+        property("box-shadow", "0 0 0 0 rgba(16,185,129,.38)")
+        property("animation", "$paymentPulseAnimation 1.7s ease-out infinite")
+    }
+
     // ── Пусто и успех ────────────────────────────────────────
 
     val emptyBox by style {
@@ -364,6 +392,19 @@ object CS : StyleSheet() {
         property("border-radius", "24px")
         property("background", "linear-gradient(150deg,rgba(16,185,129,.12),transparent)")
         property("padding", "clamp(22px,3vw,34px)")
+    }
+
+    val paidMark by style {
+        property("width", "72px")
+        property("height", "72px")
+        property("display", "grid")
+        property("place-items", "center")
+        property("border-radius", "50%")
+        property("margin-bottom", "18px")
+        property("color", "#04140F")
+        property("background", "linear-gradient(145deg,#34D399,#10B981)")
+        property("box-shadow", "0 16px 38px rgba(16,185,129,.28)")
+        property("animation", "$paidInAnimation .45s cubic-bezier(.2,.9,.3,1.25) both")
     }
 
     val codeCard by style {

@@ -2,6 +2,7 @@ package com.sarqyt.network
 
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
+
 import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CreateOrderRequest
 import com.sarqyt.api.ErrorCode
@@ -11,6 +12,27 @@ import com.sarqyt.api.OnboardingRequest
 import com.sarqyt.api.OrdersResponse
 import com.sarqyt.api.PaymentIntent
 import com.sarqyt.api.PaymentStatusResponse
+import com.sarqyt.api.PartnerAuthResponse
+import com.sarqyt.api.PartnerCodeRequest
+import com.sarqyt.api.PartnerCodeResponse
+import com.sarqyt.api.PartnerVerifyRequest
+import com.sarqyt.api.MerchantStateResponse
+import com.sarqyt.api.CreateListingRequest
+import com.sarqyt.api.UpdateListingRequest
+import com.sarqyt.api.PickupRequest
+import com.sarqyt.api.MerchantOrderDto
+import com.sarqyt.api.PayoutsResponse
+import com.sarqyt.api.UpdateMerchantProfileRequest
+import com.sarqyt.api.MerchantDto
+import com.sarqyt.api.MerchantPickupQrResponse
+import com.sarqyt.api.ContractDto
+import com.sarqyt.api.MobileSignStartResponse
+import com.sarqyt.api.MobileSignStatusResponse
+import com.sarqyt.api.PhotoUploadResponse
+import com.sarqyt.api.CreateReviewRequest
+import com.sarqyt.api.ReviewsResponse
+import com.sarqyt.api.ReviewReplyRequest
+
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
 import com.sarqyt.api.ServerInfo
@@ -18,7 +40,9 @@ import com.sarqyt.api.VerifyRequest
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
 import com.sarqyt.model.Listing
+import com.sarqyt.model.MerchantReviews
 import com.sarqyt.model.Order
+import com.sarqyt.model.Review
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -35,6 +59,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
@@ -125,6 +152,108 @@ class SarqytApi(
         val r = client.post(url(Api.Auth.VERIFY)) { jsonBody(VerifyRequest(email, code)) }
         return checked(r).body()
     }
+
+
+    // ── Partner auth and dashboard ───────────────────────────
+
+    suspend fun requestPartnerCode(email: String): String? {
+        val r = client.post(url(Api.Partner.REQUEST_CODE)) { jsonBody(PartnerCodeRequest(email)) }
+        return checked(r).body<PartnerCodeResponse>().devCode
+    }
+
+    suspend fun verifyPartner(email: String, code: String): PartnerAuthResponse {
+        val r = client.post(url(Api.Partner.VERIFY)) { jsonBody(PartnerVerifyRequest(email, code)) }
+        return checked(r).body()
+    }
+
+    suspend fun partnerState(): MerchantStateResponse {
+        val r = client.get(url(Api.Merchant.ME)) { auth() }
+        return checked(r).body()
+    }
+
+    /** Отзывает все активные сессии заведения, а не только стирает локальный JWT. */
+    suspend fun partnerLogout() {
+        checked(client.post(url(Api.Merchant.LOGOUT)) { auth() })
+    }
+
+    suspend fun createPartnerListing(request: CreateListingRequest): Listing {
+        val r = client.post(url(Api.Merchant.LISTINGS)) { jsonBody(request) }
+        return checked(r).body()
+    }
+
+    suspend fun updatePartnerListing(id: Int, request: UpdateListingRequest): Listing {
+        val r = client.patch(url(Api.Merchant.listing(id))) { jsonBody(request) }
+        return checked(r).body()
+    }
+
+    suspend fun withdrawPartnerListing(id: Int) {
+        checked(client.delete(url(Api.Merchant.listing(id))) { auth() })
+    }
+
+    suspend fun confirmPartnerPickup(code: String): MerchantOrderDto {
+        val r = client.post(url(Api.Merchant.PICKUP)) { jsonBody(PickupRequest(code)) }
+        return checked(r).body()
+    }
+
+    suspend fun markPartnerNoShow(orderId: String): MerchantOrderDto {
+        val r = client.patch(url(Api.Merchant.noShow(orderId))) { auth() }
+        return checked(r).body()
+    }
+
+    /**
+     * Отзывы о самом заведении: кабинету не нужно знать свой id —
+     * сервер берёт его из токена.
+     */
+    suspend fun partnerReviews(): MerchantReviews =
+        checked(client.get(url(Api.Merchant.REVIEWS)) { auth() }).body()
+
+    suspend fun replyToReview(reviewId: String, text: String): Review =
+        checked(client.post(url(Api.Merchant.reviewReply(reviewId))) {
+            jsonBody(ReviewReplyRequest(text))
+        }).body()
+
+    suspend fun partnerPayouts(): PayoutsResponse =
+        checked(client.get(url(Api.Merchant.PAYOUTS)) { auth() }).body()
+
+    suspend fun updatePartnerProfile(request: UpdateMerchantProfileRequest): MerchantDto {
+        val r = client.patch(url(Api.Merchant.PROFILE)) { jsonBody(request) }
+        return checked(r).body()
+    }
+
+    suspend fun partnerPickupQr(): MerchantPickupQrResponse =
+        checked(client.get(url(Api.Merchant.PICKUP_QR)) { auth() }).body()
+
+    suspend fun partnerContract(): ContractDto? {
+        val r = client.get(url(Api.Merchant.CONTRACT)) { auth() }
+        if (r.status == HttpStatusCode.NotFound) return null
+        return checked(r).body()
+    }
+
+    suspend fun uploadPartnerPhoto(bytes: ByteArray, mimeType: String): String {
+        val extension = if (mimeType == "image/png") "png" else "jpg"
+        val r = client.post(url(Api.Merchant.PHOTO)) {
+            auth()
+            setBody(MultiPartFormDataContent(formData {
+                append("file", bytes, Headers.build {
+                    append(HttpHeaders.ContentType, mimeType)
+                    append(HttpHeaders.ContentDisposition, "filename=\"photo.$extension\"")
+                })
+            }))
+        }
+        return checked(r).body<PhotoUploadResponse>().url
+    }
+
+    suspend fun partnerContractDocument(): ByteArray =
+        checked(client.get(url(Api.Merchant.CONTRACT_DOCUMENT)) { auth() }).body()
+
+    suspend fun partnerContractSignature(): ByteArray =
+        checked(client.get(url(Api.Merchant.CONTRACT_SIGNATURE)) { auth() }).body()
+
+    suspend fun startPartnerMobileSign(): MobileSignStartResponse =
+        checked(client.post(url(Api.Merchant.CONTRACT_MOBILE_SIGN)) { auth() }).body()
+
+    suspend fun partnerMobileSignStatus(token: String): MobileSignStatusResponse =
+        checked(client.get(url(Api.Merchant.contractMobileSign(token))) { auth() }).body()
 
     suspend fun completeOnboarding(
         firstName: String,
@@ -220,6 +349,46 @@ class SarqytApi(
     suspend fun cancelOrder(orderId: String): Order {
         val r = client.patch(url(Api.Orders.ROOT + "/$orderId/cancel")) { auth() }
         return checked(r).body()
+    }
+
+    // ── Отзывы ───────────────────────────────────────────────
+
+    /** Отзывы заведения со средней оценкой. Открыто и без входа. */
+    suspend fun merchantReviews(merchantId: String): MerchantReviews {
+        val r = client.get(url(Api.Reviews.forMerchant(merchantId)))
+        return checked(r).body()
+    }
+
+    /**
+     * Свои отзывы. По ним экран заказов знает, что уже оценено:
+     * иначе «Оценить» предлагается на заказ, оценённый с другого устройства.
+     */
+    suspend fun myReviews(): List<Review> {
+        val r = client.get(url(Api.Reviews.MINE)) { auth() }
+        return checked(r).body<ReviewsResponse>().reviews
+    }
+
+    suspend fun createReview(orderId: String, rating: Int, text: String, imageUrl: String = ""): Review {
+        val r = client.post(url(Api.Reviews.ROOT)) { jsonBody(CreateReviewRequest(orderId, rating, text, imageUrl)) }
+        return checked(r).body()
+    }
+
+    suspend fun uploadReviewPhoto(bytes: ByteArray, mimeType: String): String {
+        val extension = if (mimeType == "image/png") "png" else "jpg"
+        val r = client.post(url(Api.Reviews.PHOTO)) {
+            auth()
+            setBody(MultiPartFormDataContent(formData {
+                append("file", bytes, Headers.build {
+                    append(HttpHeaders.ContentType, mimeType)
+                    append(HttpHeaders.ContentDisposition, "filename=\"review.$extension\"")
+                })
+            }))
+        }
+        return checked(r).body<PhotoUploadResponse>().url
+    }
+
+    suspend fun reportReview(reviewId: String) {
+        checked(client.post(url(Api.Reviews.report(reviewId))) { auth() })
     }
 
     // ── Транспорт ────────────────────────────────────────────

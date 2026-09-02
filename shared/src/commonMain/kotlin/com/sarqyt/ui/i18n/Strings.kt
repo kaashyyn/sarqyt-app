@@ -72,21 +72,28 @@ fun t(lang: Lang, ru: String, kz: String, en: String): String = when (lang) {
  */
 @Composable
 @ReadOnlyComposable
-fun Category.title(): String = when (this) {
-    Category.ALL -> t("Все", "Барлығы", "All")
-    Category.BAKERY -> t("Выпечка", "Наубайхана", "Bakery")
-    Category.CAFE -> t("Кафе и еда", "Кафе және тамақ", "Cafés & food")
-    Category.FASTFOOD -> t("Фастфуд", "Фастфуд", "Fast food")
-    Category.SUSHI -> t("Суши", "Суши", "Sushi")
-    Category.COFFEE -> t("Кофейни", "Кофеханалар", "Coffee")
-    Category.GROCERY -> t("Продукты", "Азық-түлік", "Groceries")
-    Category.DESSERT -> t("Десерты", "Десерттер", "Desserts")
-    Category.NATIONAL -> t("Ұлттық ас", "Ұлттық ас", "Kazakh cuisine")
-    Category.PIZZA -> t("Пицца", "Пицца", "Pizza")
-    Category.HEALTHY -> t("ЗОЖ и салаты", "Сау тамақ", "Healthy & salads")
-    Category.DRINKS -> t("Напитки", "Сусындар", "Drinks")
-    Category.VEGAN -> t("Веган", "Веган", "Vegan")
-    Category.MARKET -> t("Sarqyt App Market", "Sarqyt App Market", "Sarqyt App Market")
+fun Category.title(): String = title(LocalLang.current)
+
+/**
+ * То же вне composable: поиск сверяет запрос с названием категории на
+ * языке интерфейса («bakery» должно находить выпечку при English), а
+ * фильтрация живёт в модели, где `@Composable` недоступен.
+ */
+fun Category.title(lang: Lang): String = when (this) {
+    Category.ALL -> t(lang, "Все", "Барлығы", "All")
+    Category.BAKERY -> t(lang, "Выпечка", "Наубайхана", "Bakery")
+    Category.CAFE -> t(lang, "Кафе и еда", "Кафе және тамақ", "Cafés & food")
+    Category.FASTFOOD -> t(lang, "Фастфуд", "Фастфуд", "Fast food")
+    Category.SUSHI -> t(lang, "Суши", "Суши", "Sushi")
+    Category.COFFEE -> t(lang, "Кофейни", "Кофеханалар", "Coffee")
+    Category.GROCERY -> t(lang, "Продукты", "Азық-түлік", "Groceries")
+    Category.DESSERT -> t(lang, "Десерты", "Десерттер", "Desserts")
+    Category.NATIONAL -> t(lang, "Ұлттық ас", "Ұлттық ас", "Kazakh cuisine")
+    Category.PIZZA -> t(lang, "Пицца", "Пицца", "Pizza")
+    Category.HEALTHY -> t(lang, "ЗОЖ и салаты", "Сау тамақ", "Healthy & salads")
+    Category.DRINKS -> t(lang, "Напитки", "Сусындар", "Drinks")
+    Category.VEGAN -> t(lang, "Веган", "Веган", "Vegan")
+    Category.MARKET -> t(lang, "Sarqyt App Market", "Sarqyt App Market", "Sarqyt App Market")
 }
 
 @Composable

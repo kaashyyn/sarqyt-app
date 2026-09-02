@@ -15,3 +15,10 @@ expect object SecureTokenStore {
     fun load(): String?
     fun clear()
 }
+
+/** Отдельная сессия кабинета партнёра — не пересекается с аккаунтом покупателя. */
+expect object PartnerTokenStore {
+    fun save(token: String)
+    fun load(): String?
+    fun clear()
+}

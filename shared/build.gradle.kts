@@ -63,6 +63,7 @@ kotlin {
             implementation(libs.maps.compose)
             implementation(libs.play.services.maps)
             implementation(libs.zxing.core)
+
             implementation(libs.androidx.activity.compose)
         }
 

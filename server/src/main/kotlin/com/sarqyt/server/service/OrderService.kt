@@ -644,21 +644,56 @@ class OrderService(
      * Сумма берётся из базы, а не из запроса — клиенту нечего показывать
      * из своих данных, и подменять её на экране «проверяем оплату» нечем.
      */
-    fun paymentView(userId: String, paymentId: String): PaymentStatusResponse = transaction {
-        val payment = Payments.selectAll()
-            .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
-            .limit(1)
-            .firstOrNull()
-            ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+    fun paymentView(userId: String, paymentId: String): PaymentStatusResponse {
+        val pending = transaction {
+            Payments.selectAll()
+                .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
+                .limit(1)
+                .firstOrNull()
+                ?.let { payment ->
+                    if (payment[Payments.status] == PaymentStatus.PENDING) {
+                        payment[Payments.providerPaymentId]
+                    } else null
+                }
+                ?: run {
+                    val exists = Payments.selectAll()
+                        .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
+                        .limit(1)
+                        .any()
+                    if (!exists) throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+                    null
+                }
+        }
 
-        PaymentStatusResponse(
-            paymentId = paymentId,
-            status = payment[Payments.status],
-            order = payment[Payments.orderId]?.let { order(it) },
-            amount = payment[Payments.amount],
-            currency = payment[Payments.currency],
-            provider = payment[Payments.provider],
-        )
+        // Вебхук — быстрый путь, но не единственный источник истины. Если
+        // шлюз прислал новый/неожиданный формат либо исчерпал повторы во
+        // время передеплоя, клиент всё равно опрашивает этот endpoint.
+        // Сверяем PENDING напрямую с провайдером, чтобы оплаченные деньги
+        // никогда не оставались без заказа.
+        if (pending != null) {
+            when (provider.paymentStatus(pending)) {
+                ProviderPaymentStatus.PAID -> confirmPayment(paymentId, kaspiId = pending)
+                ProviderPaymentStatus.LOST -> failPayment(paymentId)
+                ProviderPaymentStatus.PENDING, null -> Unit
+            }
+        }
+
+        return transaction {
+            val payment = Payments.selectAll()
+                .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
+                .limit(1)
+                .firstOrNull()
+                ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+
+            PaymentStatusResponse(
+                paymentId = paymentId,
+                status = payment[Payments.status],
+                order = payment[Payments.orderId]?.let { order(it) },
+                amount = payment[Payments.amount],
+                currency = payment[Payments.currency],
+                provider = payment[Payments.provider],
+            )
+        }
     }
 
     fun orders(userId: String): List<Order> = transaction {

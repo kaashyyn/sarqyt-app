@@ -8,6 +8,7 @@ import com.sarqyt.api.CreateListingRequest
 import com.sarqyt.api.UpdateListingRequest
 import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.MerchantDto
+import com.sarqyt.model.MerchantReviews
 import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.MerchantUserDto
@@ -55,6 +56,10 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     var orders by mutableStateOf<List<MerchantOrderDto>>(emptyList())
         private set
     var payouts by mutableStateOf<PayoutsResponse?>(null)
+        private set
+
+    /** Отзывы о заведении. null — ещё не загружены. */
+    var reviews by mutableStateOf<MerchantReviews?>(null)
         private set
 
     var user by mutableStateOf<MerchantUserDto?>(null)
@@ -192,6 +197,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         listings = emptyList()
         orders = emptyList()
         payouts = null
+        reviews = null
         pickupQr = null
         resetLogin()
     }
@@ -213,6 +219,9 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                     if (it is WebApiException) logout()
                 }
             runCatching { api.payouts() }.onSuccess { payouts = it }
+            // Отзывы вместе с остальным состоянием кабинета: их читают
+            // между делом, а не открывают ради них вкладку специально.
+            runCatching { api.merchantOwnReviews() }.onSuccess { reviews = it }
             loading = false
         }
     }

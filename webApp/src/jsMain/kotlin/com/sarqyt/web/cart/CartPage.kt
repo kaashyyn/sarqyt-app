@@ -218,6 +218,7 @@ private fun Summary(cart: CartStore, account: AccountStore) {
         // человеку нужно видеть номер и срок, а не крутящуюся кнопку.
         cart.awaitingInvoice?.let { invoice ->
             Div({ classes(CS.awaiting) }) {
+                PaymentPulse()
                 Div({ classes(CS.awaitingTitle) }) {
                     Text(t("Ждём счёт в Kaspi", "Kaspi-де шотты күтіп жатырмыз", "Waiting for the Kaspi invoice"))
                 }
@@ -253,6 +254,7 @@ private fun Summary(cart: CartStore, account: AccountStore) {
         // что оплата не подтвердилась.
         cart.paymentLink?.let { link ->
             Div({ classes(CS.awaiting) }) {
+                PaymentPulse()
                 Div({ classes(CS.awaitingTitle) }) {
                     Text(t("Откройте оплату", "Төлемді ашыңыз", "Open the payment page"))
                 }
@@ -375,6 +377,7 @@ private fun EmptyCart(loading: Boolean, onBack: () -> Unit) {
 @Composable
 private fun PlacedOrders(cart: CartStore, onBack: () -> Unit) {
     Div({ classes(CS.done) }) {
+        Div({ classes(CS.paidMark) }) { Icon(Ic.check(34)) }
         H2({ classes(CS.h1); style { property("font-size", "clamp(24px,3vw,34px)") } }) {
             Text(
                 if (cart.placed.size == 1) {
@@ -402,6 +405,13 @@ private fun PlacedOrders(cart: CartStore, onBack: () -> Unit) {
             style { property("max-width", "280px") }
             onClick { cart.dismissPlaced(); onBack() }
         }) { Text(t("Вернуться на витрину", "Витринаға оралу", "Back to storefront")) }
+    }
+}
+
+@Composable
+private fun PaymentPulse() {
+    Div({ classes(CS.paymentPulse) }) {
+        Div({ classes(CS.paymentPulseRing) }) { Icon(Ic.bag(24)) }
     }
 }
 

@@ -16,6 +16,8 @@ import com.sarqyt.server.routes.merchantRoutes
 import com.sarqyt.server.routes.mgovSignRoutes
 import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
+
+import com.sarqyt.server.routes.reviewRoutes
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.CmsVerifier
 import com.sarqyt.server.security.loadTrustAnchors
@@ -33,6 +35,8 @@ import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.PartnerService
+
+import com.sarqyt.server.service.ReviewService
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.http.HttpHeaders
@@ -68,6 +72,15 @@ private val log = LoggerFactory.getLogger("Application")
 
 /** Как часто проверять, не протух ли резерв бокса под неоплаченным платежом. */
 private const val RELEASE_INTERVAL_MS = 60_000L
+
+/**
+ * Как часто снимать с публикации боксы с закрывшимся окном выдачи.
+ *
+ * Минуты хватает: выборки и так отсекают просроченное по времени, а этот
+ * проход лишь убирает флаг в базе, чтобы вчерашние боксы не перебирались
+ * при каждом запросе витрины.
+ */
+private const val EXPIRE_INTERVAL_MS = 5 * 60_000L
 
 /**
  * Как часто спрашивать Магазин Kaspi про оплаченные заказы.
@@ -136,6 +149,8 @@ fun Application.module(config: Config) {
     val merchantService = MerchantService(config)
     val mediaService = MediaService(config)
     val partnerService = PartnerService(authService, merchantService)
+    val reviewService = ReviewService(config)
+
     // Договоры: PDF собирается здесь же, а подпись проверяется по корневым
     // сертификатам НУЦ, если они положены на сервер (docs/LEGAL_SIGNING.md).
     val contractService = ContractService(
@@ -159,6 +174,18 @@ fun Application.module(config: Config) {
             runCatching { orderService.releaseStalePayments() }
                 .onSuccess { if (it > 0) log.info("Возвращено на витрину боксов по протухшим платежам: {}", it) }
                 .onFailure { log.error("Возврат протухших резервов не прошёл", it) }
+        }
+    }
+
+    // Срок службы бокса. Окно выдачи закрылось — бокс уходит с витрины
+    // и из кабинета: вчерашнее предложение не должно попадаться на глаза
+    // ни покупателю, ни заведению.
+    launch {
+        while (true) {
+            delay(EXPIRE_INTERVAL_MS)
+            runCatching { merchantService.expireStaleListings() }
+                .onSuccess { if (it > 0) log.info("Снято с публикации боксов с закрытым окном выдачи: {}", it) }
+                .onFailure { log.error("Снятие просроченных боксов не прошло", it) }
         }
     }
 
@@ -191,7 +218,7 @@ fun Application.module(config: Config) {
 
     install(DefaultHeaders) {
         header("X-Content-Type-Options", "nosniff")
-        header("Referrer-Policy", "no-referrer")
+
         header("X-Frame-Options", "DENY")
         header("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
         // Ответы API персональные: заказы, коды выдачи, профиль. Их не должен
@@ -371,12 +398,17 @@ fun Application.module(config: Config) {
 
         authRoutes(authService, orderService, monitor)
         catalogRoutes(catalogService)
+        reviewRoutes(reviewService, mediaService, monitor)
         orderRoutes(orderService, config, monitor)
-        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService)
+        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService, reviewService)
         mediaRoutes(config)
         partnerRoutes(partnerService, monitor)
+
         mgovSignRoutes(contractService, monitor)
-        adminRoutes(adminService, authService, monitor, config, orderService, geocoder, contractService)
+        adminRoutes(
+            adminService, authService, monitor, config, orderService, geocoder,
+            contractService, reviewService,
+        )
     }
 }
 

@@ -82,10 +82,24 @@ class CatalogService {
             .map { (listing, _) -> listing }
     }
 
+    /**
+     * Один бокс по идентификатору.
+     *
+     * Условия те же, что у витрины: снятый с публикации и просроченный
+     * бокс отсюда не отдаётся. Иначе корзина, пролежавшая в браузере ночь,
+     * восстанавливала по этой ручке вчерашний бокс — на витрине его уже
+     * не было, а в корзине он лежал и предлагался к оплате.
+     */
     fun listing(id: Long): Listing? = transaction {
+        val now = Instant.now()
         Listings
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
-            .selectAll().where { (Listings.id eq id) }
+            .selectAll().where {
+                (Listings.id eq id) and
+                    (Listings.active eq true) and
+                    (Merchants.active eq true) and
+                    (Listings.pickupTo greater now)
+            }
             .limit(1)
             .map { it.toListing() }
             .firstOrNull()
@@ -128,10 +142,16 @@ internal fun ResultRow.toListing(): Listing = Listing(
     // фасадом кафе выглядит как бокс и так же плохо продаётся.
     imageUrl = this[Listings.photoUrl].ifBlank { this[Merchants.imageUrl] },
     rating = this[Merchants.rating],
+    // Сколько человек эту оценку поставили. Ноль — оценка начальная,
+    // и витрина покажет её иначе, чем заслуженную.
+    reviewCount = this[Merchants.reviewCount],
     // Цена за сервис зависит от цены бокса, поэтому считается на каждый
     // бокс, а не берётся у заведения как есть: у заведения лежит только
     // её постоянная часть.
     serviceFee = serviceFeeFor(this[Listings.price], this[Merchants.serviceFee]),
+    // Срок службы карточки у клиента: по нему приложение и сайт убирают
+    // вчерашние боксы сами, не дожидаясь ответа каталога.
+    expiresAt = this[Listings.pickupTo].epochSecond,
 )
 
 /** Расстояние по большому кругу, км. */

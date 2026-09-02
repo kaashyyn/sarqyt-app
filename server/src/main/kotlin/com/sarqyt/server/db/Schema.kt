@@ -58,8 +58,16 @@ object Users : Table("users") {
     /** Аккаунт удалён пользователем: ПДн стёрты, заказы обезличены. */
     val deletedAt = timestamp("deleted_at").nullable()
 
+    val referredAt = timestamp("referred_at").nullable()
+
+
     override val primaryKey = PrimaryKey(id)
+
+    init {
+    }
 }
+
+
 
 /**
  * Одноразовые коды входа. Хранится хэш, не сам код.
@@ -112,6 +120,15 @@ object Merchants : Table("merchants") {
     val lng = double("lng")
     val address = text("address")
     val rating = float("rating").default(4.8f)
+    /**
+     * Сколько отзывов сложилось в [rating]. Пересчитывается вместе с ним
+     * при каждой новой оценке (см. `ReviewService`).
+     *
+     * Хранится рядом, а не считается запросом на каждую карточку витрины:
+     * витрина отдаёт десятки боксов за раз, и COUNT по отзывам на каждый
+     * из них — лишний проход по таблице ради одного числа.
+     */
+    val reviewCount = integer("review_count").default(0)
     val imageUrl = text("image_url")
     /**
      * Сервисный сбор Sarqyt App за бокс, ₸: его платит покупатель сверх
@@ -247,6 +264,50 @@ object Orders : Table("orders") {
         // индекса это скан всей истории заказов на каждое заведение.
         index(false, payoutId)
     }
+}
+
+/**
+ * Отзывы покупателей о заведениях.
+ *
+ * Ключ права на отзыв — заказ: он доказывает, что человек приходил и
+ * забрал еду. Поэтому `order_id` уникален — одна оценка за один визит,
+ * а не сколько угодно с одного аккаунта.
+ *
+ * Имя автора здесь не лежит: оно берётся из [Users] при чтении. Так у
+ * удалённого аккаунта отзыв остаётся (заведение не должно терять оценку
+ * оттого, что покупатель ушёл), но подписан уже не именем человека.
+ */
+object Reviews : Table("reviews") {
+    val id = varchar("id", 24)
+    val merchantId = varchar("merchant_id", 36).references(Merchants.id)
+    val orderId = varchar("order_id", 24).references(Orders.id).uniqueIndex()
+    val userId = varchar("user_id", 36).references(Users.id)
+    /** Оценка 1..5; диапазон проверяет сервис, а не БД — H2 и Postgres по-разному. */
+    val rating = integer("rating")
+    val text = text("text").default("")
+    val imageUrl = text("image_url").default("")
+    val merchantReply = text("merchant_reply").default("")
+    val repliedAt = timestamp("replied_at").nullable()
+    val reportCount = integer("report_count").default(0)
+    val hidden = bool("hidden").default(false)
+    val createdAt = timestamp("created_at")
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        // Список отзывов заведения — самый частый запрос: он открывается
+        // из карточки бокса на витрине.
+        index(false, merchantId)
+        index(false, userId)
+    }
+}
+
+/** Одна жалоба пользователя на отзыв; составной ключ не даёт накручивать счётчик. */
+object ReviewReports : Table("review_reports") {
+    val reviewId = varchar("review_id", 24).references(Reviews.id)
+    val userId = varchar("user_id", 36).references(Users.id)
+    val createdAt = timestamp("created_at")
+    override val primaryKey = PrimaryKey(reviewId, userId)
 }
 
 object Payments : Table("payments") {
@@ -532,6 +593,7 @@ object ServerState : Table("server_state") {
 }
 
 val ALL_TABLES = arrayOf(
-    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Payments, Payouts, Contracts, SignSessions,
+    Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
     PushTokens, BannedIps, PartnerApplications, ServerState,
+
 )

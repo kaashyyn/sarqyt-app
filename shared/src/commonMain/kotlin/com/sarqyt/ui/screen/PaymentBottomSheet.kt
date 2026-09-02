@@ -2,6 +2,9 @@ package com.sarqyt.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,7 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.icons.SqIcons
@@ -19,6 +25,13 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
 import com.sarqyt.viewmodel.PendingInvoice
+import com.sarqyt.platform.openUrl
+import org.jetbrains.compose.resources.painterResource
+import sarqyt.shared.generated.resources.Res
+import sarqyt.shared.generated.resources.kaspi_official
+
+private const val PAYMENT_SUPPORT_EMAIL_URL =
+    "mailto:support@sarqytapp.com?subject=Sarqyt%20App%20%E2%80%94%20%D0%BE%D0%BF%D0%BB%D0%B0%D1%82%D0%B0"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,61 +67,75 @@ fun PaymentBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = t("Оформление", "Ресімдеу", "Checkout"),
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 24.sp,
-                color = onSurface
-            )
-            Spacer(Modifier.height(6.dp))
-            Row {
-                Text(t("Вы спасаете пакет из ", "Сіз мына жерден бокс құтқарасыз: ", "You are saving a box from "), color = muted, fontSize = 14.sp)
-                Text(listing.name, fontWeight = FontWeight.Bold, color = onSurface, fontSize = 14.sp)
-            }
-            Spacer(Modifier.height(16.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = t("Оформление", "Ресімдеу", "Checkout"),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 24.sp,
+                    lineHeight = 30.sp,
+                    color = onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = buildAnnotatedString {
+                        append(t("Вы спасаете пакет из ", "Сіз мына жерден бокс құтқарасыз: ", "You are saving a box from "))
+                        pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = onSurface))
+                        append(listing.name)
+                        pop()
+                    },
+                    color = muted,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
 
             // В демо-режиме прямо говорим, что списания не будет — иначе это ввод в заблуждение.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (demoMode) Color(0xFFF59E0B).copy(alpha = 0.12f) else inputBg)
-                    .border(
-                        1.dp,
-                        if (demoMode) Color(0xFFF59E0B).copy(alpha = 0.5f) else border,
-                        RoundedCornerShape(12.dp)
+            if (demoMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFF59E0B).copy(alpha = 0.12f))
+                        .border(
+                            1.dp,
+                            Color(0xFFF59E0B).copy(alpha = 0.5f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        SqIcons.Info,
+                        contentDescription = null,
+                        tint = Color(0xFFD97706),
+                        modifier = Modifier.size(16.dp)
                     )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    if (demoMode) SqIcons.Info else SqIcons.Shield,
-                    contentDescription = null,
-                    tint = if (demoMode) Color(0xFFD97706) else SarqytGreen,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    if (demoMode) {
+                    Text(
                         t(
                             "Демо-режим: деньги не списываются, пакет бронируется в приложении",
                             "Демо-режим: ақша алынбайды, бокс қосымшада брондалады",
                             "Demo mode: no money is charged, the box is reserved in the app",
-                        )
-                    } else {
-                        t("Защищённая оплата · SSL", "Қорғалған төлем · SSL", "Secure payment · SSL")
-                    },
-                    color = if (demoMode) Color(0xFFD97706) else subtle,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                        ),
+                        color = Color(0xFFD97706),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
 
-            Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(16.dp))
+            }
 
             // Price breakdown
             Column(
@@ -168,13 +195,14 @@ fun PaymentBottomSheet(
                     contentColor = Color(0xFF04140F),
                     disabledContainerColor = SarqytGreen.copy(alpha = 0.6f)
                 ) else ButtonDefaults.buttonColors(
-                    containerColor = KaspiYellow,
-                    contentColor = Color.Black,
-                    disabledContainerColor = KaspiYellow.copy(alpha = 0.6f)
+                    containerColor = KaspiRed,
+                    contentColor = Color.White,
+                    disabledContainerColor = KaspiRed.copy(alpha = 0.55f),
+                    disabledContentColor = Color.White.copy(alpha = 0.8f),
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
             ) {
-                val contentColor = if (demoMode) Color(0xFF04140F) else Color.Black
+                val contentColor = if (demoMode) Color(0xFF04140F) else Color.White
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), color = contentColor, strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(12.dp))
@@ -183,19 +211,20 @@ fun PaymentBottomSheet(
                     // Без интеграции с Kaspi не показываем его брендинг — кнопка честно бронирует.
                     Text(t("Забронировать пакет", "Боксты брондау", "Reserve the box"), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                 } else {
-                    Box(
-                        modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("K", color = KaspiYellow, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                    }
+                    KaspiMark()
                     Spacer(Modifier.width(12.dp))
-                    Text(t("Оплатить через Kaspi", "Kaspi арқылы төлеу", "Pay with Kaspi"), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text(t("Оплатить с Kaspi.kz", "Kaspi.kz арқылы төлеу", "Pay with Kaspi.kz"), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                 }
             }
 
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text(t("Отмена", "Болдырмау", "Cancel"), color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            TextButton(onClick = { openUrl(PAYMENT_SUPPORT_EMAIL_URL) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(SqIcons.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(t("Связаться с поддержкой", "Қолдау қызметіне жазу", "Contact support"), fontWeight = FontWeight.Bold)
+            }
             }
         }
     }
@@ -228,18 +257,26 @@ private fun AwaitingInvoice(
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Surface(color = KaspiRed, shape = RoundedCornerShape(12.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                KaspiMark()
+                Spacer(Modifier.width(8.dp))
+                Text("Kaspi.kz", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = sarqytAccent(), strokeWidth = 2.dp)
             Spacer(Modifier.width(10.dp))
-            Text(t("Ждём счёт в Kaspi", "Kaspi-де шотты күтудеміз", "Waiting for the Kaspi invoice"), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = onSurface)
+            Text(t("Ждём счёт в Kaspi.kz", "Kaspi.kz-те шотты күтудеміз", "Waiting for the Kaspi.kz invoice"), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = onSurface)
         }
 
         Spacer(Modifier.height(12.dp))
         Text(
             t(
-                "Счёт на ${invoice.amount.formatTenge()} ${invoice.currencySymbol} придёт в Kaspi на номер",
-                "${invoice.amount.formatTenge()} ${invoice.currencySymbol} шоты Kaspi-ге мына нөмірге келеді",
-                "An invoice for ${invoice.amount.formatTenge()} ${invoice.currencySymbol} will arrive in Kaspi for the number",
+                "Счёт на ${invoice.amount.formatTenge()} ${invoice.currencySymbol} придёт в приложение Kaspi.kz на номер",
+                "${invoice.amount.formatTenge()} ${invoice.currencySymbol} шоты Kaspi.kz қолданбасына мына нөмірге келеді",
+                "An invoice for ${invoice.amount.formatTenge()} ${invoice.currencySymbol} will arrive in the Kaspi.kz app for the number",
             ),
             color = muted,
             fontSize = 13.sp
@@ -275,6 +312,21 @@ private fun AwaitingInvoice(
     TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
         Text(t("Свернуть", "Жию", "Collapse"), color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
+    TextButton(onClick = { openUrl(PAYMENT_SUPPORT_EMAIL_URL) }, modifier = Modifier.fillMaxWidth()) {
+        Icon(SqIcons.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(t("Связаться с поддержкой", "Қолдау қызметіне жазу", "Contact support"), fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Официальный значок приложения Kaspi.kz из карточки Kaspi Bank в App Store. */
+@Composable
+private fun KaspiMark() {
+    Image(
+        painter = painterResource(Res.drawable.kaspi_official),
+        contentDescription = "Kaspi.kz",
+        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)),
+    )
 }
 
 @Composable
@@ -286,8 +338,22 @@ private fun PriceRow(
     labelBold: Boolean = false,
     valueFontSize: Int = 14
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = labelColor, fontSize = 14.sp, fontWeight = if (labelBold) FontWeight.Bold else FontWeight.Normal)
-        Text(value, color = valueColor, fontSize = valueFontSize.sp, fontWeight = FontWeight.Bold)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            color = labelColor,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = if (labelBold) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+        )
+        Text(
+            value,
+            color = valueColor,
+            fontSize = valueFontSize.sp,
+            lineHeight = (valueFontSize + 4).sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End,
+        )
     }
 }

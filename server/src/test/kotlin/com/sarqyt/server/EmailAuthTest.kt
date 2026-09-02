@@ -84,6 +84,24 @@ class EmailAuthTest {
     }
 
     @Test
+    fun `App Review входит постоянным кодом без доступа к почтовому ящику`() {
+        val gateway = FakeGateway(EmailGateway.Outcome.Sent)
+        val reviewEmail = "support@sarqytapp.com"
+        val service = auth(
+            gateway,
+            "APP_REVIEW_EMAIL" to reviewEmail,
+            "APP_REVIEW_CODE" to "482731",
+        )
+
+        assertNull(service.requestCode(reviewEmail))
+        assertNull(gateway.sentCode, "review-код не нужно отправлять во внешний почтовый ящик")
+        val (profile, isNew) = service.verify(reviewEmail, "482731")
+
+        assertEquals(reviewEmail, profile.email)
+        assertTrue(isNew)
+    }
+
+    @Test
     fun `кривой адрес отвергаем до похода к провайдеру`() {
         val gateway = FakeGateway(EmailGateway.Outcome.Sent)
         val service = auth(gateway)

@@ -6,6 +6,7 @@ import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.model.Review
 import com.sarqyt.model.UserProfile
 import kotlinx.serialization.Serializable
 
@@ -32,6 +33,32 @@ object Api {
     object Catalog {
         const val LISTINGS = "$BASE_PATH/listings"
         const val CITIES = "$BASE_PATH/cities"
+    }
+
+    /**
+     * Отзывы о заведениях.
+     *
+     * Список открыт всем: витрину смотрят и без входа, а оценка без
+     * возможности прочитать, за что она поставлена, ничего не значит.
+     * Писать может только тот, у кого есть закрытый заказ, — поэтому
+     * [ROOT] под авторизацией, а [forMerchant] нет.
+     */
+    object Reviews {
+        const val ROOT = "$BASE_PATH/reviews"
+
+        /** GET — отзывы одного заведения вместе со средней оценкой. */
+        fun forMerchant(merchantId: String) = "$BASE_PATH/merchants/$merchantId/reviews"
+
+        /**
+         * GET — отзывы, написанные самим пользователем.
+         *
+         * Клиенту нужен не столько их текст, сколько список заказов, за
+         * которые оценка уже стоит: иначе кнопка «Оценить» предлагается
+         * на заказ, оценённый вчера с другого устройства.
+         */
+        const val MINE = "$BASE_PATH/reviews/mine"
+        const val PHOTO = "$ROOT/photo"
+        fun report(id: String) = "$ROOT/$id/report"
     }
 
     object Orders {
@@ -81,6 +108,17 @@ object Api {
         const val PICKUP = "$BASE_PATH/merchant/orders/pickup"
         fun noShow(id: String) = "$BASE_PATH/merchant/orders/$id/no-show"
         const val PAYOUTS = "$BASE_PATH/merchant/payouts"
+
+        /**
+         * GET — отзывы о самом заведении.
+         *
+         * Отдельно от публичного [Api.Reviews.forMerchant]: кабинету не
+         * нужно знать свой идентификатор и подставлять его в адрес — он
+         * и так вошёл по токену. А заведение, читающее оценки о себе,
+         * не должно для этого ходить по адресу, открытому всему свету.
+         */
+        const val REVIEWS = "$BASE_PATH/merchant/reviews"
+        fun reviewReply(id: String) = "$REVIEWS/$id/reply"
         /**
          * PATCH — заведение правит свою карточку само.
          *
@@ -231,6 +269,24 @@ object ErrorCode {
     const val PHONE_REQUIRED = "PHONE_REQUIRED"
     /** IP в блок-листе админки: отличается от 401 — входить бесполезно. */
     const val FORBIDDEN = "FORBIDDEN"
+
+    /**
+     * Отзыв за этот заказ уже написан.
+     *
+     * Отдельно от [VALIDATION]: клиент на него не показывает ошибку, а
+     * убирает кнопку «Оценить» — оценка есть, просто список отзывов
+     * на устройстве устарел.
+     */
+    const val ALREADY_REVIEWED = "ALREADY_REVIEWED"
+
+    /**
+     * Заказ не даёт права на отзыв: он отменён или ещё не выдан.
+     *
+     * Оценку ставят за еду, которую забрали. Отменённый заказ — это
+     * ничего не случившееся, и оценивать в нём нечего.
+     */
+    const val REVIEW_NOT_ALLOWED = "REVIEW_NOT_ALLOWED"
+
 }
 
 // ── Auth ─────────────────────────────────────────────────────
@@ -408,6 +464,29 @@ data class OrdersResponse(val orders: List<Order>)
 
 @Serializable
 data class OkResponse(val ok: Boolean = true)
+
+// ── Отзывы ───────────────────────────────────────────────────
+
+/**
+ * Оценка за конкретный заказ.
+ *
+ * Заведение в запросе не называется: сервер берёт его из заказа. Иначе
+ * оценку можно было бы поставить одному заведению за заказ в другом.
+ */
+@Serializable
+data class CreateReviewRequest(
+    val orderId: String,
+    /** 1..5; всё остальное сервер отклоняет. */
+    val rating: Int,
+    val text: String = "",
+    val imageUrl: String = "",
+)
+
+@Serializable
+data class ReviewReplyRequest(val text: String)
+
+@Serializable
+data class ReviewsResponse(val reviews: List<Review>)
 
 // ── Мерчант ──────────────────────────────────────────────────
 

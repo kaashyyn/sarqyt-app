@@ -5,6 +5,8 @@ import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminPaths
 import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.AdminLoginRequest
+import com.sarqyt.api.AdminReviewsResponse
+import com.sarqyt.api.ReviewVisibilityRequest
 import com.sarqyt.api.AdminMerchantsResponse
 import com.sarqyt.api.AdminOrdersResponse
 import com.sarqyt.api.AdminOverview
@@ -21,13 +23,17 @@ import com.sarqyt.api.OrdersResponse
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
 import com.sarqyt.api.VerifyRequest
+import com.sarqyt.model.MerchantReviews
 import com.sarqyt.model.Order
+import com.sarqyt.model.Review
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.GeocodeRequest
 import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.CitiesResponse
+import com.sarqyt.api.CreateReviewRequest
+import com.sarqyt.api.ReviewsResponse
 import com.sarqyt.api.CityDto
 import com.sarqyt.api.CreateListingRequest
 import com.sarqyt.api.UpdateListingRequest
@@ -64,6 +70,7 @@ import com.sarqyt.api.PhotoUploadResponse
 import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
+
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.Category
@@ -193,6 +200,25 @@ class WebApi(
 
     suspend fun listing(id: Int): Listing {
         val r = client.get(url("${Api.Catalog.LISTINGS}/$id"))
+        return checked(r).body()
+    }
+
+    // ── Отзывы ───────────────────────────────────────────────
+
+    /** Отзывы заведения со средней оценкой. Открыто и без входа. */
+    suspend fun merchantReviews(merchantId: String): MerchantReviews {
+        val r = client.get(url(Api.Reviews.forMerchant(merchantId)))
+        return checked(r).body()
+    }
+
+    /** Свои отзывы: по ним страница заказов прячет «Оценить» у оценённых. */
+    suspend fun myReviews(): List<Review> {
+        val r = client.get(url(Api.Reviews.MINE)) { auth() }
+        return checked(r).body<ReviewsResponse>().reviews
+    }
+
+    suspend fun createReview(orderId: String, rating: Int, text: String): Review {
+        val r = client.post(url(Api.Reviews.ROOT)) { jsonBody(CreateReviewRequest(orderId, rating, text)) }
         return checked(r).body()
     }
 
@@ -382,6 +408,10 @@ class WebApi(
         return checked(r).body()
     }
 
+    /** Отзывы о самом заведении: id сервер берёт из токена кабинета. */
+    suspend fun merchantOwnReviews(): MerchantReviews =
+        checked(client.get(url(Api.Merchant.REVIEWS)) { auth() }).body()
+
     suspend fun payouts(): PayoutsResponse {
         val r = client.get(url(Api.Merchant.PAYOUTS)) { auth() }
         return checked(r).body()
@@ -466,6 +496,12 @@ class WebApi(
     suspend fun adminOverview(): AdminOverview =
         checked(client.get(url(admin.overview)) { auth() }).body()
 
+    suspend fun adminReviews(): AdminReviewsResponse =
+        checked(client.get(url(admin.reviews)) { auth() }).body()
+
+    suspend fun adminSetReviewHidden(id: String, hidden: Boolean): Review =
+        checked(client.patch(url(admin.reviewVisibility(id))) { jsonBody(ReviewVisibilityRequest(hidden)) }).body()
+
     suspend fun adminSecurity(): SecuritySnapshot =
         checked(client.get(url(admin.security)) { auth() }).body()
 
@@ -539,6 +575,9 @@ class WebApi(
         }
         return checked(client.get(url(admin.users + q)) { auth() }).body()
     }
+
+
+
 
     suspend fun adminMerchants(): AdminMerchantsResponse =
         checked(client.get(url(admin.merchants)) { auth() }).body()

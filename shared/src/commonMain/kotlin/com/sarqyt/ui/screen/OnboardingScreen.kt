@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,8 +26,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +42,7 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.i18n.title
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Gender
+
 
 /**
  * Онбординг после входа: телефон → имя → пол (необязательно) → возраст → готово.
@@ -48,10 +56,12 @@ import com.sarqyt.model.Gender
 fun OnboardingScreen(
     initialFirstName: String,
     initialPhone: String,
+
     onComplete: (firstName: String, lastName: String, gender: Gender?, age: Int?, phone: String) -> Unit,
     onSkip: (phone: String) -> Unit
 ) {
     val isDark = LocalDarkTheme.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val bg = if (isDark) DarkBackground else SlateCard
     val onBg = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
@@ -71,6 +81,7 @@ fun OnboardingScreen(
     var phoneDigits by remember { mutableStateOf(kzNationalDigits(initialPhone)) }
     var gender by remember { mutableStateOf<Gender?>(null) }
     var age by remember { mutableIntStateOf(25) }
+
 
     val stepTitle = when (step) {
         1 -> t("Ваш телефон", "Телефоныңыз", "Your phone")
@@ -120,7 +131,10 @@ fun OnboardingScreen(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(trackBg)
-                        .clickable { step-- },
+                        .clickable {
+                            keyboardController?.hide()
+                            step--
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(SqIcons.ArrowBack, contentDescription = t("Назад", "Артқа", "Back"), tint = muted, modifier = Modifier.size(16.dp))
@@ -148,7 +162,10 @@ fun OnboardingScreen(
                     fontWeight = FontWeight.Bold,
                     // Пропуск уносит с собой уже введённый номер: иначе
                     // человек вводит телефон и теряет его на следующем шаге.
-                    modifier = Modifier.clickable { onSkip(kzPhone(phoneDigits)) }
+                    modifier = Modifier.clickable {
+                        keyboardController?.hide()
+                        onSkip(kzPhone(phoneDigits))
+                    }
                 )
             }
         }
@@ -192,12 +209,17 @@ fun OnboardingScreen(
                     1 -> PhoneStep(
                         digits = phoneDigits,
                         onDigitsChange = { phoneDigits = it },
+                        onDone = { keyboardController?.hide() },
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle,
                         isDark = isDark
                     )
                     2 -> NameStep(
                         firstName = firstName,
                         onFirstNameChange = { firstName = it },
+                        onDone = {
+                            keyboardController?.hide()
+                            if (firstName.isNotBlank()) step = 3
+                        },
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle,
                         isDark = isDark
                     )
@@ -219,6 +241,7 @@ fun OnboardingScreen(
                         firstName = firstName,
                         gender = gender,
                         age = age,
+
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle
                     )
                 }
@@ -229,13 +252,16 @@ fun OnboardingScreen(
         Column(modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
             Button(
                 onClick = {
+                    keyboardController?.hide()
                     when (step) {
                         1 -> if (phoneReady) step = 2
                         2 -> if (firstName.isNotBlank()) step = 3
                         3 -> step = 4 // пол необязателен
                         4 -> step = 5
                         // Фамилия в анкете не спрашивается — на сервер уходит пустой.
-                        else -> onComplete(firstName.trim(), "", gender, age, kzPhone(phoneDigits))
+                        else -> {
+                            onComplete(firstName.trim(), "", gender, age, kzPhone(phoneDigits))
+                        }
                     }
                 },
                 enabled = when (step) {
@@ -330,6 +356,40 @@ private fun formatKzPhone(digits: String): String = buildString {
 }
 
 /**
+ * Пробелы видны пользователю, но не попадают в значение поля. Раньше
+ * отформатированная строка подавалась обратно в TextField на каждом символе,
+ * из-за чего iOS терял позицию курсора и ввод начинал дёргаться.
+ */
+private object KzPhoneVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text.take(KZ_PHONE_DIGITS)
+        val formatted = formatKzPhone(raw)
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                val safe = offset.coerceIn(0, raw.length)
+                return (safe + when {
+                    safe <= 3 -> 0
+                    safe <= 6 -> 1
+                    safe <= 8 -> 2
+                    else -> 3
+                }).coerceAtMost(formatted.length)
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                val safe = offset.coerceIn(0, formatted.length)
+                return (safe - when {
+                    safe <= 3 -> 0
+                    safe <= 7 -> 1
+                    safe <= 10 -> 2
+                    else -> 3
+                }).coerceIn(0, raw.length)
+            }
+        }
+        return TransformedText(AnnotatedString(formatted), mapping)
+    }
+}
+
+/**
  * Телефон — единственный обязательный шаг анкеты.
  *
  * Кодом он не подтверждается: вход в приложение идёт по почте, а номер
@@ -340,6 +400,7 @@ private fun formatKzPhone(digits: String): String = buildString {
 private fun PhoneStep(
     digits: String,
     onDigitsChange: (String) -> Unit,
+    onDone: () -> Unit,
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color,
     isDark: Boolean
 ) {
@@ -357,15 +418,26 @@ private fun PhoneStep(
     )
     Spacer(Modifier.height(28.dp))
     OutlinedTextField(
-        value = formatKzPhone(digits),
-        // Читаем только цифры: пробелы расставляет формат, и стирание
-        // должно убирать цифру, а не пробел перед ней.
-        onValueChange = { onDigitsChange(kzNationalDigits(it)) },
+        value = digits,
+        // В state лежат только цифры; пробелы добавляет visualTransformation,
+        // поэтому курсор остаётся стабильным и на iOS, и на Android.
+        onValueChange = { input ->
+            val normalized = kzNationalDigits(input)
+            onDigitsChange(normalized)
+            // Phone pad на iPhone, как и цифровая клавиатура OTP, не имеет
+            // Return/Done. После полного номера закрываем её сами.
+            if (normalized.length == KZ_PHONE_DIGITS) onDone()
+        },
         placeholder = { Text("707 123 45 67", color = subtle) },
         prefix = { Text("+7 ", color = onBg, fontWeight = FontWeight.Bold) },
         leadingIcon = { Icon(SqIcons.Phone, contentDescription = null, tint = subtle) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Phone,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        visualTransformation = KzPhoneVisualTransformation,
         textStyle = LocalTextStyle.current.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
@@ -394,6 +466,7 @@ private fun PhoneStep(
 private fun NameStep(
     firstName: String,
     onFirstNameChange: (String) -> Unit,
+    onDone: () -> Unit,
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color,
     isDark: Boolean
 ) {
@@ -407,7 +480,16 @@ private fun NameStep(
         fontSize = 14.sp,
     )
     Spacer(Modifier.height(28.dp))
-    OnboardField(firstName, onFirstNameChange, t("Введите имя", "Атыңызды енгізіңіз", "Enter your first name"), cardBg, border, onBg, subtle)
+    OnboardField(
+        firstName,
+        onFirstNameChange,
+        t("Введите имя", "Атыңызды енгізіңіз", "Enter your first name"),
+        onDone,
+        cardBg,
+        border,
+        onBg,
+        subtle,
+    )
 }
 
 @Composable
@@ -415,6 +497,7 @@ private fun OnboardField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
+    onDone: () -> Unit,
     cardBg: Color, border: Color, onBg: Color, subtle: Color
 ) {
     OutlinedTextField(
@@ -423,6 +506,8 @@ private fun OnboardField(
         placeholder = { Text(placeholder, color = subtle) },
         leadingIcon = { Icon(SqIcons.Person, contentDescription = null, tint = subtle) },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = cardBg,
@@ -622,6 +707,7 @@ private fun DoneStep(
     firstName: String,
     gender: Gender?,
     age: Int,
+
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color
 ) {
     Spacer(Modifier.height(24.dp))
@@ -673,7 +759,9 @@ private fun DoneStep(
             subtle,
         )
     }
+
 }
+
 
 @Composable
 private fun SummaryRow(icon: ImageVector, label: String, value: String, onBg: Color, subtle: Color) {

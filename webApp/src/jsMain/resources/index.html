@@ -8,7 +8,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sarqyt App — спаси еду рядом с тобой</title>
     <meta name="description" content="Sarqyt App — сюрприз-боксы из кафе, пекарен и ресторанов Казахстана со скидкой до 70%. Забери вкусную еду, которая иначе оказалась бы в мусорке.">
+    <meta name="robots" content="index,follow,max-image-preview:large">
     <meta name="theme-color" content="#07100D">
+    <meta name="csp-nonce" content="__CSP_NONCE__">
+    <link rel="canonical" href="https://sarqytapp.com/">
     <!-- Знак бренда во вкладке и закладках. SVG, а не .ico: один файл
          остаётся резким и в 16px во вкладке, и в 180px на плитке. -->
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -17,14 +20,22 @@
     <meta property="og:title" content="Sarqyt App — спаси еду рядом с тобой">
     <meta property="og:description" content="Сюрприз-боксы из кафе и пекарен со скидкой до 70%.">
     <meta property="og:type" content="website">
+    <meta property="og:url" content="https://sarqytapp.com/">
+    <meta property="og:site_name" content="Sarqyt App">
+    <meta property="og:locale" content="ru_KZ">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Sarqyt App — спаси еду рядом с тобой">
+    <meta name="twitter:description" content="Сюрприз-боксы из кафе и пекарен Казахстана со скидкой до 70%.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>
+    <style nonce="__CSP_NONCE__">
         /* Фон до загрузки бандла, чтобы не мигало белым. */
         html[data-theme="dark"] body { background: #07100D; }
         html[data-theme="light"] body { background: #F6F9F7; }
         body { margin: 0; }
+        .sq-noscript { max-width:720px; margin:64px auto; padding:24px; font-family:system-ui; color:#fff; }
+        .sq-noscript a { color:#6ee7b7; }
 
         /* Бегунок ползунка на партнёрском сайте.
            Здесь, а не в стилях Compose: вендорные псевдоэлементы вставляются
@@ -57,6 +68,14 @@
 </head>
 <body>
 <div id="root"></div>
-<script src="sarqyt-web.js"></script>
+<noscript>
+    <main class="sq-noscript">
+        <h1>Sarqyt App</h1>
+        <p>Сюрприз-боксы из кафе, пекарен и ресторанов Казахстана со скидкой до 70%.</p>
+        <p>Для работы витрины включите JavaScript.</p>
+        <a href="/privacy">Политика конфиденциальности</a>
+    </main>
+</noscript>
+<script defer src="sarqyt-web.js"></script>
 </body>
 </html>

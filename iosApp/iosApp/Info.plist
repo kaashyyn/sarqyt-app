@@ -44,6 +44,13 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 	<!-- Схемы, о которых приложение спрашивает систему через canOpenURL.
 	     Без записи здесь iOS отвечает «не установлено» даже на стоящий
 	     2ГИС, и адрес всегда открывался бы в Apple Maps. -->
@@ -59,6 +66,15 @@
 	     приложение, которое не видит сервера. -->
 	<key>ApiBaseUrl</key>
 	<string>$(SARQYT_API_BASE_URL)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID защищает ваши билеты и код выдачи от посторонних.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Чтобы добавить фотографию содержимого бокса к вашему отзыву.</string>
+	<!-- Геопозиция спрашивается по нажатию «рядом со мной» на витрине,
+	     не на запуске. Без неё приложение работает целиком: расстояние
+	     тогда считается от центра выбранного города. -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Чтобы показать боксы рядом с вами и честное расстояние до заведения.</string>
 	<!-- Аналог KASPI_PAY_URL из BuildConfig на Android.
 	     Пусто — платёж инициирует сервер. -->
 	<key>KaspiPayUrl</key>

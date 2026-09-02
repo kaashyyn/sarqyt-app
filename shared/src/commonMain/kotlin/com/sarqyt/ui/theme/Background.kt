@@ -89,6 +89,37 @@ fun Modifier.sarqytBackground(): Modifier {
     }
 }
 
+/** Тёмно-зелёное бренд-полотно для входа: глубина и ою, но без листьев. */
+@Composable
+fun Modifier.sarqytBrandBackground(): Modifier {
+    val horns = remember { hornsTile() }
+    val diamonds = remember { diamondsTile() }
+    return drawBehind {
+        drawRect(
+            Brush.linearGradient(
+                listOf(Color(0xFF119D70), Color(0xFF075036)),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            )
+        )
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color(0xFF78D8A4).copy(alpha = 0.18f), Color.Transparent),
+                center = Offset(size.width * 0.92f, size.height * 0.08f),
+                radius = size.minDimension * 0.7f,
+            )
+        )
+        drawRect(
+            Brush.radialGradient(
+                listOf(Color.Black.copy(alpha = 0.20f), Color.Transparent),
+                center = Offset(size.width * 0.15f, size.height * 0.85f),
+                radius = size.minDimension * 0.75f,
+            )
+        )
+        drawOrnament(horns, diamonds, Color.White, true)
+    }
+}
+
 // ── Орнамент ─────────────────────────────────────────────────
 
 /** Сторона плитки. Та же, что в маске на сайте (`mask-size: 215px`). */

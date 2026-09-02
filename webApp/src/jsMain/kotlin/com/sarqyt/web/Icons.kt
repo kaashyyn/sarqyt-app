@@ -223,6 +223,10 @@ object Ic {
     fun star(size: Int = 14) =
         """<svg width="$size" height="$size" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5-4.8-4.6 6.6-.9Z"/></svg>"""
 
+    /** Пустая звезда: непоставленные баллы в оценке и в форме отзыва. */
+    fun starOutline(size: Int = 14) =
+        """<svg width="$size" height="$size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5-4.8-4.6 6.6-.9Z"/></svg>"""
+
     fun pause(size: Int = 14) =
         """<svg width="$size" height="$size" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>"""
 

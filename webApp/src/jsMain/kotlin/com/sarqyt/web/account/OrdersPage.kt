@@ -9,9 +9,12 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.web.Ic
+import com.sarqyt.web.RS
+import com.sarqyt.web.ReviewForm
 import com.sarqyt.web.Icon
 import com.sarqyt.web.cart.CS
 import com.sarqyt.web.oneDecimal
+import com.sarqyt.web.Stars
 import com.sarqyt.web.i18n.count
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.i18n.title
@@ -157,6 +160,44 @@ private fun OrderCard(store: AccountStore, order: Order, showCode: Boolean) {
                     else -> classes(OS.tag, OS.tagDead)
                 }
             }) { Text(order.status.title()) }
+        }
+
+        // Оценить можно то, что заведение закрыло: выданный бокс и
+        // несостоявшуюся выдачу. Отменённый заказ — событие, которого
+        // не было, оценивать в нём нечего.
+        val reviewable = order.status == OrderStatus.PICKED_UP || order.status == OrderStatus.NO_SHOW
+        val myReview = store.myReviews.find { it.orderId == order.id }
+
+        if (reviewable && myReview != null) {
+            // Свой отзыв виден на месте кнопки: иначе человек не знает,
+            // дошла ли оценка, и ставит её второй раз.
+            Div({ classes(RS.form) }) {
+                Div({ classes(RS.formTitle) }) {
+                    Text(t("Ваша оценка", "Сіздің бағаңыз", "Your rating"))
+                }
+                Stars(myReview.rating, size = 16)
+                if (myReview.text.isNotBlank()) {
+                    P({ classes(RS.itemText) }) { Text(myReview.text) }
+                }
+            }
+        } else if (reviewable) {
+            if (store.reviewOrderId == order.id) {
+                ReviewForm(
+                    sending = store.reviewSending,
+                    onCancel = { store.closeReview() },
+                    onSubmit = { rating, text -> store.submitReview(order.id, rating, text) },
+                )
+            } else {
+                Div({ classes(OS.actions) }) {
+                    Button({
+                        classes(RS.rateBtn)
+                        onClick { store.openReview(order.id) }
+                    }) {
+                        Icon(Ic.starOutline(15))
+                        Text(t("Оценить заведение", "Орынды бағалау", "Rate this place"))
+                    }
+                }
+            }
         }
 
         if (showCode && order.pickupCode.isNotBlank()) {

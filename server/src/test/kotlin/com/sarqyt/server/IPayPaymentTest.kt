@@ -258,6 +258,30 @@ class IPayPaymentTest {
     }
 
     @Test
+    fun `опрос статуса из приложения восстанавливает заказ при потерянном вебхуке`() {
+        val intent = orders.initPayment(BUYER, listingId)
+        gateway.status = ProviderPaymentStatus.PAID
+
+        val view = orders.paymentView(BUYER, intent.paymentId)
+
+        assertEquals(PaymentStatus.SUCCESS, view.status)
+        assertTrue(view.order != null, "оплаченному пользователю сразу возвращается заказ")
+        assertEquals(1, transaction { Orders.selectAll().count() })
+        assertEquals(2, bagsLeft(), "оплаченный резерв не возвращается на витрину")
+    }
+
+    @Test
+    fun `опрос статуса освобождает отменённый QR`() {
+        val intent = orders.initPayment(BUYER, listingId)
+        gateway.status = ProviderPaymentStatus.LOST
+
+        val view = orders.paymentView(BUYER, intent.paymentId)
+
+        assertEquals(PaymentStatus.FAILED, view.status)
+        assertEquals(3, bagsLeft(), "отменённый резерв снова доступен")
+    }
+
+    @Test
     fun `неоплаченный QR по истечении срока возвращает бокс на витрину`() {
         val intent = orders.initPayment(BUYER, listingId)
         expire(intent.paymentId)

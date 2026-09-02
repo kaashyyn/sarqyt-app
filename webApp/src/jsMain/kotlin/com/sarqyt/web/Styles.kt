@@ -822,6 +822,23 @@ object S : StyleSheet() {
 
     val ratingStar by style { property("color", Tok.accent); property("display", "flex") }
 
+    /**
+     * Оценка как кнопка: она открывает отзывы. Своей рамки и фона нет —
+     * в строке меты она должна читаться как текст, а не как элемент формы.
+     */
+    val ratingBtn by style {
+        property("border", "0")
+        property("background", "transparent")
+        property("padding", "0")
+        property("font", "inherit")
+        property("cursor", "pointer")
+    }
+
+    val ratingCount by style {
+        property("color", Tok.textDim)
+        property("font-weight", "600")
+    }
+
     val cardFoot by style {
         property("margin-top", "auto")
         property("padding-top", "10px")

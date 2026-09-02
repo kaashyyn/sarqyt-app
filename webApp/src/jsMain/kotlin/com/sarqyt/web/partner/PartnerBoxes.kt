@@ -11,6 +11,7 @@ import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
 import com.sarqyt.web.i18n.count
 import com.sarqyt.web.i18n.t
+import com.sarqyt.web.nowEpochSeconds
 import com.sarqyt.web.tenge
 import kotlinx.browser.document
 import kotlinx.browser.window
@@ -807,9 +808,16 @@ private fun ListingRow(
             }
         }
 
-        Span({ classes(PS.tag, if (l.bagsLeft > 0) PS.tagDone else PS.tagDead) }) {
+        // Окно закрылось — бокс уже не на витрине, но до конца суток
+        // остаётся в кабинете: по нему считается сегодняшняя выручка.
+        // Без этой подписи закрытый бокс не отличить от живого.
+        val closed = l.isExpiredAt(nowEpochSeconds())
+
+        Span({ classes(PS.tag, if (l.bagsLeft > 0 && !closed) PS.tagDone else PS.tagDead) }) {
             Text(
-                if (l.bagsLeft > 0) {
+                if (closed) {
+                    t("Окно выдачи закрыто", "Беру терезесі жабылды", "Pickup window closed")
+                } else if (l.bagsLeft > 0) {
                     t(
                         "${l.bagsLeft} из ${l.bagsTotal} осталось",
                         "${l.bagsTotal}-тен ${l.bagsLeft} қалды",

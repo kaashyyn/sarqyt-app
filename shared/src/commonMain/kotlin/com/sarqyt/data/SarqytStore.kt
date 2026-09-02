@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.sarqyt.model.City
 import com.sarqyt.model.Order
 import com.sarqyt.model.UserProfile
@@ -33,10 +34,25 @@ data class PersistedState(
     /** Язык интерфейса: RU, KZ или EN. */
     val language: String = "RU",
     val notificationsEnabled: Boolean = true,
+    val biometricEnabled: Boolean = false,
+    /** Пользователь уже видел уведомление о локальном хранении данных. */
+    val storageNoticeAccepted: Boolean = false,
     /** Кэш заказов: показать список сразу, не дожидаясь сети. */
     val orders: List<Order> = emptyList(),
     val savedMoney: Int = 0,
-    val savedCo2: Float = 0f
+    val savedCo2: Float = 0f,
+    /** Избранные заведения: ключи `Listing.venueKey`. */
+    val favourites: Set<String> = emptySet(),
+    /**
+     * Корзина: идентификатор бокса → количество.
+     *
+     * Хранятся только номера, а не сами боксы: за ночь у бокса меняется
+     * остаток, а то и вся публикация, и восстановленная из файла карточка
+     * обещала бы цену, которой уже нет. Содержимое подтягивается из
+     * свежего каталога при первом же его ответе.
+     */
+    val cart: Map<Int, Int> = emptyMap(),
+
 )
 
 /**
@@ -67,9 +83,14 @@ class SarqytStore(filePath: String) {
             themeMode = p[KEY_THEME] ?: "SYSTEM",
             language = p[KEY_LANG] ?: "RU",
             notificationsEnabled = p[KEY_NOTIFICATIONS] ?: true,
+            biometricEnabled = p[KEY_BIOMETRIC] ?: false,
+            storageNoticeAccepted = p[KEY_STORAGE_NOTICE] ?: false,
             orders = p[KEY_ORDERS]?.let { decode(it, emptyList()) } ?: emptyList(),
             savedMoney = p[KEY_SAVED_MONEY] ?: 0,
-            savedCo2 = p[KEY_SAVED_CO2] ?: 0f
+            savedCo2 = p[KEY_SAVED_CO2] ?: 0f,
+            favourites = p[KEY_FAVOURITES] ?: emptySet(),
+            cart = p[KEY_CART]?.let { decode(it, emptyMap()) } ?: emptyMap(),
+
         )
     }
 
@@ -84,9 +105,14 @@ class SarqytStore(filePath: String) {
             p[KEY_THEME] = state.themeMode
             p[KEY_LANG] = state.language
             p[KEY_NOTIFICATIONS] = state.notificationsEnabled
+            p[KEY_BIOMETRIC] = state.biometricEnabled
+            p[KEY_STORAGE_NOTICE] = state.storageNoticeAccepted
             p[KEY_ORDERS] = json.encodeToString(state.orders)
             p[KEY_SAVED_MONEY] = state.savedMoney
             p[KEY_SAVED_CO2] = state.savedCo2
+            p[KEY_FAVOURITES] = state.favourites
+            p[KEY_CART] = json.encodeToString(state.cart)
+
         }
     }
 
@@ -110,8 +136,13 @@ class SarqytStore(filePath: String) {
         val KEY_THEME = stringPreferencesKey("theme_mode")
         val KEY_LANG = stringPreferencesKey("language")
         val KEY_NOTIFICATIONS = booleanPreferencesKey("notifications")
+        val KEY_BIOMETRIC = booleanPreferencesKey("biometric_enabled")
+        val KEY_STORAGE_NOTICE = booleanPreferencesKey("storage_notice_accepted")
         val KEY_ORDERS = stringPreferencesKey("orders")
         val KEY_SAVED_MONEY = intPreferencesKey("saved_money")
         val KEY_SAVED_CO2 = floatPreferencesKey("saved_co2")
+        val KEY_FAVOURITES = stringSetPreferencesKey("favourites")
+        val KEY_CART = stringPreferencesKey("cart")
+
     }
 }

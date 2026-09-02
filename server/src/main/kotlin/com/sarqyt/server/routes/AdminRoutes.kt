@@ -3,6 +3,8 @@ package com.sarqyt.server.routes
 import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminLoginRequest
+import com.sarqyt.api.AdminReviewsResponse
+import com.sarqyt.api.ReviewVisibilityRequest
 import com.sarqyt.api.AdminMerchantsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.BanRequest
@@ -16,6 +18,7 @@ import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.PayMerchantRequest
 import com.sarqyt.api.OkResponse
+
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
@@ -28,6 +31,8 @@ import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.OrderService
+
+import com.sarqyt.server.service.ReviewService
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receive
@@ -62,6 +67,8 @@ fun Route.adminRoutes(
     orders: OrderService,
     geocoder: Geocoder,
     contracts: ContractService,
+    reviews: ReviewService,
+
 ) {
     if (!config.adminEnabled) return
 
@@ -103,6 +110,12 @@ fun Route.adminRoutes(
         }
 
         get(paths.overview) { call.respond(admin.overview()) }
+
+        get(paths.reviews) { call.respond(AdminReviewsResponse(reviews.forModeration())) }
+        patch(paths.reviewVisibility("{id}")) {
+            val body = call.receive<ReviewVisibilityRequest>()
+            call.respond(reviews.setHidden(call.parameters["id"].orEmpty(), body.hidden))
+        }
 
         // ── Безопасность ─────────────────────────────────────
 
@@ -170,6 +183,9 @@ fun Route.adminRoutes(
                 ),
             )
         }
+
+
+
 
         patch("${paths.orders}/{id}/cancel") {
             val id = call.parameters["id"].orEmpty()

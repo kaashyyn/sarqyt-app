@@ -1,11 +1,30 @@
 package com.sarqyt.platform
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import platform.Foundation.NSDate
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
+import platform.Foundation.NSData
+import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSUserDefaults
+import platform.Foundation.writeToFile
 import platform.Foundation.NSUserDomainMask
+import platform.Foundation.timeIntervalSince1970
+import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
+import platform.UIKit.UIImagePickerController
+import platform.UIKit.UIImagePickerControllerDelegateProtocol
+import platform.UIKit.UIImagePickerControllerOriginalImage
+import platform.UIKit.UINavigationControllerDelegateProtocol
+import platform.darwin.NSObject
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import platform.posix.memcpy
+import okio.FileSystem
+import okio.Path.Companion.toPath
 
 actual fun openUrl(url: String) {
     val nsUrl = NSURL.URLWithString(url) ?: return
@@ -44,4 +63,57 @@ actual fun dataStoreFilePath(): String {
     )
     return requireNotNull(documents?.path) { "Не удалось определить Documents-каталог" } +
         "/sarqyt.preferences_pb"
+}
+
+actual fun nowEpochSeconds(): Long = NSDate().timeIntervalSince1970.toLong()
+
+private fun topController() = UIApplication.sharedApplication.keyWindow?.rootViewController
+
+@OptIn(ExperimentalForeignApi::class)
+private fun NSData.toByteArray(): ByteArray = ByteArray(length.toInt()).also { out ->
+    if (out.isNotEmpty()) out.usePinned { pinned -> memcpy(pinned.addressOf(0), bytes, length) }
+}
+
+private class PhotoDelegate(
+    private val result: (ByteArray, String) -> Unit,
+    private val error: (String) -> Unit,
+) : NSObject(), UIImagePickerControllerDelegateProtocol, UINavigationControllerDelegateProtocol {
+    override fun imagePickerController(picker: UIImagePickerController, didFinishPickingMediaWithInfo: Map<Any?, *>) {
+        val image = didFinishPickingMediaWithInfo[UIImagePickerControllerOriginalImage] as? UIImage
+        val data = image?.let { UIImageJPEGRepresentation(it, .86) }
+        picker.dismissViewControllerAnimated(true, completion = null)
+        if (data == null) error("Не удалось прочитать фотографию")
+        else result(data.toByteArray(), "image/jpeg")
+        photoDelegate = null
+    }
+
+    override fun imagePickerControllerDidCancel(picker: UIImagePickerController) {
+        picker.dismissViewControllerAnimated(true, completion = null)
+        photoDelegate = null
+    }
+}
+
+private var photoDelegate: PhotoDelegate? = null
+
+actual fun pickPhoto(onResult: (ByteArray, String) -> Unit, onError: (String) -> Unit) {
+    val controller = topController() ?: return onError("Выбор фото пока недоступен")
+    val picker = UIImagePickerController()
+    photoDelegate = PhotoDelegate(onResult, onError)
+    picker.delegate = photoDelegate
+    controller.presentViewController(picker, animated = true, completion = null)
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun shareFile(bytes: ByteArray, fileName: String, mimeType: String) {
+    val path = NSTemporaryDirectory() + fileName
+    runCatching { FileSystem.SYSTEM.write(path.toPath()) { write(bytes) } }.getOrElse { return }
+    val controller = topController() ?: return
+    val share = UIActivityViewController(listOf(NSURL.fileURLWithPath(path)), null)
+    controller.presentViewController(share, animated = true, completion = null)
+}
+
+actual fun loadPartnerLanguage(): String = NSUserDefaults.standardUserDefaults.stringForKey("partner.language") ?: "RU"
+
+actual fun savePartnerLanguage(value: String) {
+    NSUserDefaults.standardUserDefaults.setObject(value, forKey = "partner.language")
 }

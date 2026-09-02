@@ -95,9 +95,34 @@ fun VenueCard(
             H3({ classes(S.cardTitle) }) { Text(v.headline) }
 
             Div({ classes(S.cardMeta) }) {
-                Span({ classes(S.rating) }) {
+                // Оценка кликабельна: цифра без текста ничего не говорит,
+                // а человек, выбирающий между двумя пекарнями, хочет
+                // прочитать, за что её поставили.
+                Button({
+                    classes(S.rating, S.ratingBtn)
+                    attr("type", "button")
+                    attr(
+                        "aria-label",
+                        if (v.reviewCount > 0) {
+                            t(
+                                "Отзывы: ${v.reviewCount}",
+                                "Пікірлер: ${v.reviewCount}",
+                                "Reviews: ${v.reviewCount}",
+                            )
+                        } else {
+                            t("Отзывы", "Пікірлер", "Reviews")
+                        },
+                    )
+                    onClick { state.openReviews(v) }
+                }) {
                     Icon(Ic.star(), S.ratingStar)
                     Text(v.rating.toDouble().oneDecimal())
+                    // Число отзывов рядом с оценкой: «4.8» у заведения
+                    // с сорока отзывами и у только что подключённого —
+                    // это разные 4.8, и человек вправе их различать.
+                    if (v.reviewCount > 0) {
+                        Span({ classes(S.ratingCount) }) { Text("(${v.reviewCount})") }
+                    }
                 }
                 MetaDot()
                 Span { Text(v.category.title()) }

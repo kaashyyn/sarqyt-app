@@ -283,11 +283,7 @@ private fun ScrollHint(
     }
 }
 
-/**
- * Записи о сервисе. Слово в слово с сайтом (`webApp/.../Pages.kt`) — кроме
- * одного места: там «небольшая команда», здесь честно сказано, что человек
- * один. Сайт правится отдельно.
- */
+/** Записи о сервисе. Сайт правится отдельно (`webApp/.../Pages.kt`). */
 @Composable
 private fun newsEntries(): List<NewsEntry> = listOf(
     NewsEntry(
@@ -313,21 +309,21 @@ private fun newsEntries(): List<NewsEntry> = listOf(
         icon = SqIcons.Person,
         badge = t("Кто мы", "Біз кімбіз", "Who we are"),
         title = t(
-            "Сарқыт делает один человек",
-            "Сарқытты бір адам жасайды",
-            "Sarqyt is built by one person",
+            "Как появилась идея Сарқыт",
+            "Сарқыт идеясы қалай пайда болды",
+            "How the idea for Sarqyt began",
         ),
         tint = Color(0xFF60A5FA) to Color(0xFF2563EB),
         body = t(
-            "Приложение, сайт и кабинет для заведений я пишу сам, один, из Алматы — и сам же отвечаю " +
-                "на письма. Если что-то работает не так или есть предложение, пишите на $SUPPORT_MAIL: " +
-                "письмо дойдёт до того, кто это писал.",
-            "Қосымшаны, сайтты және мекемелерге арналған кабинетті Алматыда өзім, жалғыз жазамын — " +
-                "хаттарға да өзім жауап беремін. Бірдеңе дұрыс жұмыс істемесе немесе ұсынысыңыз болса, " +
-                "$SUPPORT_MAIL мекенжайына жазыңыз: хат оны жазған адамға жетеді.",
-            "I build the app, the site and the venue dashboard myself, alone, from Almaty — and I answer " +
-                "the mail myself too. If something is broken or you have an idea, write to $SUPPORT_MAIL: " +
-                "it reaches the person who wrote the thing.",
+            "Идея Сарқыт появилась из простой мысли: к концу дня в заведениях остаётся хорошая еда, " +
+                "которая может найти своего покупателя. Так появился сервис, где заведения собирают её " +
+                "в сюрприз-боксы, а люди забирают их по выгодной цене — экономя деньги и помогая сокращать отходы.",
+            "Сарқыт идеясы қарапайым ойдан туды: күн соңында мекемелерде өз сатып алушысын таба алатын " +
+                "сапалы тағам қалады. Осылайша мекемелер оны тосын бокстарға жинайтын, ал адамдар тиімді " +
+                "бағамен алып, ақшасын үнемдеп әрі қалдықты азайтуға көмектесетін сервис пайда болды.",
+            "The idea for Sarqyt began with a simple thought: at the end of the day, venues still have good " +
+                "food that can find a buyer. That became a service where venues pack it into surprise boxes " +
+                "and people collect them at a better price — saving money and helping reduce waste.",
         ),
     ),
     NewsEntry(

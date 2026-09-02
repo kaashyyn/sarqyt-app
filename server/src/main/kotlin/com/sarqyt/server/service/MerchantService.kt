@@ -25,6 +25,7 @@ import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.lessEq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -34,6 +35,15 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 private val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(KZ_ZONE)
+
+/**
+ * Полночь сегодняшнего дня по времени Казахстана.
+ *
+ * Сутки считаются местные, а не UTC: в пять утра по UTC в Алматы уже
+ * одиннадцать, и вчерашним по гринвичу боксом здесь всё ещё торгуют.
+ */
+private fun startOfToday(): java.time.Instant =
+    LocalDate.now(KZ_ZONE).atStartOfDay(KZ_ZONE).toInstant()
 private val ISO: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
 
 /** Кабинет заведения (BACKEND_TZ.md §4.7). */
@@ -57,12 +67,52 @@ class MerchantService(private val config: Config) {
         Merchants.selectAll().where { Merchants.id eq id }.limit(1).map { it.toMerchantDto() }.firstOrNull()
     }
 
+    /**
+     * Боксы заведения в кабинете.
+     *
+     * Срок службы бокса — сутки его выдачи. Вчерашнее и всё, что старше,
+     * из кабинета уходит: раньше срока не было вовсе, и боксы копились
+     * в списке «Опубликованные» с начала работы заведения — каждое утро
+     * приходилось глазами искать сегодняшние среди позавчерашних, а
+     * подпись «гости видят их прямо сейчас» была неправдой: витрина
+     * фильтрует по окну выдачи и вчерашнее не показывает.
+     *
+     * Сегодняшнее остаётся до конца суток, даже когда окно уже закрылось.
+     * Кабинет считает по этому списку выручку дня, и бокс, исчезнувший
+     * в 21:00, обнулял бы заведению всю сегодняшнюю статистику.
+     *
+     * История выдачи от этого не страдает: заказы живут в своей вкладке
+     * и на бокс не смотрят.
+     */
     fun listings(merchantId: String): List<Listing> = transaction {
+        val dayStart = startOfToday()
         Listings
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
-            .selectAll().where { (Listings.merchantId eq merchantId) and (Listings.active eq true) }
+            .selectAll().where {
+                (Listings.merchantId eq merchantId) and
+                    (Listings.active eq true) and
+                    (Listings.pickupTo greater dayStart)
+            }
             .orderBy(Listings.pickupFrom to SortOrder.ASC)
             .map { it.toListing() }
+    }
+
+    /**
+     * Снять с публикации всё, чьи сутки выдачи прошли.
+     *
+     * Выборки и так фильтруют по времени, но флаг в базе нужен: без него
+     * `active = true` навсегда остаётся у боксов позапрошлого года, и
+     * каждый запрос витрины перебирает их заново. Граница та же, что
+     * у кабинета, — начало сегодняшнего дня: снять бокс раньше значило бы
+     * убрать его из кабинета в тот же вечер. Заказы на такие боксы
+     * не трогаются: их выдают по коду, а не по публикации.
+     *
+     * @return сколько боксов сняли
+     */
+    fun expireStaleListings(): Int = transaction {
+        Listings.update({ (Listings.active eq true) and (Listings.pickupTo lessEq startOfToday()) }) {
+            it[active] = false
+        }
     }
 
     /**

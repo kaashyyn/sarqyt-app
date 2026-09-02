@@ -67,8 +67,7 @@ interface PaymentProvider {
  * Симуляция: платёж подтверждается сразу после создания.
  *
  * Единственный режим, в котором заказ появляется без денег, поэтому
- * [Config.validate] не даёт включить его на публичном сервере без
- * явного `ALLOW_DEMO_MODE`.
+ * [Config.validate] безусловно запрещает включать его на публичном сервере.
  */
 object SimulatedProvider : PaymentProvider {
     override val id = ProviderId.MANUAL
