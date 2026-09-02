@@ -234,10 +234,6 @@ private fun BannerCard(b: Banner) {
         Span({ classes(S.bannerTag) }) { Text(b.tag) }
         H3({ classes(S.bannerTitle) }) { Text(b.title) }
         P({ classes(S.bannerText) }) { Text(b.text) }
-        Span({ classes(S.bannerPromo) }) {
-            Text(t("Промокод", "Промокод", "Promo code"))
-            Span({ style { property("font-family", Tok.fontDisplay); property("letter-spacing", ".06em") } }) { Text(b.promo) }
-        }
     }
 }
 

@@ -616,19 +616,6 @@ object S : StyleSheet() {
         property("line-height", "1.5")
     }
 
-    val bannerPromo by style {
-        property("margin-top", "22px")
-        property("align-self", "flex-start")
-        property("display", "inline-flex")
-        property("align-items", "center")
-        property("gap", "10px")
-        property("background", "#fff")
-        property("color", "#064E3B")
-        property("font-weight", "800")
-        property("font-size", "15px")
-        property("padding", "12px 20px")
-        property("border-radius", "999px")
-    }
 
     val bannerCtrl by style {
         property("display", "flex")

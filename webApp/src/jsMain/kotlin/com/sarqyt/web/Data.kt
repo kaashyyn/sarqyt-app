@@ -49,7 +49,6 @@ data class Banner(
     val tag: String,
     val title: String,
     val text: String,
-    val promo: String,
 )
 
 private const val U = "https://images.unsplash.com/photo-"
@@ -69,7 +68,6 @@ fun banners(): List<Banner> = listOf(
             "Қосымшаны жүктеп ал, алғашқы боксты алып кет және көз жеткіз: тағам құтқару — дәмді әрі тиімді.",
             "Install the app, take your first box and see for yourself: saving food is tasty and cheap.",
         ),
-        "SARQYT1000",
     ),
     Banner(
         "linear-gradient(120deg,#0B3B2E,#166534 60%,#14532D)", "${U}1565299585323-38d6b0865b47$Q",
@@ -80,7 +78,6 @@ fun banners(): List<Banner> = listOf(
             "Үй асханаларынан мәнті, самса, лағман және бесбармақ — кешке үш есе арзан.",
             "Manty, samsa, lagman and beshbarmak from home kitchens — three times cheaper in the evening.",
         ),
-        "DASTARQAN",
     ),
     Banner(
         "linear-gradient(120deg,#134E4A,#0F766E 50%,#047857)", "${U}1542838132-92c53300491e$Q",
@@ -91,7 +88,6 @@ fun banners(): List<Banner> = listOf(
             "Жақын дүкендерден балғын көкөніс, сүт өнімдері және нан — мерзімі қысқа, бірақ сапасы тамаша.",
             "Fresh vegetables, dairy and bread from supermarkets nearby — short shelf life, perfect condition.",
         ),
-        "MARKET70",
     ),
     Banner(
         "linear-gradient(120deg,#065F46,#0D9488 55%,#064E3B)", "${U}1495474472287-4d71bcdd2085$Q",
@@ -102,7 +98,6 @@ fun banners(): List<Banner> = listOf(
             "Кофеханалар кешегі нанын таңертең береді — ол әлі де балғын, тек «бүгінгі» емес.",
             "Coffee shops sell yesterday’s pastry in the morning — still fresh, just not “today’s”.",
         ),
-        "MORNING990",
     ),
 )
 
