@@ -33,6 +33,7 @@ import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
+import com.sarqyt.api.NewsItemDto
 import com.sarqyt.platform.GeoPoint
 import kotlin.math.*
 
@@ -52,6 +53,7 @@ import kotlin.math.*
 @Composable
 fun FeedScreen(
     listings: List<Listing>,
+    news: List<NewsItemDto> = emptyList(),
     selectedCategory: Category,
     /**
      * Запрос из панели поиска в шапке. Пока он не пуст, витрина уступает
@@ -182,7 +184,7 @@ fun FeedScreen(
         // Лента о сервисе — сразу под эко-вкладом, до самих боксов: это
         // первое, что человек читает о Сарқыте, и внизу витрины, за
         // десятком карточек, до неё доходили единицы.
-        item(key = "news", contentType = "news") { NewsFeed() }
+        item(key = "news", contentType = "news") { NewsFeed(news) }
 
         item(key = "nearby_header", contentType = "section_header") {
             Row(
@@ -416,7 +418,7 @@ private fun FeedHero(listing: Listing?, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(224.dp)
+            .height(252.dp)
             .padding(horizontal = 20.dp, vertical = 12.dp)
             .clip(shape)
             .background(if (isDark) DarkCard else SlateCard)
@@ -453,8 +455,8 @@ private fun FeedHero(listing: Listing?, onClick: () -> Unit) {
             Text(
                 t("Спасите\nвкусное сегодня", "Дәмдіні бүгін\nқұтқарыңыз", "Save something\ndelicious today"),
                 color = Color(0xFFF8F2E5),
-                fontSize = 36.sp,
-                lineHeight = 36.sp,
+                fontSize = 32.sp,
+                lineHeight = 33.sp,
                 fontWeight = FontWeight.Black,
                 letterSpacing = (-1.2).sp,
             )
@@ -471,7 +473,7 @@ private fun FeedHero(listing: Listing?, onClick: () -> Unit) {
 private fun HeroChip(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, coral: Boolean = false) {
     Row(
         modifier = Modifier
-            .height(48.dp)
+            .height(42.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xD9142A21))
             .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
@@ -480,7 +482,7 @@ private fun HeroChip(icon: androidx.compose.ui.graphics.vector.ImageVector, text
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(icon, contentDescription = null, tint = if (coral) Color(0xFFFF7257) else Color.White, modifier = Modifier.size(15.dp))
-        Text(text, color = if (coral) Color(0xFFFF7257) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Text(text, color = if (coral) Color(0xFFFF7257) else Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
     }
 }
 

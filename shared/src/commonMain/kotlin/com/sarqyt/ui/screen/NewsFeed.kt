@@ -27,9 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sarqyt.api.DEFAULT_SERVICE_FEE
-import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.ui.icons.SqIcons
+import com.sarqyt.api.NewsItemDto
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 
@@ -57,13 +56,15 @@ private val ITEM_HEIGHT = 108.dp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewsFeed() {
+fun NewsFeed(remoteEntries: List<NewsItemDto> = emptyList()) {
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkBackgroundElevated else SlateCard
     val border = if (isDark) DarkBorder else SlateBorder
     // Тексты собираются здесь, а не внутри `items`: там уже не composable,
     // и перевод оттуда не позвать.
-    val entries = newsEntries()
+    val entries = if (remoteEntries.isEmpty()) newsEntries() else remoteEntries.map { item ->
+        NewsEntry(item.id, SqIcons.Info, item.badge, item.title, item.body, Color(0xFF60A5FA) to Color(0xFF2563EB))
+    }
 
     var opened by remember { mutableStateOf<NewsEntry?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -327,25 +328,24 @@ private fun newsEntries(): List<NewsEntry> = listOf(
         ),
     ),
     NewsEntry(
-        id = "money",
-        icon = SqIcons.Payments,
-        badge = t("Честно о деньгах", "Ақша туралы ашық", "Money, plainly"),
+        id = "updates",
+        icon = SqIcons.Info,
+        badge = t("Обновление", "Жаңарту", "What’s new"),
         title = t(
-            "Сервисный сбор $DEFAULT_SERVICE_FEE ₸ + $SERVICE_FEE_PERCENT%",
-            "Сервистік алым $DEFAULT_SERVICE_FEE ₸ + $SERVICE_FEE_PERCENT%",
-            "Service fee: $DEFAULT_SERVICE_FEE ₸ + $SERVICE_FEE_PERCENT%",
+            "Что нового в Sarqyt",
+            "Sarqyt-та не жаңалық бар",
+            "What’s new in Sarqyt",
         ),
         tint = Color(0xFFFBBF24) to Color(0xFFD97706),
         body = t(
-            "Его платит покупатель сверх цены бокса — это весь наш доход, и он виден отдельной строкой " +
-                "до оплаты. Заведение получает полную цену, которую поставило: ни абонплаты, ни процента " +
-                "с продаж мы с него не берём.",
-            "Оны сатып алушы бокс бағасының үстіне төлейді — бұл біздің бүкіл табысымыз және ол төлеуге " +
-                "дейін бөлек жолмен көрінеді. Мекеме өзі қойған толық бағаны алады: одан абоненттік " +
-                "төлем де, сатылымнан пайыз да алмаймыз.",
-            "The buyer pays it on top of the box price — that is all of our income, and it is shown as a " +
-                "separate line before payment. The venue receives the full price it set: we take no " +
-                "subscription and no cut of its sales.",
+            "Мы обновили экран запуска, ускорили первое открытие приложения и улучшили отображение на " +
+                "iPhone и iPad. Ещё навели порядок в подсказках, навигации и экранах заказа — пользоваться " +
+                "Sarqyt стало проще.",
+            "Іске қосылу экранын жаңартып, қолданбаның алғашқы ашылуын жылдамдаттық және iPhone мен iPad-тағы " +
+                "көріністі жақсарттық. Кеңестерді, навигацияны және тапсырыс экрандарын да ретке келтірдік — " +
+                "Sarqyt пайдалану ыңғайлырақ болды.",
+            "We refreshed the launch screen, improved first-open performance, and polished the layout for iPhone " +
+                "and iPad. We also tidied up hints, navigation, and order screens to make Sarqyt easier to use.",
         ),
     ),
     NewsEntry(

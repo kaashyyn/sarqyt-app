@@ -60,6 +60,7 @@ class AdminPaths(slug: String) {
     val merchants: String = "$root/merchants"
     val listings: String = "$root/listings"
     val reviews: String = "$root/reviews"
+    val news: String = "$root/news"
     fun reviewVisibility(id: String) = "$reviews/$id/visibility"
     /** Заявки заведений на подключение: их рассматривает человек. */
     val applications: String = "$root/applications"
@@ -138,6 +139,17 @@ fun isValidAdminSlug(value: String): Boolean =
 
 @Serializable
 data class AdminLoginRequest(val password: String)
+
+@Serializable
+data class NewsUpsertRequest(
+    val id: String,
+    val badge: String,
+    val title: String,
+    val body: String,
+    val icon: String = "info",
+    val published: Boolean = true,
+    val sortOrder: Int = 0,
+)
 
 @Serializable
 data class AdminAuthResponse(val token: String)

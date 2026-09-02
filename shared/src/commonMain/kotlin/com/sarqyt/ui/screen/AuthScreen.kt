@@ -69,6 +69,12 @@ private val CARD_OVERLAP = 30.dp
  * @param devCode код из ответа, когда сервер поднят с SMS_CODE_IN_RESPONSE=true
  * @param reason подпись «зачем вход» под заголовком; null — вход открыт сам по себе
  * @param onDismiss закрыть вход и продолжить без аккаунта
+ * @param title заголовок формы; null — «Вход в Sarqyt» покупательского приложения
+ * @param subtitle строка под заголовком; null — про код на почту
+ * @param tagline подпись под локапом в шапке
+ * @param banner плашка в шапке; null — витринная «до −70%». Кабинету партнёра
+ *   она не подходит: скидка — это про покупателя, а не про заведение
+ * @param dismissLabel подпись ссылки выхода; null — «Продолжить без аккаунта»
  */
 @Composable
 fun AuthScreen(
@@ -81,6 +87,11 @@ fun AuthScreen(
     onChangePhone: () -> Unit,
     reason: String? = null,
     onDismiss: (() -> Unit)? = null,
+    title: String? = null,
+    subtitle: String? = null,
+    tagline: String? = null,
+    banner: (@Composable () -> Unit)? = null,
+    dismissLabel: String? = null,
 ) {
     val isDark = LocalDarkTheme.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -140,13 +151,13 @@ fun AuthScreen(
                     SarqytWordmark(fontSize = 34, subtitle = false, onBrand = true)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        t("Спасай еду · Береги планету", "Тағамды құтқар · Планетаны сақта", "Save food · Save the planet"),
+                        tagline ?: t("Спасай еду · Береги планету", "Тағамды құтқар · Планетаны сақта", "Save food · Save the planet"),
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(30.dp))
-                    DiscountBanner()
+                    if (banner != null) banner() else DiscountBanner()
                 }
 
                 // Крестик, а не только ссылка внизу: вход открылся поверх
@@ -211,14 +222,14 @@ fun AuthScreen(
                 if (!codeSent) {
                     // ── Шаг 1: адрес почты ──
                     Text(
-                        t("Вход в Sarqyt", "Sarqyt-қа кіру", "Sign in to Sarqyt"),
+                        title ?: t("Вход в Sarqyt", "Sarqyt-қа кіру", "Sign in to Sarqyt"),
                         color = onBg,
                         fontSize = 25.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        t(
+                        subtitle ?: t(
                             "Получите код на почту — пароль не нужен.",
                             "Кодты поштаға алыңыз — құпиясөз қажет емес.",
                             "Get a code by email — no password needed.",
@@ -421,7 +432,7 @@ fun AuthScreen(
             // витрина, карта и карточки боксов открыты всем.
             if (onDismiss != null) {
                 Text(
-                    t("Продолжить без аккаунта", "Аккаунтсыз жалғастыру", "Continue without an account"),
+                    dismissLabel ?: t("Продолжить без аккаунта", "Аккаунтсыз жалғастыру", "Continue without an account"),
                     color = sarqytAccent(),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,

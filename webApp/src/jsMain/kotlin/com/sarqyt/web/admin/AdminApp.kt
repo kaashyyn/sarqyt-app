@@ -46,6 +46,7 @@ private enum class Tab {
     REVIEWS,
     REFERRALS,
     SECURITY,
+    NEWS,
 }
 
 /**
@@ -67,6 +68,7 @@ private fun Tab.title(): String = when (this) {
     Tab.REVIEWS -> t("Отзывы", "Пікірлер", "Reviews")
     Tab.REFERRALS -> t("Блогеры", "Блогерлер", "Creators")
     Tab.SECURITY -> t("Безопасность", "Қауіпсіздік", "Security")
+    Tab.NEWS -> t("Новости", "Жаңалықтар", "News")
 }
 
 /**
@@ -118,6 +120,7 @@ fun AdminApp(slug: String) {
             Tab.USERS -> store.loadUsers()
             Tab.MERCHANTS -> store.loadMerchants()
             Tab.APPLICATIONS -> store.loadApplications()
+            Tab.NEWS -> store.loadNews()
             Tab.REVIEWS -> store.loadReviews()
             Tab.REFERRALS -> store.loadReferrals()
             else -> Unit
@@ -242,6 +245,7 @@ fun AdminApp(slug: String) {
                 Tab.MERCHANTS -> MerchantsScreen(store)
                 Tab.APPLICATIONS -> ApplicationsScreen(store)
                 Tab.REVIEWS -> AdminReviewsScreen(store)
+                Tab.NEWS -> AdminNewsScreen(store)
                 Tab.REFERRALS -> AdminReferralsScreen(store)
                 Tab.SECURITY -> SecurityScreen(store)
             }

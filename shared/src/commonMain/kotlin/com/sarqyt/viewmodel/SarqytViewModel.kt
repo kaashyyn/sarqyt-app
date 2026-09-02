@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.sarqyt.data.PersistedState
 import com.sarqyt.data.SarqytStore
 import com.sarqyt.api.ReferralSource
+import com.sarqyt.api.NewsItemDto
 import com.sarqyt.referral.Referrals
 import com.sarqyt.referral.readInstallReferrer
 import com.sarqyt.model.Category
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
@@ -81,6 +83,7 @@ private const val MAX_QTY_PER_BOX = 5
 
 data class SarqytUiState(
     val listings: List<Listing> = emptyList(),
+    val news: List<NewsItemDto> = emptyList(),
     val orders: List<Order> = emptyList(),
     val selectedCategory: Category = Category.ALL,
     /**
@@ -356,6 +359,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 refreshOrders()
             }
             loadListings()
+            loadNews()
             // Разрешение выдали в прошлый раз — спрашивать снова незачем,
             // и витрина сразу открывается отсортированной по расстоянию.
             locateSilentlyIfAllowed()
@@ -1155,6 +1159,13 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     syncCart(alive)
                 }
                 .onFailure { e ->
+                    // Отмена — не ошибка сети. Загрузка начинается с
+                    // listingsLoadJob?.cancel(), а на старте витрину просят
+                    // дважды: сразу и ещё раз, когда доехала геопозиция.
+                    // runCatching ловит и CancellationException, из-за чего
+                    // первый, уже отменённый запрос показывал человеку
+                    // «нет связи» поверх нормально загрузившейся витрины.
+                    if (e is CancellationException) throw e
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -1165,6 +1176,14 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                         )
                     }
                 }
+        }
+    }
+
+    fun loadNews() {
+        viewModelScope.launch {
+            runCatching { api.news() }.onSuccess { response ->
+                _uiState.update { it.copy(news = response.items) }
+            }
         }
     }
 

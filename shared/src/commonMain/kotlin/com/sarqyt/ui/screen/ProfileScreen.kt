@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,7 +30,12 @@ import com.sarqyt.ui.i18n.title
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.UserProfile
+import com.sarqyt.model.Gender
 import com.sarqyt.platform.openUrl
+import org.jetbrains.compose.resources.painterResource
+import sarqyt.shared.generated.resources.Res
+import sarqyt.shared.generated.resources.sarqyt_avatar_female
+import sarqyt.shared.generated.resources.sarqyt_avatar_male
 
 private const val PROFILE_SUPPORT_EMAIL_URL = "mailto:support@sarqytapp.com?subject=Sarqyt%20App%20support"
 
@@ -176,12 +183,13 @@ fun ProfileScreen(
                     .background(Brush.linearGradient(listOf(SarqytGreen, SarqytGreenDark))),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    user.firstName.take(1).ifBlank { "S" }.uppercase(),
-                    color = Color.White,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Black
-                )
+                val avatar = when (user.gender) {
+                    Gender.FEMALE -> Res.drawable.sarqyt_avatar_female
+                    Gender.MALE -> Res.drawable.sarqyt_avatar_male
+                    else -> null
+                }
+                if (avatar != null) Image(painterResource(avatar), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Text(user.firstName.take(1).ifBlank { "S" }.uppercase(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(user.displayName, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = onBg)

@@ -38,6 +38,12 @@ object ACS : StyleSheet() {
         property("font-size", "16px")
         property("font-weight", "900")
         property("display", "inline-flex")
+        selector("img") style {
+            property("width", "100%")
+            property("height", "100%")
+            property("object-fit", "cover")
+            property("border-radius", "50%")
+        }
         property("align-items", "center")
         property("justify-content", "center")
         property("cursor", "pointer")

@@ -16,6 +16,8 @@ import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.CreateReferralRequest
 import com.sarqyt.api.PendingPaymentDto
 import com.sarqyt.api.ReferralDto
+import com.sarqyt.api.NewsItemDto
+import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.web.tenge
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.OrderStatus
@@ -79,6 +81,8 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var payments by mutableStateOf<List<PendingPaymentDto>>(emptyList())
         private set
     var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
+        private set
+    var news by mutableStateOf<List<NewsItemDto>>(emptyList())
         private set
 
     /**
@@ -212,6 +216,10 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 .onFailure { failed(it) }
         }
     }
+
+    fun loadNews() { scope.launch { runCatching { api.adminNews() }.onSuccess { news = it.items }.onFailure { failed(it) } } }
+    fun saveNews(item: NewsUpsertRequest) { scope.launch { runCatching { api.adminSaveNews(item) }.onSuccess { loadNews(); toast = "Сохранено" }.onFailure { failed(it) } } }
+    fun deleteNews(id: String) { scope.launch { runCatching { api.adminDeleteNews(id) }.onSuccess { loadNews() }.onFailure { failed(it) } } }
 
     fun loadPayments() {
         scope.launch {

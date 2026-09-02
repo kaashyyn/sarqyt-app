@@ -1,6 +1,13 @@
 package com.sarqyt.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -51,34 +59,65 @@ import com.sarqyt.viewmodel.CheckoutProgress
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.UserProfile
+import com.sarqyt.model.Gender
 import com.sarqyt.platform.rememberSarqytViewModel
 import com.sarqyt.platform.BiometricAuth
 import com.sarqyt.platform.BiometricKind
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.painterResource
+import sarqyt.shared.generated.resources.Res
+import sarqyt.shared.generated.resources.sarqyt_splash_art
+import sarqyt.shared.generated.resources.sarqyt_splash_ipad_landscape
+import sarqyt.shared.generated.resources.sarqyt_avatar_female
+import sarqyt.shared.generated.resources.sarqyt_avatar_male
+
+/**
+ * Предельная ширина «читаемой» колонки.
+ *
+ * На iPad — особенно в горизонтальной ориентации — окно шире, чем нужно
+ * тексту и карточкам: растянутая на всю ширину лента читается как ошибка
+ * вёрстки. Ленту, шапку и нижнюю навигацию держим на одной и той же
+ * ширине, иначе логотип уезжает в угол экрана, а колонка стоит по центру.
+ */
+private val SarqytReadableWidth = 760.dp
 
 /**
  * Корень приложения, общий для Android и iOS. Платформы отвечают только за то,
  * чтобы дать этому composable окно: Activity на Android, UIViewController на iOS.
  *
- * [onRestoringChange] сообщает хосту, поднялась ли сессия из хранилища — Android
- * держит на это время splash, иначе у залогиненного пользователя на долю секунды
- * мелькает экран входа.
+ * Пока поднимается сохранённая сессия, поверх приложения лежит общий красивый
+ * splash. Он одинаков на Android и iOS и не даёт экрану входа мелькнуть у уже
+ * авторизованного пользователя.
  */
 @Composable
-fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
+fun SarqytRoot() {
     val viewModel: SarqytViewModel = rememberSarqytViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var biometricUnlocked by remember { mutableStateOf(false) }
+    var minimumSplashElapsed by remember { mutableStateOf(false) }
+    var splashVisible by remember { mutableStateOf(true) }
+    var splashFinished by remember { mutableStateOf(false) }
     val biometricScope = rememberCoroutineScope()
 
-    LaunchedEffect(uiState.isRestoring) { onRestoringChange(uiState.isRestoring) }
+    LaunchedEffect(Unit) {
+        delay(1_600)
+        minimumSplashElapsed = true
+    }
+
+    LaunchedEffect(uiState.isRestoring, minimumSplashElapsed) {
+        if (!uiState.isRestoring && minimumSplashElapsed) {
+            splashVisible = false
+            delay(450)
+            splashFinished = true
+        }
+    }
 
     // Проверяем только восстановленную при запуске настройку. Если человек
     // включает Face ID в профиле, подтверждение уже выполнено там и второй
     // системный диалог поверх первого не нужен.
-    LaunchedEffect(uiState.isRestoring) {
-        if (!uiState.isRestoring) {
+    LaunchedEffect(splashFinished) {
+        if (splashFinished) {
             biometricUnlocked = !uiState.biometricEnabled ||
                 BiometricAuth.authenticate("Разблокируйте Sarqyt и ваши билеты")
         }
@@ -94,10 +133,28 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
     // языке ей показаться, и прокидывать его через каждый экран не нужно.
     SarqytTheme(darkTheme = darkTheme) {
         CompositionLocalProvider(LocalLang provides uiState.language) {
-        // Вход больше не стоит на входной двери, поэтому экраны кладём в Box:
-        // AuthScreen приходит поверх работающего приложения и уходит, не
-        // разрушая ни вкладку, ни корзину под собой.
-        Box(Modifier.fillMaxSize()) {
+        if (!splashFinished) {
+            // Не строим тяжёлое дерево витрины под непрозрачной заставкой:
+            // это заметно сокращает работу CPU/GPU на холодном старте обеих ОС.
+            AnimatedVisibility(
+                visible = splashVisible,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(tween(500)) + scaleIn(
+                    animationSpec = tween(850),
+                    initialScale = 0.96f,
+                ),
+                exit = fadeOut(tween(450)) + scaleOut(
+                    animationSpec = tween(450),
+                    targetScale = 1.025f,
+                ),
+            ) {
+                SplashScreen()
+            }
+        } else {
+            // Вход больше не стоит на входной двери, поэтому экраны кладём в Box:
+            // AuthScreen приходит поверх работающего приложения и уходит, не
+            // разрушая ни вкладку, ни корзину под собой.
+            Box(Modifier.fillMaxSize()) {
             if (uiState.appStage == AppStage.MAIN && uiState.biometricEnabled && !biometricUnlocked) {
                 BiometricLockScreen(onUnlock = {
                     biometricScope.launch {
@@ -134,11 +191,30 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
                     onDismiss = viewModel::dismissAuthPrompt,
                 )
             }
+
+            }
+            if (!uiState.storageNoticeAccepted) {
+                StorageNoticeDialog(onAccept = viewModel::acceptStorageNotice)
+            }
         }
-        if (!uiState.storageNoticeAccepted) {
-            StorageNoticeDialog(onAccept = viewModel::acceptStorageNotice)
         }
+    }
+}
+
+@Composable
+private fun SplashScreen() {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val artwork = if (maxWidth > maxHeight) {
+            Res.drawable.sarqyt_splash_ipad_landscape
+        } else {
+            Res.drawable.sarqyt_splash_art
         }
+        Image(
+            painter = painterResource(artwork),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -409,7 +485,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 viewModel.deleteAccount()
             },
             onBack = { showProfile = false },
-            modifier = Modifier.widthIn(max = 760.dp).fillMaxHeight(),
+            modifier = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight(),
         ) }
         // Шторка города живёт и здесь: выбор города переехал из шапки
         // в профиль, а профиль — отдельный экран, который выходит из
@@ -462,7 +538,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         containerColor = Color.Transparent,
     ) { innerPadding ->
         BoxWithConstraints(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-            val readable = Modifier.widthIn(max = 760.dp).fillMaxHeight().align(Alignment.TopCenter)
+            val readable = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight().align(Alignment.TopCenter)
             // Поиск сверху сужает и витрину, и карту: искать заведение и
             // видеть на карте все остальные — значит искать дважды.
             // Названия категорий берём на языке интерфейса, чтобы
@@ -480,6 +556,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             when (currentTab) {
                 Tab.FEED -> FeedScreen(
                     listings = visibleListings,
+                    news = uiState.news,
                     selectedCategory = uiState.selectedCategory,
                     query = uiState.query,
                     isLoading = uiState.isLoading,
@@ -793,10 +870,16 @@ private fun SarqytTopBar(
         color = if (isDark) DarkBackgroundElevated else SlateCard,
         shadowElevation = 0.dp
     ) {
+        // Подложка шапки остаётся во всю ширину окна, а её содержимое
+        // встаёт по центру ровно над колонкой ленты.
+        Box(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         Column(
             modifier = Modifier
+                .widthIn(max = SarqytReadableWidth)
                 .fillMaxWidth()
-                .statusBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
         ) {
         Row(
@@ -887,7 +970,14 @@ private fun SarqytTopBar(
                     .clickable(onClick = onProfileClick),
                 contentAlignment = Alignment.Center
             ) {
-                if (user.firstName.isNotBlank()) {
+                val avatar = when (user.gender) {
+                    Gender.FEMALE -> Res.drawable.sarqyt_avatar_female
+                    Gender.MALE -> Res.drawable.sarqyt_avatar_male
+                    else -> null
+                }
+                if (avatar != null) {
+                    Image(painterResource(avatar), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                } else if (user.firstName.isNotBlank()) {
                     Text(
                         user.firstName.take(1).uppercase(),
                         color = if (isDark) SarqytGreenBright else SarqytGreenDark,
@@ -913,6 +1003,7 @@ private fun SarqytTopBar(
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }
+        }
         }
     }
 }
@@ -1021,12 +1112,21 @@ private fun SarqytBottomNav(
     onTabSelect: (Tab) -> Unit
 ) {
     val isDark = LocalDarkTheme.current
+    // Та же приподнятая подложка, что и у шапки: панель должна читаться
+    // как отдельный слой над лентой, а не как её продолжение. Цвет лежит
+    // на Surface во всю ширину, а сами вкладки — в колонке той же ширины,
+    // что лента: на iPad в ландшафте три иконки иначе расходятся по краям
+    // экрана и перестают читаться как одна панель.
+    Surface(
+        color = if (isDark) DarkBackgroundElevated else SlateCard,
+        shadowElevation = 0.dp,
+    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    val side = ((maxWidth - SarqytReadableWidth) / 2).coerceAtLeast(0.dp)
     NavigationBar(
-        // Та же приподнятая подложка, что и у шапки: панель должна читаться
-        // как отдельный слой над лентой, а не как её продолжение.
-        containerColor = if (isDark) DarkBackgroundElevated else SlateCard,
+        containerColor = Color.Transparent,
         tonalElevation = 0.dp,
-        modifier = Modifier.navigationBarsPadding()
+        modifier = Modifier.navigationBarsPadding().padding(horizontal = side)
     ) {
         Tab.entries.forEach { tab ->
             val selected = tab == currentTab
@@ -1063,6 +1163,8 @@ private fun SarqytBottomNav(
                 )
             )
         }
+    }
+    }
     }
 }
 

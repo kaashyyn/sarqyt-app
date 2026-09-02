@@ -664,8 +664,19 @@ object ServerState : Table("server_state") {
     const val ADMIN_REVOKED_AT = "admin_sessions_revoked_at"
 }
 
+object NewsItems : Table("news_items") {
+    val id = varchar("id", 80)
+    val badge = varchar("badge", 120)
+    val title = varchar("title", 240)
+    val body = text("body")
+    val icon = varchar("icon", 40).default("info")
+    val published = bool("published").default(true)
+    val sortOrder = integer("sort_order").default(0)
+    override val primaryKey = PrimaryKey(id)
+}
+
 val ALL_TABLES = arrayOf(
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
     PushTokens, BannedIps, PartnerApplications, ServerState,
-    ReferralCodes, ReferralClicks,
+    ReferralCodes, ReferralClicks, NewsItems,
 )

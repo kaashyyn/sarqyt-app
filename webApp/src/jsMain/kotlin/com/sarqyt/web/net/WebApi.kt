@@ -43,6 +43,9 @@ import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.AdminUsersResponse
+import com.sarqyt.api.NewsItemDto
+import com.sarqyt.api.NewsResponse
+import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.ContractDto
@@ -498,6 +501,10 @@ class WebApi(
 
     suspend fun adminOverview(): AdminOverview =
         checked(client.get(url(admin.overview)) { auth() }).body()
+
+    suspend fun adminNews(): NewsResponse = checked(client.get(url(admin.news)) { auth() }).body()
+    suspend fun adminSaveNews(request: NewsUpsertRequest): NewsItemDto = checked(client.post(url(admin.news)) { jsonBody(request); auth() }).body()
+    suspend fun adminDeleteNews(id: String) { checked(client.delete(url("${admin.news}/$id")) { auth() }) }
 
     suspend fun adminReviews(): AdminReviewsResponse =
         checked(client.get(url(admin.reviews)) { auth() }).body()

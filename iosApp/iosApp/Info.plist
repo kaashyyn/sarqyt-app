@@ -34,8 +34,13 @@
 	     иначе принудительно держится 60 Гц вместо 120. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- Фон системного launch screen совпадает с верхом splash-арта,
+	     чтобы переход в брендовую заставку был без вспышки белым. -->
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arm64</string>

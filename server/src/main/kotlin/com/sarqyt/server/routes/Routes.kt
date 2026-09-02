@@ -54,6 +54,7 @@ import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PartnerService
 import com.sarqyt.server.service.ReviewService
+import com.sarqyt.server.service.NewsService
 import com.sarqyt.server.service.normalizeEmail
 import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
@@ -197,6 +198,10 @@ fun Route.catalogRoutes(catalog: CatalogService) {
     }
 
     get(Api.Catalog.CITIES) { call.respond(CitiesResponse(catalog.cities())) }
+}
+
+fun Route.newsRoutes(news: NewsService) {
+    get(Api.News.ROOT) { call.respond(news.published()) }
 }
 
 // ── Отзывы ───────────────────────────────────────────────────

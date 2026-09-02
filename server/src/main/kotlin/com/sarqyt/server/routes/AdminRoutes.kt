@@ -34,6 +34,8 @@ import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.ReferralService
+import com.sarqyt.server.service.NewsService
+import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.server.service.ReviewService
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
@@ -71,6 +73,7 @@ fun Route.adminRoutes(
     contracts: ContractService,
     reviews: ReviewService,
     referrals: ReferralService,
+    news: NewsService,
 ) {
     if (!config.adminEnabled) return
 
@@ -114,6 +117,9 @@ fun Route.adminRoutes(
         get(paths.overview) { call.respond(admin.overview()) }
 
         get(paths.reviews) { call.respond(AdminReviewsResponse(reviews.forModeration())) }
+        get(paths.news) { call.respond(news.all()) }
+        post(paths.news) { call.respond(news.upsert(call.receive<NewsUpsertRequest>())) }
+        delete("${paths.news}/{id}") { news.delete(call.parameters["id"].orEmpty()); call.respond(OkResponse()) }
         patch(paths.reviewVisibility("{id}")) {
             val body = call.receive<ReviewVisibilityRequest>()
             call.respond(reviews.setHidden(call.parameters["id"].orEmpty(), body.hidden))

@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.model.City
 import com.sarqyt.model.OrderStatus
+import com.sarqyt.model.Gender
 import com.sarqyt.web.Ic
 import com.sarqyt.web.Icon
 import com.sarqyt.web.S
@@ -17,6 +18,7 @@ import com.sarqyt.web.tenge
 import com.sarqyt.web.legalPage
 import com.sarqyt.web.i18n.Lang
 import org.jetbrains.compose.web.dom.A
+import org.jetbrains.compose.web.dom.Img
 import com.sarqyt.web.i18n.L
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.ui.CodeField
@@ -86,7 +88,15 @@ fun AccountControl(store: AccountStore, onOrders: () -> Unit) {
                 attr("aria-label", t("Аккаунт", "Аккаунт", "Account"))
                 attr("aria-expanded", menuOpen.toString())
                 onClick { menuOpen = !menuOpen }
-            }) { Text(profile.displayName.take(1).uppercase()) }
+            }) {
+                val avatar = when (profile.gender) {
+                    Gender.FEMALE -> "/sarqyt_avatar_female.png"
+                    Gender.MALE -> "/sarqyt_avatar_male.png"
+                    else -> ""
+                }
+                if (avatar.isBlank()) Text(profile.displayName.take(1).uppercase())
+                else Img(src = avatar, attrs = { attr("alt", "") })
+            }
 
             if (menuOpen) {
                 Div({ classes(ACS.menu) }) {

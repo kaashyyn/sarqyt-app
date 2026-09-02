@@ -303,6 +303,13 @@ class ReferralTest {
         assertContains(body, "<svg")
         assertContains(body, CODE.uppercase())
         assertContains(body, "Айжан")
+
+        // В готовой странице доллара быть не может: ни в разметке, ни в CSS,
+        // ни в data-URI орнамента его нет. Если он там появился — значит,
+        // подстановка в шаблоне не сработала и в HTML уехало имя переменной.
+        // Ровно так `translate(${'$'}cx,${'$'}cy)` однажды доехал до прода
+        // и оставил страницу без орнамента.
+        assertFalse(body.contains('$'))
     }
 
     @Test

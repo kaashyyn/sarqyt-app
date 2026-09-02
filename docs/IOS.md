@@ -78,10 +78,40 @@ xcrun simctl launch "iPhone 17" com.sarqytapp
 из того же `store/play/icon.svg`, что и иконка Play. Каталог подключён
 к таргету, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon` уже стоял.
 
+## Сборка и загрузка в App Store Connect
+
+Автоподпись для архива не годится: Xcode идёт за профилем *iOS App Development*
+и падает на «team has no devices». Профиль App Store (`Sarqyt App Store`) и
+сертификат `Apple Distribution` уже есть локально, поэтому подпись задаём руками
+прямо в команде. `-archivePath` — вне репозитория: он лежит в iCloud, и `codesign`
+спотыкается на `com.apple.FinderInfo`.
+
+```bash
+# 1. Поднять номер сборки: CURRENT_PROJECT_VERSION в iosApp.xcodeproj.
+#    App Store Connect не принимает второй раз ту же пару версия+сборка.
+
+# 2. Архив
+xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath ~/Desktop/Sarqyt.xcarchive \
+  CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="Apple Distribution" \
+  PROVISIONING_PROFILE_SPECIFIER="Sarqyt App Store" \
+  DEVELOPMENT_TEAM=XJKVN53Y82 \
+  archive
+
+# 3. Экспорт с загрузкой (destination=upload в ExportOptions.plist)
+xcodebuild -exportArchive -archivePath ~/Desktop/Sarqyt.xcarchive \
+  -exportOptionsPlist store/appstore/ExportOptions.plist \
+  -exportPath ~/Desktop/sarqyt-export
+```
+
+Авторизацию берёт аккаунт, подключённый в Xcode. Рядом лежит
+`ExportOptions-local.plist` — тот же профиль, но `destination=export`:
+собрать `.ipa` на диск, ничего не отправляя.
+
 ## Чего ещё нет
 
 - **Нет CI для iOS.** Сборка и загрузка в TestFlight делаются с ноутбука;
   на GitHub Actions нет ни сертификата, ни профиля.
-- **Только портретная ориентация** и только iPhone (`TARGETED_DEVICE_FAMILY = 1`).
 - **Платный аккаунт Apple Developer** нужен для TestFlight: бесплатный
   Apple ID даёт сборку на 7 дней и только по кабелю.

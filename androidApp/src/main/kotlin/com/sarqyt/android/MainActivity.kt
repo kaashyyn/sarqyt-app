@@ -18,11 +18,9 @@ import com.sarqyt.platform.initNotificationPermission
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Держим splash на экране, пока не поднимется сохранённая сессия,
-        // иначе на долю секунды мелькает экран входа у уже залогиненного пользователя.
-        val splash = installSplashScreen()
-        var restoring = true
-        splash.setKeepOnScreenCondition { restoring }
+        // Короткий системный splash закрывает холодный старт, затем его без шва
+        // продолжает полноэкранная брендовая сцена из общего Compose UI.
+        installSplashScreen()
 
         super.onCreate(savedInstanceState)
         // Ссылку, которой приложение запустили, забираем до первого кадра:
@@ -36,7 +34,7 @@ class MainActivity : ComponentActivity() {
         initNotificationPermission(this)
         enableEdgeToEdge()
         setContent {
-            SarqytRoot(onRestoringChange = { restoring = it })
+            SarqytRoot()
         }
     }
 

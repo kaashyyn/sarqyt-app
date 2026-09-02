@@ -35,6 +35,10 @@ object Api {
         const val CITIES = "$BASE_PATH/cities"
     }
 
+    object News {
+        const val ROOT = "$BASE_PATH/news"
+    }
+
     /**
      * Отзывы о заведениях.
      *
@@ -219,6 +223,20 @@ object Api {
     const val HEALTH = "/health"
     const val INFO = "$BASE_PATH/info"
 }
+
+@Serializable
+data class NewsItemDto(
+    val id: String,
+    val badge: String,
+    val title: String,
+    val body: String,
+    val icon: String = "info",
+    val published: Boolean = true,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class NewsResponse(val items: List<NewsItemDto>)
 
 /**
  * Режим работы сервера. Клиент спрашивает его на старте, чтобы честно

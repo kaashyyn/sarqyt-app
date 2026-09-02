@@ -8,6 +8,7 @@ import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CreateOrderRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
+import com.sarqyt.api.NewsResponse
 import com.sarqyt.api.MeResponse
 import com.sarqyt.api.OnboardingRequest
 import com.sarqyt.api.OrdersResponse
@@ -141,6 +142,8 @@ class SarqytApi(
         val r = client.get(url(Api.INFO))
         return checked(r).body()
     }
+
+    suspend fun news(): NewsResponse = checked(client.get(url(Api.News.ROOT))).body()
 
     // ── Auth ─────────────────────────────────────────────────
 

@@ -18,6 +18,7 @@ import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
 import com.sarqyt.server.routes.referralRoutes
 import com.sarqyt.server.routes.reviewRoutes
+import com.sarqyt.server.routes.newsRoutes
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.CmsVerifier
 import com.sarqyt.server.security.loadTrustAnchors
@@ -37,6 +38,7 @@ import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.PartnerService
 import com.sarqyt.server.service.ReferralService
 import com.sarqyt.server.service.ReviewService
+import com.sarqyt.server.service.NewsService
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.http.HttpHeaders
@@ -162,6 +164,7 @@ fun Application.module(config: Config) {
     )
     val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
+    val newsService = NewsService()
 
     monitor.blocklist.load()
     installMonitoring(monitor)
@@ -399,6 +402,7 @@ fun Application.module(config: Config) {
 
         authRoutes(authService, orderService, monitor)
         catalogRoutes(catalogService)
+        newsRoutes(newsService)
         reviewRoutes(reviewService, mediaService, monitor)
         orderRoutes(orderService, config, monitor)
         merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService, reviewService)
@@ -409,6 +413,7 @@ fun Application.module(config: Config) {
         adminRoutes(
             adminService, authService, monitor, config, orderService, geocoder,
             contractService, reviewService, referralService,
+            newsService,
         )
     }
 }

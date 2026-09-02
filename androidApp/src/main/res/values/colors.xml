@@ -2,8 +2,8 @@
 <resources>
     <!-- Белый: знак бренда зелёный и рассчитан на светлую подложку -->
     <color name="ic_launcher_background">#FFFFFF</color>
-    <!-- Splash одинаков в обеих темах: белый под фирменный знак -->
-    <color name="splash_background">#FFFFFF</color>
+    <!-- Совпадает с верхом полноэкранного splash-арта, чтобы переход был незаметным. -->
+    <color name="splash_background">#EEF3E7</color>
     <!-- Фон окна = SlateBackground из Theme.kt (светлая тема) -->
     <color name="window_background">#F8FAFC</color>
 </resources>
