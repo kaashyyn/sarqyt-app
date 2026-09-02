@@ -28,7 +28,9 @@ uiautomator = "2.3.0"
 junit = "4.13.2"
 datastore = "1.1.7"
 zxing = "3.5.3"
+# Play Install Referrer: единственный способ узнать на Android, по чьей
 # ссылке поставили приложение. На iOS аналога не существует.
+installReferrer = "2.2"
 serializationJson = "1.7.3"
 # Multiplatform-версии androidx-библиотек от JetBrains: те же API, но с iOS-таргетами.
 lifecycleMultiplatform = "2.8.4"
@@ -78,6 +80,7 @@ androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiaut
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
+install-referrer = { group = "com.android.installreferrer", name = "installreferrer", version.ref = "installReferrer" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 
 # ── Multiplatform ────────────────────────────────────────────────────────────

@@ -29,6 +29,19 @@ class RateLimiter(
 
     /** Бросает 429, если ключ исчерпал лимит за окно. */
     fun check(key: String) {
+        if (!tryAcquire(key)) throw ApiException(429, ErrorCode.TOO_MANY_REQUESTS, message)
+    }
+
+    /**
+     * То же, но без исключения.
+     *
+     * Нужно там, где превышение лимита не должно отказывать в ответе:
+     * переход по ссылке блогера ведёт человека в стор в любом случае,
+     * а лимит решает лишь, засчитывать ли клик в статистику. Показать
+     * там 429 значило бы сломать ссылку из-за накрутки, которую эта же
+     * проверка и ловит.
+     */
+    fun tryAcquire(key: String): Boolean {
         val now = Instant.now()
         val from = now.minus(window)
         val list = hits.computeIfAbsent(key) { mutableListOf() }
@@ -36,8 +49,8 @@ class RateLimiter(
             list.removeAll { it.isBefore(from) }
             if (list.size >= limit) false else { list.add(now); true }
         }
-        if (!allowed) throw ApiException(429, ErrorCode.TOO_MANY_REQUESTS, message)
         if (hits.size > CLEANUP_THRESHOLD) cleanup(from)
+        return allowed
     }
 
     /** Успешный вход обнуляет счётчик — лимит наказывает перебор, а не людей. */

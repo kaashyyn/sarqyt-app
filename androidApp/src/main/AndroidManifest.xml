@@ -2,14 +2,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Разрешений на геолокацию здесь нет намеренно: приложение её не
-         использует, а Play требует за них декларацию в Data Safety и пугает
-         пользователя запросом на установке. Вернуть, когда появится
-         сортировка «рядом со мной». -->
+
+    <!-- Геолокация: расстояние до бокса и сортировка «рядом со мной».
+         Спрашивается не на запуске, а по нажатию на витрине, и приложение
+         полностью работает без неё — тогда расстояние считается от центра
+         выбранного города. Обе точности объявлены, потому что грубой
+         (вышки и Wi-Fi) для пешей дистанции достаточно, и человеку не
+         обязательно отдавать точную. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+
+    <!-- Напоминание забрать заказ. Локальное: сервер о нём не знает,
+         будильник ставится на телефоне по окну выдачи своего же заказа. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".SarqytApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -31,6 +42,42 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- App Links: ссылки на наш домен открывает приложение, а не
+                 браузер. autoVerify заставляет систему при установке сходить
+                 за https://sarqytapp.com/.well-known/assetlinks.json и
+                 сверить отпечаток ключа подписи — только после этого
+                 переход происходит без диалога «чем открыть».
+
+                 ВАЖНО: в assetlinks.json должен лежать отпечаток того ключа,
+                 которым подписан установленный APK. При включённом Play App
+                 Signing это ключ Google, а не sarqyt-upload.jks —
+                 см. deploy/well-known/README.md.
+
+                 Пути перечислены явно: домен отдаёт ещё и лендинг, политику
+                 приватности и страницу удаления аккаунта, и перехватывать их
+                 приложением нельзя — их открывают в браузере осознанно,
+                 в том числе проверяющие из сторов.
+
+                 /go — ссылки блогеров, /listing и /order — карточка бокса
+                 и заказ, пересланные в мессенджере. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="sarqytapp.com" android:pathPrefix="/go" />
+                <data android:scheme="https" android:host="www.sarqytapp.com" android:pathPrefix="/go" />
+                <data android:scheme="https" android:host="sarqytapp.com" android:pathPrefix="/listing" />
+                <data android:scheme="https" android:host="www.sarqytapp.com" android:pathPrefix="/listing" />
+                <data android:scheme="https" android:host="sarqytapp.com" android:pathPrefix="/order" />
+                <data android:scheme="https" android:host="www.sarqytapp.com" android:pathPrefix="/order" />
+            </intent-filter>
         </activity>
+
+        <!-- Показывает напоминание забрать заказ. Не exported: будильник
+             ставит само приложение, снаружи будить его незачем. -->
+        <receiver
+            android:name="com.sarqyt.platform.ReminderReceiver"
+            android:exported="false" />
     </application>
 </manifest>

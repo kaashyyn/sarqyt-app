@@ -93,7 +93,7 @@ fun Footer() {
                     }
                     Div({ classes(S.stores) }) {
                         StoreBadge(t("Скачать в", "Жүктеп алу", "Get it on"), "Google Play", PLAY_URL)
-                        StoreBadge(t("Скачать в", "Жүктеп алу", "Download on the"), "App Store", "#")
+                        StoreBadge(t("Скачать в", "Жүктеп алу", "Download on the"), "App Store", APP_STORE_URL)
                     }
                 }
 
@@ -138,9 +138,26 @@ fun Footer() {
     }
 }
 
+/**
+ * Кнопка магазина.
+ *
+ * Открывается в новой вкладке: у человека в корзине могут лежать боксы,
+ * а уход в стор из той же вкладки означал бы возврат кнопкой «назад»
+ * на перезагруженный сайт. `rel` обязателен вместе с `target`: без него
+ * открытая страница получает доступ к `window.opener`.
+ *
+ * `aria-label` собирается целиком, потому что подпись и название лежат
+ * в двух разных элементах: скринридер иначе читает «Скачать в» и
+ * «App Store» как две несвязанные строки.
+ */
 @Composable
 private fun StoreBadge(caption: String, store: String, href: String) {
-    A(href, { classes(S.store) }) {
+    A(href, {
+        classes(S.store)
+        attr("target", "_blank")
+        attr("rel", "noopener noreferrer")
+        attr("aria-label", "$caption $store")
+    }) {
         Span {
             Small({ classes(S.storeSmall) }) { Text(caption) }
             Text(store)

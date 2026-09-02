@@ -13,9 +13,9 @@ import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PayoutAccountDto
-
+import com.sarqyt.api.CreateReferralRequest
 import com.sarqyt.api.PendingPaymentDto
-
+import com.sarqyt.api.ReferralDto
 import com.sarqyt.web.tenge
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.OrderStatus
@@ -81,6 +81,15 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
         private set
 
+    /**
+     * Ссылки блогеров вместе с тем, что они принесли.
+     *
+     * По запросу, а не по таймеру: цифры здесь меняются по нескольку раз
+     * в день, а не в минуту, и держать их в общем цикле обновления
+     * означало бы гонять три выборки каждые пятнадцать секунд впустую.
+     */
+    var referrals by mutableStateOf<List<ReferralDto>>(emptyList())
+        private set
 
     /**
      * Кому и сколько мы должны прямо сейчас. Отдельно от [payments]:
@@ -421,8 +430,41 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
+    // ── Ссылки блогеров ──────────────────────────────────────
 
+    fun loadReferrals() {
+        scope.launch {
+            runCatching { api.adminReferrals() }
+                .onSuccess { referrals = it.referrals }
+                .onFailure { failed(it) }
+        }
+    }
 
+    fun createReferral(code: String, blogger: String, reward: Int, note: String) = act(
+        t(
+            "Ссылка для «$blogger» готова — скопируйте и отдайте",
+            "«$blogger» үшін сілтеме дайын — көшіріп беріңіз",
+            "The link for “$blogger” is ready — copy it and hand it over",
+        ),
+    ) {
+        api.adminCreateReferral(CreateReferralRequest(code, blogger, note, reward))
+        loadReferrals()
+    }
+
+    fun setReferralActive(referral: ReferralDto, active: Boolean) = act(
+        if (active) t(
+            "Ссылка ${referral.code} снова ведёт в стор",
+            "${referral.code} сілтемесі қайта дүкенге апарады",
+            "Link ${referral.code} points to the store again",
+        ) else t(
+            "Ссылка ${referral.code} выключена — приведённые остаются в отчёте",
+            "${referral.code} сілтемесі өшірілді — әкелінгендер есепте қалады",
+            "Link ${referral.code} is off — the people it brought stay in the report",
+        ),
+    ) {
+        api.adminSetReferralActive(referral.code, active)
+        loadReferrals()
+    }
 
     // ── Заявки ───────────────────────────────────────────────
 

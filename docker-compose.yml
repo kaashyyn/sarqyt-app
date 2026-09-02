@@ -39,8 +39,11 @@ services:
       SMS_CODE_IN_RESPONSE: ${SMS_CODE_IN_RESPONSE:-false}
       APP_REVIEW_EMAIL: ${APP_REVIEW_EMAIL:-}
       APP_REVIEW_CODE: ${APP_REVIEW_CODE:-}
+      # Куда /go/<код> уводит с телефона. Пустой APP_STORE_URL — айфон
       # видит страницу с QR вместо стора: до релиза в App Store это
       # честнее, чем ссылка в никуда.
+      PLAY_STORE_URL: ${PLAY_STORE_URL:-}
+      APP_STORE_URL: ${APP_STORE_URL:-}
       # Доставка кода входа в Telegram (gatewayapi.telegram.org).
       # Пусто — код печатается в лог контейнера, как раньше.
       TELEGRAM_GATEWAY_TOKEN: ${TELEGRAM_GATEWAY_TOKEN:-}

@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sarqyt.data.PersistedState
 import com.sarqyt.data.SarqytStore
-
+import com.sarqyt.api.ReferralSource
+import com.sarqyt.referral.Referrals
+import com.sarqyt.referral.readInstallReferrer
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.ui.i18n.Lang
@@ -344,7 +346,9 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     init {
         viewModelScope.launch {
             restoreSession()
-
+            // После restoreSession: код с прошлого запуска уже поднят
+            // с диска, и подписка увидит его сразу.
+            trackReferrals()
             runCatching { api.info() }.onSuccess { info ->
                 _uiState.update { it.copy(paymentsSimulated = info.paymentsSimulated) }
             }
@@ -447,10 +451,72 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         // только номера и количества.
         restoredCart = saved.cart
 
+        installReferrerChecked = saved.installReferrerChecked
+        if (saved.pendingReferral.isNotBlank()) {
+            Referrals.restore(
+                saved.pendingReferral,
+                runCatching { ReferralSource.valueOf(saved.pendingReferralSource) }
+                    .getOrDefault(ReferralSource.MANUAL),
+            )
+        }
     }
 
+    // ── Реферальные ссылки ────────────────────────────────
 
+    /** Play Install Referrer уже спрашивали в этой установке. */
+    private var installReferrerChecked = false
 
+    /**
+     * Узнать код блогера и привязать его, когда будет к чему.
+     *
+     * Три источника сходятся в [Referrals]; здесь — только доставка кода
+     * на сервер. Привязка требует аккаунта, а по ссылке человек приходит
+     * до него, поэтому попытка повторяется на каждое появление токена,
+     * пока сервер не ответит — успехом или отказом, разницы нет:
+     * реферальная программа покупателю не видна, и объяснять ему тут
+     * нечего.
+     */
+    private fun trackReferrals() {
+        viewModelScope.launch {
+            if (!installReferrerChecked) {
+                // Значение у Play неизменное — спрашиваем один раз
+                // за установку и запоминаем это на диске.
+                installReferrerChecked = true
+                runCatching { readInstallReferrer() }
+                    .onSuccess { Referrals.handleInstallReferrer(it) }
+                persist()
+            }
+        }
+        viewModelScope.launch {
+            Referrals.pending.collect { hit ->
+                // Код появился до входа — просто лежит на диске и ждёт.
+                if (hit == null || token == null) return@collect
+                runCatching { api.attachReferral(hit.code, hit.source) }
+                    .onSuccess { Referrals.consumed(); persist() }
+                // Сеть отказала — код остаётся в pending и уедет
+                // при следующем запуске.
+            }
+        }
+    }
+
+    /**
+     * Код, введённый человеком.
+     *
+     * Единственный работающий путь атрибуции на iOS: источник установки
+     * Apple приложению не отдаёт, поэтому код называет блогер, а вводит
+     * его гость. На Android поле тоже есть — как запасной путь, если
+     * человек пришёл не по ссылке, а услышал код в видео.
+     */
+    fun submitReferralCode(code: String) {
+        Referrals.submit(code)
+        persist()
+        val hit = Referrals.pending.value ?: return
+        if (token == null) return
+        viewModelScope.launch {
+            runCatching { api.attachReferral(hit.code, hit.source) }
+                .onSuccess { Referrals.consumed(); persist() }
+        }
+    }
 
     /** Корзина, поднятая из файла и ещё не сопоставленная с каталогом. */
     private var restoredCart: Map<Int, Int> = emptyMap()
@@ -481,7 +547,9 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     } else {
                         s.cart.associate { it.listing.id to it.qty }
                     },
-
+                    pendingReferral = Referrals.pending.value?.code.orEmpty(),
+                    pendingReferralSource = Referrals.pending.value?.source?.name.orEmpty(),
+                    installReferrerChecked = installReferrerChecked,
                 )
             )
         }

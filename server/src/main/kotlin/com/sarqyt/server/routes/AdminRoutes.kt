@@ -18,7 +18,9 @@ import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.PayMerchantRequest
 import com.sarqyt.api.OkResponse
-
+import com.sarqyt.api.CreateReferralRequest
+import com.sarqyt.api.ReferralActiveRequest
+import com.sarqyt.api.ReferralsResponse
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
@@ -31,7 +33,7 @@ import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.OrderService
-
+import com.sarqyt.server.service.ReferralService
 import com.sarqyt.server.service.ReviewService
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
@@ -68,7 +70,7 @@ fun Route.adminRoutes(
     geocoder: Geocoder,
     contracts: ContractService,
     reviews: ReviewService,
-
+    referrals: ReferralService,
 ) {
     if (!config.adminEnabled) return
 
@@ -184,8 +186,26 @@ fun Route.adminRoutes(
             )
         }
 
+        // ── Ссылки блогеров ──────────────────────────────────
 
+        get(paths.referrals) { call.respond(ReferralsResponse(referrals.list())) }
 
+        post(paths.referrals) {
+            val body = call.receive<CreateReferralRequest>()
+            call.respond(referrals.create(body))
+        }
+
+        /**
+         * Выключить ссылку, а не удалить её.
+         *
+         * Удаление кода вместе с ним стёрло бы и то, что по нему уже
+         * пришло: сотрудничество кончилось, а сто приведённых покупателей
+         * остались, и в отчёте они должны быть видны и через год.
+         */
+        patch(paths.referralActive("{code}")) {
+            val body = call.receive<ReferralActiveRequest>()
+            call.respond(referrals.setActive(call.parameters["code"].orEmpty(), body.active))
+        }
 
         patch("${paths.orders}/{id}/cancel") {
             val id = call.parameters["id"].orEmpty()

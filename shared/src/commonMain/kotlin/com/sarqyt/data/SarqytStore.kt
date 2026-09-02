@@ -52,7 +52,25 @@ data class PersistedState(
      * свежего каталога при первом же его ответе.
      */
     val cart: Map<Int, Int> = emptyMap(),
-
+    /**
+     * Код блогера, ещё не привязанный к аккаунту.
+     *
+     * Живёт на диске, потому что между переходом по ссылке и входом
+     * проходит время: человек ставит приложение, смотрит витрину, уходит
+     * и возвращается назавтра. Код, оставшийся только в памяти, к этому
+     * моменту потерян, и блогеру не засчиталось бы ничего.
+     */
+    val pendingReferral: String = "",
+    /** Откуда взялся [pendingReferral]: имя [com.sarqyt.api.ReferralSource]. */
+    val pendingReferralSource: String = "",
+    /**
+     * Install Referrer уже спрашивали.
+     *
+     * Значение у Play неизменное, и спрашивать его на каждом холодном
+     * старте — это подключение к Play Store ради строки, которая уже
+     * известна.
+     */
+    val installReferrerChecked: Boolean = false,
 )
 
 /**
@@ -90,7 +108,9 @@ class SarqytStore(filePath: String) {
             savedCo2 = p[KEY_SAVED_CO2] ?: 0f,
             favourites = p[KEY_FAVOURITES] ?: emptySet(),
             cart = p[KEY_CART]?.let { decode(it, emptyMap()) } ?: emptyMap(),
-
+            pendingReferral = p[KEY_REFERRAL] ?: "",
+            pendingReferralSource = p[KEY_REFERRAL_SOURCE] ?: "",
+            installReferrerChecked = p[KEY_REFERRER_CHECKED] ?: false,
         )
     }
 
@@ -112,7 +132,9 @@ class SarqytStore(filePath: String) {
             p[KEY_SAVED_CO2] = state.savedCo2
             p[KEY_FAVOURITES] = state.favourites
             p[KEY_CART] = json.encodeToString(state.cart)
-
+            p[KEY_REFERRAL] = state.pendingReferral
+            p[KEY_REFERRAL_SOURCE] = state.pendingReferralSource
+            p[KEY_REFERRER_CHECKED] = state.installReferrerChecked
         }
     }
 
@@ -143,6 +165,8 @@ class SarqytStore(filePath: String) {
         val KEY_SAVED_CO2 = floatPreferencesKey("saved_co2")
         val KEY_FAVOURITES = stringSetPreferencesKey("favourites")
         val KEY_CART = stringPreferencesKey("cart")
-
+        val KEY_REFERRAL = stringPreferencesKey("pending_referral")
+        val KEY_REFERRAL_SOURCE = stringPreferencesKey("pending_referral_source")
+        val KEY_REFERRER_CHECKED = booleanPreferencesKey("install_referrer_checked")
     }
 }

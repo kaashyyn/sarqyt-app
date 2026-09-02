@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Universal Links: iOS открывает ссылки на эти домены приложением,
+	     а не Safari. Работает только вместе с файлом
+	     https://sarqytapp.com/.well-known/apple-app-site-association —
+	     см. deploy/well-known/.
+
+	     Домены перечислены оба: ссылку блогера люди пересылают и с www,
+	     и без него, а для iOS это разные домены — на неуказанный
+	     Universal Links просто не сработают, молча и без ошибки.
+
+	     Проверка после выкладки:
+	       https://app-site-association.cdn-apple.com/a/v1/sarqytapp.com -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:sarqytapp.com</string>
+		<string>applinks:www.sarqytapp.com</string>
+	</array>
+</dict>
+</plist>

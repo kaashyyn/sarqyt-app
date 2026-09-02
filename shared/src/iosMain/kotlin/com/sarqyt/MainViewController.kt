@@ -3,7 +3,7 @@ package com.sarqyt
 import androidx.compose.ui.window.ComposeUIViewController
 import com.sarqyt.ui.AppConfig
 import com.sarqyt.ui.SarqytRoot
-
+import com.sarqyt.partner.PartnerRoot
 import platform.Foundation.NSBundle
 import platform.UIKit.UIViewController
 
@@ -29,5 +29,5 @@ fun PartnerMainViewController(demoPage: Int = -1): UIViewController {
     AppConfig.apiBaseUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("ApiBaseUrl") as? String
             ?: "https://api.sarqytapp.com"
-
+    return ComposeUIViewController { PartnerRoot(demoPage = demoPage) }
 }

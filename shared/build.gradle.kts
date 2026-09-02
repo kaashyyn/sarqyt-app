@@ -63,7 +63,9 @@ kotlin {
             implementation(libs.maps.compose)
             implementation(libs.play.services.maps)
             implementation(libs.zxing.core)
-
+            // Кто привёл человека в приложение: код доезжает из Play
+            // вместе с установкой (см. referral/Referrals.android.kt).
+            implementation(libs.install.referrer)
             implementation(libs.androidx.activity.compose)
         }
 

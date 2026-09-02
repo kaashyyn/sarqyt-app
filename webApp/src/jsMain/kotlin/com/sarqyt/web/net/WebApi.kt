@@ -70,7 +70,10 @@ import com.sarqyt.api.PhotoUploadResponse
 import com.sarqyt.api.PickupByQrRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.PickupRequest
-
+import com.sarqyt.api.CreateReferralRequest
+import com.sarqyt.api.ReferralActiveRequest
+import com.sarqyt.api.ReferralDto
+import com.sarqyt.api.ReferralsResponse
 import com.sarqyt.api.RevokeRequest
 import com.sarqyt.api.SecuritySnapshot
 import com.sarqyt.model.Category
@@ -576,8 +579,19 @@ class WebApi(
         return checked(client.get(url(admin.users + q)) { auth() }).body()
     }
 
+    /**
+     * Ссылки блогеров вместе со статистикой: клики, установки, заказы,
+     * начисленное вознаграждение.
+     */
+    suspend fun adminReferrals(): ReferralsResponse =
+        checked(client.get(url(admin.referrals)) { auth() }).body()
 
+    suspend fun adminCreateReferral(request: CreateReferralRequest): ReferralDto =
+        checked(client.post(url(admin.referrals)) { jsonBody(request) }).body()
 
+    /** Выключенная ссылка ведёт на обычную страницу «скачать приложение». */
+    suspend fun adminSetReferralActive(code: String, active: Boolean): ReferralDto =
+        checked(client.patch(url(admin.referralActive(code))) { jsonBody(ReferralActiveRequest(active)) }).body()
 
     suspend fun adminMerchants(): AdminMerchantsResponse =
         checked(client.get(url(admin.merchants)) { auth() }).body()

@@ -85,7 +85,18 @@ class AdminPaths(slug: String) {
     /** Адрес заявки → точка на карте: координаты руками больше не ищут. */
     val geocode: String = "$root/geocode"
 
+    /**
+     * Ссылки блогеров: выдать код, посмотреть, что он принёс, выключить.
+     *
+     * Живут в панели, а не в отдельном кабинете с собственным входом:
+     * блогеров единицы, заводит их человек руками, и заводить ради этого
+     * четвёртый тип сессии рядом с покупателем, заведением и админом
+     * дороже, чем скопировать блогеру цифры раз в месяц.
+     */
+    val referrals: String = "$root/referrals"
 
+    fun referral(code: String) = "$referrals/$code"
+    fun referralActive(code: String) = "$referrals/$code/active"
 
     fun confirmPayment(id: String) = "$payments/$id/confirm"
     fun cancelPayment(id: String) = "$payments/$id/cancel"

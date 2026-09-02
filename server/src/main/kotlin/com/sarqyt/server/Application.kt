@@ -16,7 +16,7 @@ import com.sarqyt.server.routes.merchantRoutes
 import com.sarqyt.server.routes.mgovSignRoutes
 import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
-
+import com.sarqyt.server.routes.referralRoutes
 import com.sarqyt.server.routes.reviewRoutes
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.CmsVerifier
@@ -35,7 +35,7 @@ import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.PartnerService
-
+import com.sarqyt.server.service.ReferralService
 import com.sarqyt.server.service.ReviewService
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
@@ -150,7 +150,8 @@ fun Application.module(config: Config) {
     val mediaService = MediaService(config)
     val partnerService = PartnerService(authService, merchantService)
     val reviewService = ReviewService(config)
-
+    // Ссылки блогеров: `/go/<код>` и отчёт в панели.
+    val referralService = ReferralService(config)
     // Договоры: PDF собирается здесь же, а подпись проверяется по корневым
     // сертификатам НУЦ, если они положены на сервер (docs/LEGAL_SIGNING.md).
     val contractService = ContractService(
@@ -218,7 +219,7 @@ fun Application.module(config: Config) {
 
     install(DefaultHeaders) {
         header("X-Content-Type-Options", "nosniff")
-
+        header("Referrer-Policy", "no-referrer")
         header("X-Frame-Options", "DENY")
         header("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
         // Ответы API персональные: заказы, коды выдачи, профиль. Их не должен
@@ -403,11 +404,11 @@ fun Application.module(config: Config) {
         merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService, reviewService)
         mediaRoutes(config)
         partnerRoutes(partnerService, monitor)
-
+        referralRoutes(referralService, config, monitor)
         mgovSignRoutes(contractService, monitor)
         adminRoutes(
             adminService, authService, monitor, config, orderService, geocoder,
-            contractService, reviewService,
+            contractService, reviewService, referralService,
         )
     }
 }

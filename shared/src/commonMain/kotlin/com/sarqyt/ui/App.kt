@@ -33,7 +33,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-
+import com.sarqyt.referral.Referrals
 import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.screen.*
 import com.sarqyt.ui.i18n.LocalLang
@@ -108,7 +108,11 @@ fun SarqytRoot(onRestoringChange: (Boolean) -> Unit = {}) {
                 AppStage.ONBOARDING -> OnboardingScreen(
                     initialFirstName = uiState.user.firstName,
                     initialPhone = uiState.user.phone,
-
+                    // Код блогера, который приложение уже узнало само:
+                    // из ссылки или из Play. Есть — поле промокода
+                    // не показывается, спрашивать нечего.
+                    knownReferral = Referrals.pending.collectAsStateWithLifecycle().value?.code.orEmpty(),
+                    onReferralCode = viewModel::submitReferralCode,
                     onComplete = viewModel::completeOnboarding,
                     onSkip = viewModel::skipOnboarding
                 )

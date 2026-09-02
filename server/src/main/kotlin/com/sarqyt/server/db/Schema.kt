@@ -58,16 +58,88 @@ object Users : Table("users") {
     /** Аккаунт удалён пользователем: ПДн стёрты, заказы обезличены. */
     val deletedAt = timestamp("deleted_at").nullable()
 
+    /**
+     * Код блогера, по чьей ссылке пришёл человек.
+     *
+     * Ссылка на [ReferralCodes] не ставится намеренно: код могут удалить
+     * из панели, а история «этого привёл вот тот» от этого не должна
+     * рассыпаться внешним ключом. Пишется один раз и больше не меняется —
+     * см. `ReferralService.attach`.
+     */
+    val referredBy = varchar("referred_by", 32).nullable()
     val referredAt = timestamp("referred_at").nullable()
 
+    /**
+     * Чем код доехал: сам (Install Referrer), по открытой ссылке или
+     * набран руками. Это разница между измерением и словами человека,
+     * и в отчёте блогеру она видна отдельной цифрой.
+     */
+    val referralSource = varchar("referral_source", 20).default("")
 
     override val primaryKey = PrimaryKey(id)
 
     init {
+        // «Кого привёл этот блогер» — основной запрос отчёта.
+        index(false, referredBy)
     }
 }
 
+/**
+ * Ссылки блогеров.
+ *
+ * Код — он же первичный ключ: он произносится вслух, набирается руками
+ * и должен быть единственным. Числового id рядом нет намеренно, иначе
+ * появилась бы возможность завести два «aizhan» с разными id.
+ */
+object ReferralCodes : Table("referral_codes") {
+    /** Всегда в нижнем регистре, см. `normalizeReferralCode`. */
+    val code = varchar("code", 32)
+    val blogger = varchar("blogger", 120)
+    /** Заметка для себя: канал, охват, условия. Наружу не уходит. */
+    val note = varchar("note", 200).default("")
 
+    /**
+     * Сколько платим за один состоявшийся заказ приведённого человека, ₸.
+     *
+     * Хранится в самом коде, а не в общей настройке: у блогеров условия
+     * разные, и смена ставки не должна задним числом пересчитывать то,
+     * что уже пообещали. Ноль — сотрудничество без выплат (бартер).
+     */
+    val rewardPerOrder = integer("reward_per_order").default(0)
+
+    /**
+     * Выключенная ссылка перестаёт вести в стор и отдаёт обычную
+     * страницу «скачать приложение». Не удаляем: удаление кода стёрло бы
+     * и то, что по нему уже пришло.
+     */
+    val active = bool("active").default(true)
+    val createdAt = timestamp("created_at")
+
+    override val primaryKey = PrimaryKey(code)
+}
+
+/**
+ * Переходы по ссылкам.
+ *
+ * Строка на клик — это единственный способ отличить «блогер выложил, но
+ * никто не пошёл» от «пошли, но не поставили». Адрес хранится хэшем,
+ * а не как есть: считать конверсию по нему не нужно, а IP покупателя —
+ * персональные данные, и сырых адресов в базе быть не должно.
+ */
+object ReferralClicks : LongIdTable("referral_clicks") {
+    val code = varchar("code", 32)
+    val platform = varchar("platform", 10)
+    /** HMAC от адреса. Пусто, если адрес определить не удалось. */
+    val ipHash = varchar("ip_hash", 64).default("")
+    /** Обрезанный User-Agent: по нему видно ботов, которые «кликают» превью. */
+    val userAgent = varchar("user_agent", 200).default("")
+    val createdAt = timestamp("created_at")
+
+    init {
+        index(false, code)
+        index(false, createdAt)
+    }
+}
 
 /**
  * Одноразовые коды входа. Хранится хэш, не сам код.
@@ -595,5 +667,5 @@ object ServerState : Table("server_state") {
 val ALL_TABLES = arrayOf(
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
     PushTokens, BannedIps, PartnerApplications, ServerState,
-
+    ReferralCodes, ReferralClicks,
 )

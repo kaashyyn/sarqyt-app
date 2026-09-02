@@ -184,7 +184,27 @@ data class Config(
     val appReviewEmail: String = "",
     /** Секрет задаётся только в окружении прод-сервера и в App Store Connect. */
     val appReviewCode: String = "",
-
+    /**
+     * Куда `/go/<код>` отправляет Android.
+     *
+     * К адресу дописывается `&referrer=<код>` — именно этот параметр Play
+     * сохраняет и отдаёт приложению через Install Referrer API после
+     * установки. Без него ссылка блогера работает, но кто привёл человека,
+     * узнать будет неоткуда.
+     */
+    val playStoreUrl: String = "",
+    /**
+     * Куда `/go/<код>` отправляет iOS.
+     *
+     * Кода в адресе нет и быть не может: Apple не сохраняет источник
+     * установки и приложению его не отдаёт. На iOS блогера называет
+     * промокод, который человек вводит руками, — см. docs/REFERRALS.md.
+     *
+     * Пустая строка допустима и означает «стора нет»: тогда айфон видит
+     * ту же страницу с QR, что и компьютер. Это лучше ссылки в никуда,
+     * если приложение вдруг снимут с публикации.
+     */
+    val appStoreUrl: String = "",
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -286,7 +306,8 @@ data class Config(
                 legalEmail = str("LEGAL_EMAIL", "info@sarqytapp.com"),
                 appReviewEmail = str("APP_REVIEW_EMAIL", "").trim().lowercase(),
                 appReviewCode = str("APP_REVIEW_CODE", "").trim(),
-
+                playStoreUrl = str("PLAY_STORE_URL", DEFAULT_PLAY_STORE_URL).trim(),
+                appStoreUrl = str("APP_STORE_URL", DEFAULT_APP_STORE_URL).trim(),
             )
         }
 
@@ -318,7 +339,26 @@ data class Config(
          */
         const val MIN_ADMIN_PASSWORD_LENGTH = 12
 
+        /**
+         * Страница приложения в Play. Идентификатор совпадает с
+         * `applicationId` в androidApp/build.gradle.kts — разъехаться они
+         * не могут молча: по неверному адресу Play отдаёт 404, и это
+         * видно на первом же переходе.
+         */
+        const val DEFAULT_PLAY_STORE_URL =
+            "https://play.google.com/store/apps/details?id=com.sarqytapp"
 
+        /**
+         * Страница приложения в App Store.
+         *
+         * Тот же адрес зашит в подвал сайта (`webApp/…/web/Header.kt`).
+         * Держать его дефолтом здесь, а не только в `.env`, — чтобы
+         * ссылки блогеров работали на сервере, поднятом без этой
+         * переменной: забытая строка в окружении не должна тихо
+         * превращать переход с айфона в страницу-заглушку.
+         */
+        const val DEFAULT_APP_STORE_URL =
+            "https://apps.apple.com/kz/app/sarqyt-app/id6803882511"
     }
 
     /** Панель работает, только если заданы и пароль, и секретный адрес. */

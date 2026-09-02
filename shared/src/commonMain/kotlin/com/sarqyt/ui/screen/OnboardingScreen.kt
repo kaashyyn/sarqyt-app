@@ -42,7 +42,7 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.i18n.title
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Gender
-
+import com.sarqyt.api.REFERRAL_CODE_MAX
 
 /**
  * Онбординг после входа: телефон → имя → пол (необязательно) → возраст → готово.
@@ -56,7 +56,14 @@ import com.sarqyt.model.Gender
 fun OnboardingScreen(
     initialFirstName: String,
     initialPhone: String,
-
+    /**
+     * Код блогера, который приложение уже узнало само — из открытой
+     * ссылки или из Play. Непустой — поле промокода не показывается:
+     * спрашивать то, что уже известно, значит только дать человеку
+     * шанс ошибиться.
+     */
+    knownReferral: String = "",
+    onReferralCode: (String) -> Unit = {},
     onComplete: (firstName: String, lastName: String, gender: Gender?, age: Int?, phone: String) -> Unit,
     onSkip: (phone: String) -> Unit
 ) {
@@ -81,7 +88,7 @@ fun OnboardingScreen(
     var phoneDigits by remember { mutableStateOf(kzNationalDigits(initialPhone)) }
     var gender by remember { mutableStateOf<Gender?>(null) }
     var age by remember { mutableIntStateOf(25) }
-
+    var referral by remember { mutableStateOf("") }
 
     val stepTitle = when (step) {
         1 -> t("Ваш телефон", "Телефоныңыз", "Your phone")
@@ -241,7 +248,9 @@ fun OnboardingScreen(
                         firstName = firstName,
                         gender = gender,
                         age = age,
-
+                        referral = referral,
+                        onReferralChange = { referral = it },
+                        askReferral = knownReferral.isBlank(),
                         cardBg = cardBg, border = border, onBg = onBg, muted = muted, subtle = subtle
                     )
                 }
@@ -260,6 +269,10 @@ fun OnboardingScreen(
                         4 -> step = 5
                         // Фамилия в анкете не спрашивается — на сервер уходит пустой.
                         else -> {
+                            // Промокод уходит до завершения анкеты: следом
+                            // экран сменится на витрину, и второго шанса
+                            // отправить введённое не будет.
+                            if (referral.isNotBlank()) onReferralCode(referral)
                             onComplete(firstName.trim(), "", gender, age, kzPhone(phoneDigits))
                         }
                     }
@@ -707,7 +720,9 @@ private fun DoneStep(
     firstName: String,
     gender: Gender?,
     age: Int,
-
+    referral: String,
+    onReferralChange: (String) -> Unit,
+    askReferral: Boolean,
     cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color
 ) {
     Spacer(Modifier.height(24.dp))
@@ -760,8 +775,70 @@ private fun DoneStep(
         )
     }
 
+    // Промокод спрашивается здесь, а не отдельным шагом: анкету и так
+    // проходят пятью экранами, и шестой ради необязательного поля стоил
+    // бы больше, чем даёт. Показывается только когда код неизвестен —
+    // на Android он обычно доезжает из Play сам.
+    if (askReferral) {
+        Spacer(Modifier.height(20.dp))
+        ReferralField(referral, onReferralChange, cardBg, border, onBg, muted, subtle)
+    }
 }
 
+/**
+ * Промокод блогера.
+ *
+ * Необязательное поле, и выглядеть оно должно именно так: без звёздочки,
+ * без валидации на лету и без ошибки при опечатке. Неизвестный код сервер
+ * молча не привяжет — человеку об этом знать незачем, он ничего не терял.
+ */
+@Composable
+private fun ReferralField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    cardBg: Color, border: Color, onBg: Color, muted: Color, subtle: Color
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            t("Есть промокод?", "Промокод бар ма?", "Have a promo code?"),
+            color = onBg,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            t(
+                "Если пришли по рекомендации — введите код. Необязательно.",
+                "Ұсыныс бойынша келсеңіз — кодты енгізіңіз. Міндетті емес.",
+                "If someone recommended us, enter their code. Optional.",
+            ),
+            color = muted,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = value,
+            // Код всегда в нижнем регистре, пробелы отсекаются сразу:
+            // его диктуют голосом, и «Aizhan » — это тот же код.
+            onValueChange = { onValueChange(it.trim().lowercase().take(REFERRAL_CODE_MAX)) },
+            placeholder = { Text(t("например, aizhan", "мысалы, aizhan", "e.g. aizhan"), color = subtle) },
+            leadingIcon = { Icon(SqIcons.CardGiftcard, contentDescription = null, tint = subtle) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = cardBg,
+                unfocusedContainerColor = cardBg,
+                focusedBorderColor = SarqytGreen,
+                unfocusedBorderColor = border,
+                focusedTextColor = onBg,
+                unfocusedTextColor = onBg,
+                cursorColor = SarqytGreen,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
 
 @Composable
 private fun SummaryRow(icon: ImageVector, label: String, value: String, onBg: Color, subtle: Color) {

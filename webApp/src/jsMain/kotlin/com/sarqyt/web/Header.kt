@@ -21,11 +21,33 @@ import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.Input
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
+import com.sarqyt.api.ReferralApi
+import kotlinx.browser.window
 import org.w3c.dom.HTMLElement
 import org.w3c.dom.events.Event
 import org.w3c.dom.events.KeyboardEvent
 
 const val PLAY_URL = "https://play.google.com/store/apps/details?id=com.sarqytapp"
+const val APP_STORE_URL = "https://apps.apple.com/kz/app/sarqyt-app/id6803882511"
+
+/**
+ * «Скачать приложение» одной ссылкой, без выбора платформы.
+ *
+ * Нужна там, где кнопка одна: посетитель с айфона, нажав её, должен
+ * попасть в App Store, а не в Google Play. Раньше здесь стоял [PLAY_URL],
+ * и половина людей упиралась в страницу магазина, которого у них нет.
+ *
+ * Сервер разбирает User-Agent и отдаёт редирект — см. `/go`
+ * в `ReferralRoutes.kt` на бэкенде. Отсюда и ограничение: маршрут живёт
+ * только на боевом домене, поэтому локально и на GitHub Pages ведём
+ * в Play, чтобы кнопка не упиралась в 404 при разработке.
+ *
+ * Ссылки в подвале намеренно остаются прямыми: там их две, каждая
+ * подписана своим магазином, и лишний прыжок через наш сервер только
+ * замедлил бы переход.
+ */
+fun appDownloadUrl(): String =
+    if (window.location.hostname.endsWith("sarqytapp.com")) ReferralApi.GO else PLAY_URL
 
 @Composable
 fun Logo(withSubtitle: Boolean = true) {
@@ -218,7 +240,9 @@ fun Header(state: AppState) {
             // сначала «войти сюда», потом «или установите приложение».
             AccountControl(state.account) { Nav.goOrders() }
 
-            A(PLAY_URL, { classes(S.btnPrimary) }) { Text(t("Открыть приложение", "Қосымшаны ашу", "Open the app")) }
+            A(appDownloadUrl(), { classes(S.btnPrimary) }) {
+                Text(t("Открыть приложение", "Қосымшаны ашу", "Open the app"))
+            }
         }
     }
 }

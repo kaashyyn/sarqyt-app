@@ -2,7 +2,8 @@ package com.sarqyt.network
 
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
-
+import com.sarqyt.api.AttachReferralRequest
+import com.sarqyt.api.AttachReferralResponse
 import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CreateOrderRequest
 import com.sarqyt.api.ErrorCode
@@ -32,7 +33,8 @@ import com.sarqyt.api.PhotoUploadResponse
 import com.sarqyt.api.CreateReviewRequest
 import com.sarqyt.api.ReviewsResponse
 import com.sarqyt.api.ReviewReplyRequest
-
+import com.sarqyt.api.ReferralApi
+import com.sarqyt.api.ReferralSource
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
 import com.sarqyt.api.ServerInfo
@@ -153,6 +155,17 @@ class SarqytApi(
         return checked(r).body()
     }
 
+    /**
+     * Сообщить серверу код блогера, по чьей ссылке пришёл человек.
+     *
+     * Вызывается после входа: код привязывается к аккаунту, а до входа
+     * аккаунта нет. Ответ с `attached = false` — не ошибка: код мог быть
+     * выключен или уже привязан при прошлой установке.
+     */
+    suspend fun attachReferral(code: String, source: ReferralSource): AttachReferralResponse {
+        val r = client.post(url(ReferralApi.ATTACH)) { jsonBody(AttachReferralRequest(code, source)) }
+        return checked(r).body()
+    }
 
     // ── Partner auth and dashboard ───────────────────────────
 
