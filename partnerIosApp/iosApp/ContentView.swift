@@ -15,8 +15,9 @@ private extension UIView {
 /// Мост между SwiftUI и общим Compose-кодом: весь UI приложения живёт
 /// внутри контроллера, который отдаёт `MainViewController()` из :shared.
 struct ComposeView: UIViewControllerRepresentable {
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var rootView: UIView?
+        private var keyboardVisible = false
 
         override init() {
             super.init()
@@ -26,6 +27,12 @@ struct ComposeView: UIViewControllerRepresentable {
                 name: UIResponder.keyboardWillShowNotification,
                 object: nil
             )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(keyboardWillHide),
+                name: UIResponder.keyboardWillHideNotification,
+                object: nil
+            )
         }
 
         deinit {
@@ -33,6 +40,7 @@ struct ComposeView: UIViewControllerRepresentable {
         }
 
         @objc private func keyboardWillShow() {
+            keyboardVisible = true
             DispatchQueue.main.async { [weak self] in
                 guard let self, let responder = rootView?.sarqytFirstResponder() else { return }
                 let toolbar = UIToolbar()
@@ -52,6 +60,24 @@ struct ComposeView: UIViewControllerRepresentable {
             }
         }
 
+        @objc private func keyboardWillHide() {
+            keyboardVisible = false
+        }
+
+        func installTapToDismiss(on view: UIView) {
+            rootView = view
+            let tap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            view.addGestureRecognizer(tap)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // Проверяется в момент начала касания. Поэтому первый тап по полю
+            // открывает клавиатуру, а любой следующий тап по экрану закрывает её.
+            keyboardVisible
+        }
+
         @objc private func dismissKeyboard() {
             rootView?.endEditing(true)
         }
@@ -62,7 +88,7 @@ struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         let page = Int32(ProcessInfo.processInfo.environment["SARQYT_SCREENSHOT_PAGE"] ?? "-1") ?? -1
         let controller = MainViewControllerKt.PartnerMainViewController(demoPage: page)
-        context.coordinator.rootView = controller.view
+        context.coordinator.installTapToDismiss(on: controller.view)
         return controller
     }
 
