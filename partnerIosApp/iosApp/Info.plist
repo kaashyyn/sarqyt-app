@@ -36,6 +36,10 @@
 	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>NSCameraUsageDescription</key>
+	<string>Камера используется для сканирования QR-кодов при выдаче заказов.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Геолокация используется для выбора и отображения адреса заведения.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Фото используется для карточки заведения или бокса.</string>
 	<key>UIRequiredDeviceCapabilities</key>
