@@ -67,6 +67,8 @@ import com.sarqyt.platform.shareFile
 import com.sarqyt.platform.loadPartnerLanguage
 import com.sarqyt.platform.savePartnerLanguage
 import com.sarqyt.ui.AppConfig
+import com.sarqyt.ui.SarqytSplash
+import com.sarqyt.ui.rememberSarqytSplash
 import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.Lang
 import com.sarqyt.ui.i18n.LocalLang
@@ -242,7 +244,7 @@ class PartnerViewModel : ViewModel() {
             mutable.update { it.copy(error = tr(it.language, "Введите рабочую почту партнёра", "Серіктестің жұмыс поштасын енгізіңіз", "Enter the partner work email")) }
             return@run
         }
-        launchRequest {
+        launchRequest(needsAccount = false) {
             val devCode = api.requestPartnerCode(email).orEmpty()
             mutable.update { it.copy(codeRequested = true, devCode = devCode) }
         }
@@ -253,7 +255,7 @@ class PartnerViewModel : ViewModel() {
             mutable.update { it.copy(error = tr(it.language, "Введите код из письма", "Хаттағы кодты енгізіңіз", "Enter the email code")) }
             return@run
         }
-        launchRequest {
+        launchRequest(needsAccount = false) {
             val auth = api.verifyPartner(email.trim(), code)
             token = auth.token
             PartnerTokenStore.save(auth.token)
@@ -385,11 +387,19 @@ class PartnerViewModel : ViewModel() {
      *   Экраны, которые подгружают себя сами при открытии вкладки, ставят
      *   `false`: иначе переход на «Договор» открывал форму входа так, будто
      *   её попросили, — человек её не звал.
+     * @param needsAccount запросу нужен уже вошедший партнёр. Сам вход ставит
+     *   `false`: он и выполняется как раз из демо-кабинета, а с проверкой
+     *   «Получить код» молча ничего не делала — форма входа была мёртвой
+     *   у каждого, кто ещё не вошёл, то есть у всех новых партнёров.
      */
-    private fun launchRequest(demoOpensLogin: Boolean = true, block: suspend () -> Unit) {
+    private fun launchRequest(
+        demoOpensLogin: Boolean = true,
+        needsAccount: Boolean = true,
+        block: suspend () -> Unit,
+    ) {
         // Единственная точка, через которую кабинет ходит на сервер. Поэтому
         // и проверка здесь одна: в демо запрос без токена всё равно вернёт 401.
-        if (state.value.demo) {
+        if (needsAccount && state.value.demo) {
             if (demoOpensLogin) openLogin()
             return
         }
@@ -424,6 +434,14 @@ fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerVi
     // demoPage — режим съёмки картинок для магазинов: там полоса «демо»
     // не нужна, снимки должны показывать обычный кабинет.
     val visibleState = if (demoPage >= 0) remember { partnerDemoState().copy(demo = false) } else state
+    // Заставка — та же, что у покупателя. Кабинет открывался служебным
+    // «Возвращаем вас в кабинет», и запуск двух приложений одного сервиса
+    // выглядел по-разному. На снимках для магазинов (demoPage) её нет:
+    // там нужен сам кабинет.
+    val splash = rememberSarqytSplash(
+        restoring = visibleState.dashboard == null && visibleState.loading,
+        enabled = demoPage < 0,
+    )
     // Тема — общая с покупательским приложением: те же токены, те же
     // скругления, та же тёмная тема. Свой MaterialTheme кабинета жил
     // на собственной палитре, и два приложения выглядели как два сервиса.
@@ -436,7 +454,11 @@ fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerVi
             LocalLang provides visibleState.language.shared(),
         ) {
             Surface(Modifier.fillMaxSize(), color = canvas()) {
-                Box(Modifier.fillMaxSize()) {
+                if (!splash.finished) {
+                    // Под непрозрачной заставкой дерево кабинета не строим:
+                    // на холодном старте это лишняя работа, которой не видно.
+                    SarqytSplash(splash)
+                } else Box(Modifier.fillMaxSize()) {
                     when {
                         visibleState.dashboard != null -> PartnerDashboard(visibleState, vm, demoPage.coerceIn(0, 6))
                         else -> PartnerSessionRestore(visibleState, vm)
@@ -567,7 +589,13 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
                             PartnerLogo(Modifier.size(42.dp).padding(5.dp))
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column { Text("Sarqyt", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp); Text("PARTNER", color = accent(), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        // «PARTNER» подписан белым по зелёному фону шапки:
+                        // фирменный зелёный accent() лежал на зелёном же
+                        // полотне и читался только под углом к экрану.
+                        Column {
+                            Text("Sarqyt", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                            Text("PARTNER", color = Color.White.copy(alpha = .78f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Spacer(Modifier.height(34.dp))
                     tabs.forEachIndexed { index, label ->

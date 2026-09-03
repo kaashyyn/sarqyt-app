@@ -1,11 +1,6 @@
 package com.sarqyt.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.BasicTextField
@@ -67,8 +62,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 import sarqyt.shared.generated.resources.Res
-import sarqyt.shared.generated.resources.sarqyt_splash_art
-import sarqyt.shared.generated.resources.sarqyt_splash_ipad_landscape
 import sarqyt.shared.generated.resources.sarqyt_avatar_female
 import sarqyt.shared.generated.resources.sarqyt_avatar_male
 
@@ -95,29 +88,14 @@ fun SarqytRoot() {
     val viewModel: SarqytViewModel = rememberSarqytViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var biometricUnlocked by remember { mutableStateOf(false) }
-    var minimumSplashElapsed by remember { mutableStateOf(false) }
-    var splashVisible by remember { mutableStateOf(true) }
-    var splashFinished by remember { mutableStateOf(false) }
+    val splash = rememberSarqytSplash(restoring = uiState.isRestoring)
     val biometricScope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        delay(1_600)
-        minimumSplashElapsed = true
-    }
-
-    LaunchedEffect(uiState.isRestoring, minimumSplashElapsed) {
-        if (!uiState.isRestoring && minimumSplashElapsed) {
-            splashVisible = false
-            delay(450)
-            splashFinished = true
-        }
-    }
 
     // Проверяем только восстановленную при запуске настройку. Если человек
     // включает Face ID в профиле, подтверждение уже выполнено там и второй
     // системный диалог поверх первого не нужен.
-    LaunchedEffect(splashFinished) {
-        if (splashFinished) {
+    LaunchedEffect(splash.finished) {
+        if (splash.finished) {
             biometricUnlocked = !uiState.biometricEnabled ||
                 BiometricAuth.authenticate("Разблокируйте Sarqyt и ваши билеты")
         }
@@ -133,23 +111,10 @@ fun SarqytRoot() {
     // языке ей показаться, и прокидывать его через каждый экран не нужно.
     SarqytTheme(darkTheme = darkTheme) {
         CompositionLocalProvider(LocalLang provides uiState.language) {
-        if (!splashFinished) {
+        if (!splash.finished) {
             // Не строим тяжёлое дерево витрины под непрозрачной заставкой:
             // это заметно сокращает работу CPU/GPU на холодном старте обеих ОС.
-            AnimatedVisibility(
-                visible = splashVisible,
-                modifier = Modifier.fillMaxSize(),
-                enter = fadeIn(tween(500)) + scaleIn(
-                    animationSpec = tween(850),
-                    initialScale = 0.96f,
-                ),
-                exit = fadeOut(tween(450)) + scaleOut(
-                    animationSpec = tween(450),
-                    targetScale = 1.025f,
-                ),
-            ) {
-                SplashScreen()
-            }
+            SarqytSplash(splash)
         } else {
             // Вход больше не стоит на входной двери, поэтому экраны кладём в Box:
             // AuthScreen приходит поверх работающего приложения и уходит, не
@@ -198,23 +163,6 @@ fun SarqytRoot() {
             }
         }
         }
-    }
-}
-
-@Composable
-private fun SplashScreen() {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val artwork = if (maxWidth > maxHeight) {
-            Res.drawable.sarqyt_splash_ipad_landscape
-        } else {
-            Res.drawable.sarqyt_splash_art
-        }
-        Image(
-            painter = painterResource(artwork),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
     }
 }
 
