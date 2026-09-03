@@ -36,7 +36,12 @@ docs/legal.zip
 # навсегда. Готовые наборы лежат в App Store Connect и Play Console.
 store/appstore/screenshots/
 store/play/screenshots/launch/
-store/partner-screenshots/
+# Сырые кадры партнёрского приложения переснимаются под каждый релиз.
+# Финальные оформленные материалы в ios-app-store храним в Git.
+store/partner-screenshots/android/
+store/partner-screenshots/ios/
+store/partner-screenshots/ios-ipad-13/
+store/partner-screenshots/ios-iphone-6.9/
 
 # Архивы юридического пакета — собираются из docs/legal-review/
 docs/legal-review.zip
