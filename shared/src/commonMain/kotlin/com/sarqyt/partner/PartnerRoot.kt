@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -16,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import coil3.compose.AsyncImage
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -432,6 +434,8 @@ class PartnerViewModel : ViewModel() {
 @Composable
 fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerViewModel() }) {
     val state by vm.state.collectAsState()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     // demoPage — режим съёмки картинок для магазинов: там полоса «демо»
     // не нужна, снимки должны показывать обычный кабинет.
     val visibleState = if (demoPage >= 0) remember { partnerDemoState().copy(demo = false) } else state
@@ -454,7 +458,17 @@ fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerVi
             // русский экран входа.
             LocalLang provides visibleState.language.shared(),
         ) {
-            Surface(Modifier.fillMaxSize(), color = canvas()) {
+            Surface(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
+                    },
+                color = canvas(),
+            ) {
                 if (!splash.finished) {
                     // Под непрозрачной заставкой дерево кабинета не строим:
                     // на холодном старте это лишняя работа, которой не видно.
