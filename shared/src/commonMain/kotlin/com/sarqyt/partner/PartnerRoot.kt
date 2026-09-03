@@ -902,6 +902,12 @@ private fun Today(data: MerchantStateResponse, modifier: Modifier, vm: PartnerVi
     val available = data.listings.sumOf { it.bagsLeft }
     val activeOrders = data.orders.count { it.status == OrderStatus.ACTIVE }
     var pickupCode by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     val state by vm.state.collectAsState()
     LaunchedEffect(state.pickupRevision) { if (state.pickupRevision > 0) pickupCode = "" }
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -918,13 +924,13 @@ private fun Today(data: MerchantStateResponse, modifier: Modifier, vm: PartnerVi
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(18.dp)) {
                     if (maxWidth < 340.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(pickupCode, { pickupCode = it.filter(Char::isDigit).take(CODE_LENGTH) }, label = { Text(pt("Код выдачи", "Беру коды", "Pickup code")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
-                            Button(onClick = { vm.pickup(pickupCode) }, enabled = pickupCode.length == CODE_LENGTH && !loading, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(14.dp)) { Text(pt("Выдать заказ", "Тапсырысты беру", "Hand over order")) }
+                            OutlinedTextField(pickupCode, { pickupCode = it.filter(Char::isDigit).take(CODE_LENGTH) }, label = { Text(pt("Код выдачи", "Беру коды", "Pickup code")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                            Button(onClick = { dismissKeyboard(); vm.pickup(pickupCode) }, enabled = pickupCode.length == CODE_LENGTH && !loading, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(14.dp)) { Text(pt("Выдать заказ", "Тапсырысты беру", "Hand over order")) }
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(pickupCode, { pickupCode = it.filter(Char::isDigit).take(CODE_LENGTH) }, label = { Text(pt("Код выдачи", "Беру коды", "Pickup code")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp))
-                            Button(onClick = { vm.pickup(pickupCode) }, enabled = pickupCode.length == CODE_LENGTH && !loading, modifier = Modifier.height(56.dp), shape = RoundedCornerShape(14.dp)) { Text(pt("Выдать", "Беру", "Hand over"), maxLines = 1) }
+                            OutlinedTextField(pickupCode, { pickupCode = it.filter(Char::isDigit).take(CODE_LENGTH) }, label = { Text(pt("Код выдачи", "Беру коды", "Pickup code")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp))
+                            Button(onClick = { dismissKeyboard(); vm.pickup(pickupCode) }, enabled = pickupCode.length == CODE_LENGTH && !loading, modifier = Modifier.height(56.dp), shape = RoundedCornerShape(14.dp)) { Text(pt("Выдать", "Беру", "Hand over"), maxLines = 1) }
                         }
                     }
                 }
@@ -1540,7 +1546,22 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
 
 @Composable
 private fun PartnerField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier.fillMaxWidth(), keyboard: KeyboardType = KeyboardType.Text) {
-    OutlinedTextField(value, onValueChange, label = { Text(label) }, modifier = modifier, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent(), unfocusedBorderColor = line(), focusedLabelColor = ink()))
+    val focusManager = LocalFocusManager.current
+    val softwareKeyboard = LocalSoftwareKeyboardController.current
+    OutlinedTextField(
+        value,
+        onValueChange,
+        label = { Text(label) },
+        modifier = modifier,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            focusManager.clearFocus()
+            softwareKeyboard?.hide()
+        }),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent(), unfocusedBorderColor = line(), focusedLabelColor = ink()),
+    )
 }
 
 @Composable private fun EmptyCard(text: String) {
