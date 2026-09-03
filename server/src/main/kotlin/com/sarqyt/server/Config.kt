@@ -17,7 +17,11 @@ data class Config(
     val jwtSecret: String,
     val jwtIssuer: String,
     val jwtTtlDays: Long,
-    /** Токен кабинета живёт часами, а не днями: планшет стоит в зале. */
+    /**
+     * Токен кабинета живёт неделю: кассир не должен вводить код с почты
+     * посреди смены. Дольше покупательских 30 дней держать не стоит —
+     * планшет стоит в зале и уходит из рук вместе с персоналом.
+     */
     val jwtMerchantTtlHours: Long,
     /**
      * Пароль админ-панели (/admin). Пустой — панель выключена целиком:
@@ -267,7 +271,7 @@ data class Config(
                 jwtSecret = secret,
                 jwtIssuer = str("JWT_ISSUER", "sarqyt"),
                 jwtTtlDays = str("JWT_TTL_DAYS", "30").toLong(),
-                jwtMerchantTtlHours = str("JWT_MERCHANT_TTL_HOURS", "12").toLong(),
+                jwtMerchantTtlHours = str("JWT_MERCHANT_TTL_HOURS", "168").toLong(),
                 adminPassword = str("ADMIN_PASSWORD", ""),
                 adminPath = str("ADMIN_PATH", "").lowercase(),
                 jwtAdminTtlHours = str("JWT_ADMIN_TTL_HOURS", "8").toLong(),

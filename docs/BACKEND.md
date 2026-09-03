@@ -49,7 +49,7 @@ nginx проксирует `/api` на сервер, поэтому браузе
 | `DATABASE_USER` / `DATABASE_PASSWORD` | `sa` / пусто | |
 | `JWT_SECRET` | отладочный | **обязателен** в боевом режиме |
 | `JWT_ISSUER` / `JWT_TTL_DAYS` | `sarqyt` / `30` | |
-| `JWT_MERCHANT_TTL_HOURS` | `12` | Токен кабинета заведения живёт часами, не днями |
+| `JWT_MERCHANT_TTL_HOURS` | `168` | Токен кабинета заведения: неделя, чтобы кассир не входил каждую смену |
 | `SMS_SIMULATED` | `true` | SMS-провайдера нет. При заданном `EMAIL_API_KEY` ничего не значит |
 | `EMAIL_API_KEY` | пусто | Ключ Resend: код входа уходит письмом. Пусто — код в лог сервера |
 | `EMAIL_FROM` | пусто | Отправитель, `Sarqyt App <noreply@sarqytapp.com>`. Домен обязан быть подтверждён, в DNS нужны SPF и DKIM |
