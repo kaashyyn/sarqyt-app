@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.ViewModel
@@ -1298,6 +1299,12 @@ private fun ReviewsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
 @Composable
 private fun PartnerReviewCard(review: Review, onReply: (String, String) -> Unit) {
     var reply by remember(review.id, review.merchantReply) { mutableStateOf(review.merchantReply) }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, line())) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1318,9 +1325,14 @@ private fun PartnerReviewCard(review: Review, onReply: (String, String) -> Unit)
                 label = { Text(pt("Ответ заведению", "Орын жауабы", "Venue reply")) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 minLines = 2,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
             )
             Button(
-                onClick = { onReply(review.id, reply) },
+                onClick = {
+                    dismissKeyboard()
+                    onReply(review.id, reply)
+                },
                 enabled = reply.isNotBlank() && reply != review.merchantReply,
                 modifier = Modifier.align(Alignment.End).padding(top = 6.dp),
             ) { Text(pt("Ответить", "Жауап беру", "Reply")) }
