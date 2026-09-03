@@ -13,7 +13,7 @@
 	<key>CFBundleName</key>
 	<string>Sarqyt Partner</string>
 	<key>CFBundleDisplayName</key>
-	<string>Sarqyt Partner</string>
+	<string>Sarqyt Partner</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<!-- Версии берутся из настроек таргета (MARKETING_VERSION и
