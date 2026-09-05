@@ -176,21 +176,28 @@ fun DetailBottomSheet(
                     // Рейтинг приходит с сервера (Merchants.rating) и уже
                     // рисуется так на сайте. Здесь стоял литерал «4.8»:
                     // у заведения с оценкой 4.4 приложение показывало 4.8.
-                    Text(
-                        listing.rating.formatOneDecimal(),
-                        color = sarqytAccent(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    // Число отзывов рядом с оценкой: «4.8» у заведения
-                    // с сорока отзывами и у только что подключённого —
-                    // это разные 4.8, и человек вправе их различать.
+                    //
+                    // Без отзывов цифры нет совсем: 4.8 у нового заведения —
+                    // значение по умолчанию в базе, а не оценка покупателей.
                     val count = reviews?.count ?: listing.reviewCount
                     if (count > 0) {
+                        Text(
+                            listing.rating.formatOneDecimal(),
+                            color = sarqytAccent(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             "($count)",
                             color = sarqytAccent().copy(alpha = 0.7f),
                             fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        Text(
+                            t("Нет отзывов", "Пікір жоқ", "No reviews"),
+                            color = sarqytAccent(),
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }

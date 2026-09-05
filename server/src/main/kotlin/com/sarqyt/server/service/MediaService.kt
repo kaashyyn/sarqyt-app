@@ -95,6 +95,33 @@ class MediaService(private val config: Config) {
         return config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/" + name
     }
 
+    /**
+     * Удалить картинку по адресу, который когда-то вернул [save].
+     *
+     * Нужно при удалении аккаунта: фотография в отзыве — это данные
+     * человека, и она лежит в каталоге, который раздаётся всем по прямой
+     * ссылке. Стереть строку в базе и оставить файл на диске значило бы
+     * удалить аккаунт только на словах.
+     *
+     * Чужой адрес игнорируем, а имя берём последним сегментом и проверяем
+     * посимвольно: `save` выдаёт только `[0-9a-f]{32}.ext`, поэтому ни
+     * `..`, ни разделитель пути сюда не пройдут.
+     */
+    fun delete(url: String) {
+        if (url.isBlank()) return
+        val prefix = config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/"
+        if (!url.startsWith(prefix)) return
+        val name = url.removePrefix(prefix).substringBefore('?')
+        if (name.isEmpty() || !name.all { it.isLetterOrDigit() || it == '.' } || name.contains("..")) return
+        try {
+            Files.deleteIfExists(dir.resolve(name))
+        } catch (e: IOException) {
+            // Не повод отменять удаление аккаунта: строка в базе уже стёрта,
+            // а осиротевший файл виден в журнале и убирается руками.
+            log.warn("Не удалось удалить файл {} из {}", name, dir.toAbsolutePath(), e)
+        }
+    }
+
     companion object {
         /** Потолок на файл. Фотография блюда с телефона — единицы мегабайт. */
         const val MAX_BYTES = 5 * 1024 * 1024

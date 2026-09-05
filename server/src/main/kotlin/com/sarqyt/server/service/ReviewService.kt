@@ -21,6 +21,7 @@ import org.jetbrains.exposed.sql.JoinType
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -42,7 +43,15 @@ private const val ANONYMOUS = "Гость"
  * еду, которую забрали. Один заказ — один отзыв, поэтому накрутить
  * рейтинг можно ровно настолько, насколько человек готов покупать боксы.
  */
-class ReviewService(config: Config) {
+class ReviewService(
+    config: Config,
+    /**
+     * null — фотографии удалять нечем (в тестах, где каталога нет).
+     * В боевой сборке передаётся всегда: без него удаление аккаунта
+     * оставляет снимок человека лежать по публичной ссылке.
+     */
+    private val media: MediaService? = null,
+) {
 
     /**
      * Единственное начало, с которого может начинаться фотография отзыва.
@@ -234,6 +243,30 @@ class ReviewService(config: Config) {
             it[rating] = (round(average * 10) / 10).toFloat()
             it[reviewCount] = ratings.size
         }
+    }
+
+    /**
+     * Стереть содержимое отзывов удалённого аккаунта.
+     *
+     * Оценка остаётся: заведение не должно терять рейтинг оттого, что
+     * покупатель ушёл. А текст и фотография — это то, что человек о себе
+     * написал и снял, и после удаления аккаунта им незачем оставаться:
+     * снимок к тому же лежит в каталоге, который раздаётся по прямой
+     * ссылке без авторизации.
+     */
+    fun eraseUserContent(userId: String): Int = transaction {
+        val photos = Reviews.selectAll()
+            .where { (Reviews.userId eq userId) and (Reviews.imageUrl neq "") }
+            .map { it[Reviews.imageUrl] }
+        val changed = Reviews.update({ Reviews.userId eq userId }) {
+            it[text] = ""
+            it[imageUrl] = ""
+        }
+        // Файлы удаляем после базы: упавшее удаление файла оставляет
+        // осиротевший снимок в журнале, а упавший апдейт базы оставил бы
+        // в карточке ссылку на уже удалённый файл.
+        photos.forEach { media?.delete(it) }
+        changed
     }
 
     private fun uniqueReviewId(): String {

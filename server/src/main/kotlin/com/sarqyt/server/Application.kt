@@ -151,7 +151,7 @@ fun Application.module(config: Config) {
     val merchantService = MerchantService(config)
     val mediaService = MediaService(config)
     val partnerService = PartnerService(authService, merchantService)
-    val reviewService = ReviewService(config)
+    val reviewService = ReviewService(config, mediaService)
     // Ссылки блогеров: `/go/<код>` и отчёт в панели.
     val referralService = ReferralService(config)
     // Договоры: PDF собирается здесь же, а подпись проверяется по корневым
@@ -406,7 +406,7 @@ fun Application.module(config: Config) {
             )
         }
 
-        authRoutes(authService, orderService, monitor)
+        authRoutes(authService, orderService, reviewService, monitor)
         catalogRoutes(catalogService)
         newsRoutes(newsService)
         reviewRoutes(reviewService, mediaService, monitor)

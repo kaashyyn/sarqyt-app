@@ -255,6 +255,26 @@ class ReviewServiceTest {
     }
 
     @Test
+    fun `удаление аккаунта стирает текст и фотографию отзыва, но не оценку`() {
+        val photo = config.publicSiteUrl + com.sarqyt.api.Api.MEDIA + "/0123456789abcdef.jpg"
+        val media = java.nio.file.Path.of(config.mediaDir).also { java.nio.file.Files.createDirectories(it) }
+        val file = media.resolve("0123456789abcdef.jpg")
+        java.nio.file.Files.write(file, byteArrayOf(1, 2, 3))
+        val service = ReviewService(config, com.sarqyt.server.service.MediaService(config))
+
+        val created = service.create(userId, pickedUpOrder(), 5, "Свежая выпечка", photo)
+
+        assertEquals(1, service.eraseUserContent(userId))
+
+        val left = service.forMerchant(shopId).reviews.single()
+        assertEquals(5, left.rating, "оценка остаётся: заведение не теряет рейтинг")
+        assertEquals("", left.text)
+        assertEquals("", left.imageUrl)
+        assertTrue(!java.nio.file.Files.exists(file), "файл фотографии удалён с диска")
+        assertEquals(created.id, left.id)
+    }
+
+    @Test
     fun `у нового заведения ноль отзывов, а оценка остаётся начальной`() {
         val view = reviews.forMerchant(shopId)
 

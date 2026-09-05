@@ -116,12 +116,15 @@ fun VenueCard(
                     onClick { state.openReviews(v) }
                 }) {
                     Icon(Ic.star(), S.ratingStar)
-                    Text(v.rating.toDouble().oneDecimal())
-                    // Число отзывов рядом с оценкой: «4.8» у заведения
-                    // с сорока отзывами и у только что подключённого —
-                    // это разные 4.8, и человек вправе их различать.
+                    // Без единого отзыва цифры нет вовсе. В базе у нового
+                    // заведения стоит 4.8 — это заводская настройка, а не
+                    // оценка покупателей, и показывать её значило бы
+                    // рисовать рейтинг, которого никто не ставил.
                     if (v.reviewCount > 0) {
+                        Text(v.rating.toDouble().oneDecimal())
                         Span({ classes(S.ratingCount) }) { Text("(${v.reviewCount})") }
+                    } else {
+                        Text(t("Нет отзывов", "Пікір жоқ", "No reviews"))
                     }
                 }
                 MetaDot()

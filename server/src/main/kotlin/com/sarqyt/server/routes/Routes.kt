@@ -120,7 +120,7 @@ private fun ApplicationCall.deviceInfo(): AuthService.DeviceInfo = AuthService.D
 
 // ── Auth ─────────────────────────────────────────────────────
 
-fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitoring) {
+fun Route.authRoutes(auth: AuthService, orders: OrderService, reviews: ReviewService, monitor: Monitoring) {
 
     // Лимиты на стороне приложения: nginx ограничивает только api.sarqytapp.com,
     // а те же эндпоинты доступны через прокси витрины.
@@ -204,7 +204,13 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitorin
          * приложения, а не только письмом в поддержку.
          */
         delete(Api.Auth.ME) {
-            auth.deleteAccount(subject())
+            val userId = subject()
+            // Сначала контент, потом профиль: удаление профиля рвёт связь
+            // с отзывами не полностью — строки остаются, и найти их после
+            // затирания адреса всё ещё можно, а вот сделать это в обратном
+            // порядке значит потерять список фотографий человека.
+            reviews.eraseUserContent(userId)
+            auth.deleteAccount(userId)
             call.respond(OkResponse())
         }
 
