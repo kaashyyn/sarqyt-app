@@ -675,8 +675,58 @@ object NewsItems : Table("news_items") {
     override val primaryKey = PrimaryKey(id)
 }
 
+/**
+ * Живые сессии пользователя — по одной на устройство.
+ *
+ * До неё отзыв был только оптовым: `sessions_revoked_at` в [Users] гасит
+ * разом все токены, выданные раньше. То есть человек, потерявший телефон,
+ * обязан был выйти и на планшете, и на сайте, а увидеть «где я вошёл»
+ * не мог вовсе. Здесь каждая сессия — своя строка, и её можно погасить
+ * поимённо.
+ *
+ * Оптовый отзыв никуда не делся и остаётся вторым рубежом: он работает
+ * даже для токенов, выданных до появления этой таблицы, — у них нет
+ * `device_id`, и сопоставить их со строкой нечем.
+ */
+object Sessions : Table("sessions") {
+    /** Совпадает с claim `did` в JWT: генерируется сервером при выдаче. */
+    val id = varchar("id", 36)
+    val subjectType = varchar("subject_type", 16)
+    val subjectId = varchar("subject_id", 36)
+    /**
+     * Что за устройство — «iPhone 14», «Chrome на macOS».
+     *
+     * Присылает клиент, поэтому строка непроверяемая: показывается человеку
+     * как подсказка «это точно моё?», но решение об отзыве принимается
+     * по времени и последней активности, а не по этому полю. Обрезается
+     * при записи — длина здесь не защита, а страховка.
+     */
+    val deviceName = varchar("device_name", 100).default("")
+    val platform = varchar("platform", 16).default("")
+    val issuedAt = timestamp("issued_at")
+    val lastSeenAt = timestamp("last_seen_at")
+    /** Проставлен — сессия погашена, токен с этим `did` больше не примут. */
+    val revokedAt = timestamp("revoked_at").nullable()
+    /**
+     * Устройство сообщило о признаках root/jailbreak в момент выдачи.
+     *
+     * Ничего не блокирует: это метка для журнала и панели. Клиентские
+     * эвристики обходятся Magisk-модулями за минуты, и отказывать по ним
+     * во входе значило бы ловить владельцев кастомных прошивок вместо
+     * злоумышленников.
+     */
+    val deviceSuspect = bool("device_suspect").default(false)
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        // «Все сессии этого человека» — единственный горячий запрос.
+        index(false, subjectType, subjectId)
+    }
+}
+
 val ALL_TABLES = arrayOf(
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
-    PushTokens, BannedIps, PartnerApplications, ServerState,
+    PushTokens, BannedIps, PartnerApplications, ServerState, Sessions,
     ReferralCodes, ReferralClicks, NewsItems,
 )

@@ -35,6 +35,19 @@ data class Config(
     val adminPath: String,
     /** Сессия админки короче кабинетной: панель открывают с телефона. */
     val jwtAdminTtlHours: Long,
+    /**
+     * Сколько инстансов сервера поднято за балансировщиком.
+     *
+     * Существует ровно ради одной проверки в [validate]. RateLimiter хранит
+     * счётчики в памяти процесса, поэтому при N инстансах каждый лимит
+     * фактически умножается на N: подбор кода входа с лимитом «30 попыток
+     * за 10 минут» на трёх инстансах получает 90. Это отказ защиты, который
+     * ничем себя не проявляет — ни ошибкой, ни записью в логе, — и заметить
+     * его можно только по успешному захвату аккаунта.
+     *
+     * Поэтому масштабирование должно ломать старт, а не тишину.
+     */
+    val serverInstances: Int,
     /** Пока нет ни договора с SMS-провайдером, ни Telegram — код печатается в лог сервера. */
     val smsSimulated: Boolean,
     /**
@@ -275,6 +288,7 @@ data class Config(
                 adminPassword = str("ADMIN_PASSWORD", ""),
                 adminPath = str("ADMIN_PATH", "").lowercase(),
                 jwtAdminTtlHours = str("JWT_ADMIN_TTL_HOURS", "8").toLong(),
+                serverInstances = str("SERVER_INSTANCES", "1").toInt(),
                 smsSimulated = bool("SMS_SIMULATED", true),
                 telegramToken = str("TELEGRAM_GATEWAY_TOKEN", ""),
                 telegramSender = str("TELEGRAM_SENDER_USERNAME", ""),
@@ -378,7 +392,7 @@ data class Config(
         "Config(port=$port, db=${databaseUrl.substringBefore('?')}, isProduction=$isProduction, " +
             "paymentsSimulated=$paymentsSimulated, paymentsManual=$paymentsManual, " +
             "kaspiEnabled=$kaspiEnabled, kaspiShopEnabled=$kaspiShopEnabled, ipayEnabled=$ipayEnabled, " +
-            "adminEnabled=$adminEnabled, " +
+            "adminEnabled=$adminEnabled, instances=$serverInstances, " +
             "corsHosts=$corsHosts, секреты скрыты)"
 
     /** Пути панели. Обращаться только когда [adminEnabled]. */
@@ -390,6 +404,16 @@ data class Config(
         }
         require(appReviewEmail.isBlank() || (appReviewEmail.contains('@') && appReviewCode.length == 6 && appReviewCode.all(Char::isDigit))) {
             "APP_REVIEW_CODE должен состоять ровно из 6 цифр, а APP_REVIEW_EMAIL должен быть адресом почты."
+        }
+        // Лимиты частоты живут в памяти процесса (RateLimiter). Второй
+        // инстанс делит каждый лимит на число инстансов и делает это молча:
+        // защита от перебора кода входа деградирует, а признаков нет.
+        // Пусть лучше не поднимется сервер, чем беззвучно ослабнет вход.
+        require(serverInstances == 1) {
+            "SERVER_INSTANCES=$serverInstances, а лимиты частоты хранятся в памяти процесса: " +
+                "при $serverInstances инстансах каждый лимит фактически умножается на $serverInstances " +
+                "(подбор кода входа получает в $serverInstances раз больше попыток). " +
+                "Перенеси RateLimiter в общее хранилище (Redis) перед горизонтальным масштабированием."
         }
         require(!(isProduction && jwtSecret == DEV_SECRET)) {
             "JWT_SECRET не задан, а боевой режим включён. Сгенерируй: openssl rand -base64 36"

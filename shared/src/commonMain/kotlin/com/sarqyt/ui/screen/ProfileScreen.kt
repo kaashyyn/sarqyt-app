@@ -64,6 +64,8 @@ fun ProfileScreen(
     onNotificationsChange: (Boolean) -> Unit,
     onBiometricChange: (Boolean) -> Unit,
     onOpenOrders: () -> Unit,
+    /** Открыть список устройств, на которых выполнен вход. */
+    onOpenSessions: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
     onBack: () -> Unit,
@@ -488,6 +490,26 @@ fun ProfileScreen(
         Spacer(Modifier.height(24.dp))
 
         if (!isGuest) {
+        // Устройства. Стоит перед выходом намеренно: человек, пришедший
+        // сюда из-за потерянного телефона, первым делом видит способ
+        // отключить именно его, а не «выйти везде».
+        SettingsCard(surface, border) {
+            SettingsRow(
+                icon = SqIcons.PhoneIphone,
+                title = t("Устройства", "Құрылғылар", "Devices"),
+                subtitle = t(
+                    "Где выполнен вход в аккаунт",
+                    "Аккаунтқа қай жерде кірген",
+                    "Where your account is signed in",
+                ),
+                onBg = onBg,
+                subtle = subtle,
+                onClick = onOpenSessions,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
         // Выход
         SettingsCard(surface, border) {
             SettingsRow(

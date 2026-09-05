@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Сетевая политика ТОЛЬКО для debug-сборки: этот файл замещает
+    одноимённый из src/main при сборке debug и никогда не попадает
+    в релизный APK.
+
+    Нужен ради дев-сервера: он отдаёт http, а на эмуляторе хост-машина
+    видна как 10.0.2.2 (см. DEV_API_BASE_URL в build.gradle.kts). Боевой
+    домен остаётся под запретом cleartext и здесь — локальная разработка
+    не повод разрешать http туда, куда ходит настоящий пользователь.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">sarqytapp.com</domain>
+    </domain-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

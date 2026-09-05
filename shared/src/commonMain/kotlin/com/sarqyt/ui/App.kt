@@ -320,9 +320,11 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     var showDetailSheet by remember { mutableStateOf(false) }
     var showPaymentSheet by remember { mutableStateOf(false) }
     var showCitySheet by remember { mutableStateOf(false) }
+    var showSessionsSheet by remember { mutableStateOf(false) }
     val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val paymentSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val citySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sessionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNotifications by remember { mutableStateOf(false) }
     val notificationsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showCart by remember { mutableStateOf(false) }
@@ -433,6 +435,12 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 showProfile = false
                 currentTab = Tab.ORDERS
             },
+            onOpenSessions = {
+                // Грузим по открытию, а не на старте приложения: экран
+                // смотрят редко, а запрос стоит как любой другой.
+                viewModel.loadSessions()
+                showSessionsSheet = true
+            },
             onLogout = {
                 showProfile = false
                 viewModel.logout()
@@ -456,6 +464,23 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                     showCitySheet = false
                 },
                 onDismiss = { showCitySheet = false },
+            )
+        }
+        // Так же, как шторка города: профиль выходит из composable раньше,
+        // чем доходит очередь до шторок ниже по файлу.
+        if (showSessionsSheet) {
+            SessionsBottomSheet(
+                sessions = uiState.sessions,
+                isLoading = uiState.isSessionsLoading,
+                sheetState = sessionsSheetState,
+                onDismiss = { showSessionsSheet = false },
+                onRevoke = { id ->
+                    viewModel.revokeSession(id)
+                    // Отозвали текущую — ViewModel разлогинит, и профиль
+                    // закроется сам. Шторку закрываем в любом случае:
+                    // подтверждение уже получено, держать её незачем.
+                    showSessionsSheet = false
+                },
             )
         }
         return

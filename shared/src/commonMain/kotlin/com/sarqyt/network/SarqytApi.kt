@@ -53,6 +53,9 @@ import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
+import com.sarqyt.api.SessionDto
+import com.sarqyt.api.SessionsResponse
+import com.sarqyt.platform.deviceIdentity
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -156,8 +159,23 @@ class SarqytApi(
     }
 
     suspend fun verify(email: String, code: String): AuthResponse {
-        val r = client.post(url(Api.Auth.VERIFY)) { jsonBody(VerifyRequest(email, code)) }
+        val r = client.post(url(Api.Auth.VERIFY)) {
+            jsonBody(VerifyRequest(email, code))
+            device()
+        }
         return checked(r).body()
+    }
+
+    /** Устройства, на которых выполнен вход. */
+    suspend fun sessions(): List<SessionDto> =
+        checked(client.get(url(Api.Auth.SESSIONS)) { auth() }).body<SessionsResponse>().sessions
+
+    /**
+     * Погасить одну сессию. Своя текущая — тоже допустимая цель: это
+     * ровно «выйти на этом устройстве».
+     */
+    suspend fun revokeSession(id: String) {
+        checked(client.delete(url(Api.Auth.session(id))) { auth() })
     }
 
     /**
@@ -180,7 +198,10 @@ class SarqytApi(
     }
 
     suspend fun verifyPartner(email: String, code: String): PartnerAuthResponse {
-        val r = client.post(url(Api.Partner.VERIFY)) { jsonBody(PartnerVerifyRequest(email, code)) }
+        val r = client.post(url(Api.Partner.VERIFY)) {
+            jsonBody(PartnerVerifyRequest(email, code))
+            device()
+        }
         return checked(r).body()
     }
 
@@ -427,6 +448,22 @@ class SarqytApi(
 
     private fun HttpRequestBuilder.auth() {
         tokenProvider()?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+    }
+
+    /**
+     * Подпись устройства — только на выдаче токена.
+     *
+     * Не на каждом запросе: название нужно один раз, при заведении строки
+     * сессии, а слать его постоянно значило бы гонять неизменную строку
+     * в каждом запросе каталога. Отметка о root/jailbreak считается тут же,
+     * и это её единственный момент — [deviceIdentity] трогает файловую
+     * систему, и на горячем пути ей делать нечего.
+     */
+    private fun HttpRequestBuilder.device() {
+        val identity = deviceIdentity()
+        header(Api.HEADER_DEVICE_NAME, identity.name)
+        header(Api.HEADER_DEVICE_PLATFORM, identity.platform)
+        if (identity.suspect) header(Api.HEADER_DEVICE_INTEGRITY, Api.DEVICE_SUSPECT)
     }
 
     private fun HttpRequestBuilder.jsonBody(body: Any) {

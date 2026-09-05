@@ -1,13 +1,9 @@
 package com.sarqyt.ui.screen
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,19 +28,16 @@ import com.sarqyt.api.NewsItemDto
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 
-/** Высота ленты: три записи видно целиком, четвёртая заглядывает снизу. */
-private val FEED_HEIGHT = 360.dp
-
-/** Высота записи. Нужна не только вёрстке, но и полоске прокрутки справа. */
+/** Высота записи. */
 private val ITEM_HEIGHT = 108.dp
 
 /**
  * Лента «Новости Сарқыт» внизу витрины.
  *
- * Читается как новостной блок: записи идут сверху вниз внутри одной
- * панели и прокручиваются внутри неё, не утаскивая за собой всю витрину.
- * Справа — полоска, которая показывает, сколько ещё осталось: без неё
- * обрезанная снизу запись выглядит как ошибка вёрстки, а не как «листай».
+ * Читается как новостной блок: записи идут сверху вниз внутри одной панели.
+ * Сама панель не прокручивается, потому что уже находится внутри вертикальной
+ * ленты. Два вложенных вертикальных списка конкурировали за жест на iOS и
+ * создавали заметную задержку при переходе прокрутки от новостей к витрине.
  *
  * Заголовок записи виден целиком, текст — двумя строками; нажатие
  * открывает запись полностью. Так в ленту помещается втрое больше
@@ -68,7 +61,6 @@ fun NewsFeed(remoteEntries: List<NewsItemDto> = emptyList()) {
 
     var opened by remember { mutableStateOf<NewsEntry?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val listState = rememberLazyListState()
 
     Column(modifier = Modifier.padding(top = 22.dp)) {
         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
@@ -94,23 +86,17 @@ fun NewsFeed(remoteEntries: List<NewsItemDto> = emptyList()) {
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .fillMaxWidth()
-                .height(FEED_HEIGHT)
                 .clip(RoundedCornerShape(26.dp))
                 .background(surface)
                 .border(1.dp, border, RoundedCornerShape(26.dp)),
         ) {
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                items(entries, key = { it.id }) { entry ->
-                    NewsRow(entry = entry, onClick = { opened = entry })
+            Column(modifier = Modifier.fillMaxWidth()) {
+                entries.forEach { entry ->
+                    key(entry.id) {
+                        NewsRow(entry = entry, onClick = { opened = entry })
+                    }
                 }
             }
-            ScrollHint(
-                visibleCount = FEED_HEIGHT / ITEM_HEIGHT,
-                totalCount = entries.size,
-                firstVisible = listState.firstVisibleItemIndex,
-                firstVisibleOffsetPx = listState.firstVisibleItemScrollOffset,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
-            )
         }
     }
 
@@ -234,52 +220,6 @@ private fun NewsThumb(entry: NewsEntry, size: androidx.compose.ui.unit.Dp) {
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(size / 2.2f),
-        )
-    }
-}
-
-/**
- * Полоска прокрутки справа — такая же, как в новостных лентах на телефоне.
- *
- * Считается по индексу первой видимой записи: все записи одной высоты,
- * поэтому длины и смещения хватает без замеров разметки.
- */
-@Composable
-private fun ScrollHint(
-    visibleCount: Float,
-    totalCount: Int,
-    firstVisible: Int,
-    firstVisibleOffsetPx: Int,
-    modifier: Modifier = Modifier,
-) {
-    if (totalCount <= visibleCount) return
-
-    val isDark = LocalDarkTheme.current
-    val itemHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { ITEM_HEIGHT.toPx() }
-    val scrolled = firstVisible + (firstVisibleOffsetPx / itemHeightPx)
-    val maxScroll = (totalCount - visibleCount).coerceAtLeast(0.001f)
-    val position by animateFloatAsState(
-        targetValue = (scrolled / maxScroll).coerceIn(0f, 1f),
-        label = "newsScrollHint",
-    )
-
-    val trackHeight = FEED_HEIGHT - 32.dp
-    val thumbHeight = trackHeight * (visibleCount / totalCount).coerceIn(0.2f, 0.9f)
-
-    Box(
-        modifier = modifier
-            .width(4.dp)
-            .height(trackHeight)
-            .clip(RoundedCornerShape(2.dp))
-            .background(if (isDark) DarkBorder else SlateBorder),
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(y = (trackHeight - thumbHeight) * position)
-                .width(4.dp)
-                .height(thumbHeight)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (isDark) DarkTextLight else SlateTextLight),
         )
     }
 }

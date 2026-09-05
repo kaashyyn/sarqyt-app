@@ -60,7 +60,11 @@ class PartnerService(
     }
 
     /** Проверка кода и выдача токена кабинета. */
-    fun verify(rawEmail: String, code: String): PartnerAuthResponse {
+    fun verify(
+        rawEmail: String,
+        code: String,
+        device: AuthService.DeviceInfo = AuthService.DeviceInfo.UNKNOWN,
+    ): PartnerAuthResponse {
         val address = normalizeEmail(rawEmail)
         // Привязку проверяем до кода: иначе потраченная попытка
         // рассказывала бы об адресе больше, чем отказ.
@@ -71,7 +75,7 @@ class PartnerService(
             ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
 
         return PartnerAuthResponse(
-            token = auth.issueToken(merchantId, subjectType = "merchant"),
+            token = auth.issueToken(merchantId, subjectType = "merchant", device = device),
             merchant = merchant,
             user = MerchantUserDto(
                 email = address,

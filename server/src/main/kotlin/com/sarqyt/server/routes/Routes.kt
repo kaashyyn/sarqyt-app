@@ -46,6 +46,8 @@ import io.ktor.http.HttpHeaders
 import kotlinx.serialization.SerializationException
 import com.sarqyt.server.service.PaymentEvent
 import com.sarqyt.server.service.PaymentAudit
+import com.sarqyt.api.SecurityKind
+import com.sarqyt.api.SessionsResponse
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.Geocoder
@@ -69,6 +71,8 @@ import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
 import io.ktor.http.content.PartData
 import io.ktor.http.content.streamProvider
+import io.ktor.server.request.header
+import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.request.receiveText
@@ -92,6 +96,27 @@ import io.ktor.server.application.ApplicationCall
 private fun PipelineContext<Unit, ApplicationCall>.subject(): String =
     call.principal<JWTPrincipal>()?.payload?.getClaim("sub")?.asString()
         ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Сессия недействительна")
+
+/**
+ * Устройство текущей сессии. null у токенов, выданных до появления
+ * таблицы сессий, — они действительны, но в списке устройств их нет.
+ */
+private fun PipelineContext<Unit, ApplicationCall>.deviceId(): String? =
+    call.principal<JWTPrincipal>()?.payload?.getClaim("did")?.asString()
+
+/**
+ * Что клиент рассказал о себе при входе.
+ *
+ * Всё непроверяемо и таковым и остаётся: название показывается владельцу
+ * аккаунта, отметка о root/jailbreak попадает в журнал. Ни то, ни другое
+ * не влияет на выдачу токена — эвристики на устройстве обходятся, и
+ * отказывать по ним значило бы ловить владельцев кастомных прошивок.
+ */
+private fun ApplicationCall.deviceInfo(): AuthService.DeviceInfo = AuthService.DeviceInfo(
+    name = request.header(Api.HEADER_DEVICE_NAME).orEmpty().trim(),
+    platform = request.header(Api.HEADER_DEVICE_PLATFORM).orEmpty().trim().lowercase(),
+    suspect = request.header(Api.HEADER_DEVICE_INTEGRITY)?.trim()?.lowercase() == Api.DEVICE_SUSPECT,
+)
 
 // ── Auth ─────────────────────────────────────────────────────
 
@@ -127,13 +152,50 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, monitor: Monitorin
         // в предыдущие корректные запросы пользователя.
         byEmail.reset(normalizeEmail(body.email))
         verifyByIp.reset(call.clientIp())
-        call.respond(AuthResponse(token = auth.issueToken(userId), user = profile, isNew = isNew))
+
+        val device = call.deviceInfo()
+        if (device.suspect) {
+            // Вход с устройства, которое само сообщило о root/jailbreak.
+            // Ничего не блокируем — заметка человеку в панели: если
+            // с этим аккаунтом потом что-то не так, начинать смотреть
+            // стоит отсюда.
+            monitor.security.record(
+                SecurityKind.DEVICE_INTEGRITY, call.clientIp(), call.request.path(),
+                "Вход с устройства с признаками root/jailbreak: ${device.name.ifBlank { "без названия" }}",
+            )
+        }
+        call.respond(
+            AuthResponse(
+                token = auth.issueToken(userId, device = device),
+                user = profile,
+                isNew = isNew,
+            ),
+        )
     }
 
     authenticate("user") {
         /** Выход со всех устройств: украденный токен перестаёт работать. */
         post(Api.Auth.LOGOUT) {
             auth.revokeSessions("user", subject())
+            call.respond(OkResponse())
+        }
+
+        /**
+         * Где выполнен вход.
+         *
+         * Нужен, чтобы потеря телефона не стоила выхода отовсюду: раньше
+         * единственным способом отозвать чужой токен был LOGOUT, гасящий
+         * заодно все свои.
+         */
+        get(Api.Auth.SESSIONS) {
+            call.respond(SessionsResponse(auth.sessions("user", subject(), deviceId())))
+        }
+
+        /** Погасить одно устройство. Своё текущее — тоже можно: это выход. */
+        delete("${Api.Auth.SESSIONS}/{id}") {
+            val id = call.parameters["id"]
+                ?: throw ApiException(400, ErrorCode.VALIDATION, "Не указана сессия")
+            auth.revokeSession("user", subject(), id)
             call.respond(OkResponse())
         }
 
@@ -642,7 +704,10 @@ fun Route.partnerRoutes(partners: PartnerService, monitor: Monitoring) {
     post(Api.Partner.VERIFY) {
         val body = call.receive<PartnerVerifyRequest>()
         verifyByIp.check(call.clientIp())
-        val response = partners.verify(body.email, body.code)
+        // Планшет в зале — то самое устройство, которое уходит из рук
+        // вместе с персоналом: строка сессии на него нужна не меньше,
+        // чем на телефон покупателя.
+        val response = partners.verify(body.email, body.code, call.deviceInfo())
         verifyByIp.reset(call.clientIp())
         call.respond(response)
     }

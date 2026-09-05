@@ -281,11 +281,16 @@ fun Application.module(config: Config) {
             validate { credential ->
                 val subject = credential.payload.getClaim("sub").asString() ?: return@validate null
                 val issuedAt = credential.payload.issuedAtAsInstant
+                // Устройство этой сессии. Токены, выданные до появления
+                // списка устройств, claim не несут — для них проверка
+                // остаётся прежней, оптовой.
+                val device = credential.payload.getClaim("did").asString()
                 // Отзыв сессий: токен, выданный до logout или удаления аккаунта,
                 // больше не принимается, даже если срок ещё не вышел.
-                if (!authService.isSessionAlive("user", subject, issuedAt)) return@validate null
-                // Отметка присутствия: «онлайн» в панели считается по ней.
-                authService.touch(subject)
+                if (!authService.isSessionAlive("user", subject, issuedAt, device)) return@validate null
+                // Отметка присутствия: «онлайн» в панели считается по ней,
+                // а в списке устройств — «последняя активность».
+                authService.touch(subject, device)
                 JWTPrincipal(credential.payload)
             }
             challenge { _, _ ->
@@ -304,7 +309,8 @@ fun Application.module(config: Config) {
             )
             validate { credential ->
                 val subject = credential.payload.getClaim("sub").asString() ?: return@validate null
-                if (!authService.isSessionAlive("merchant", subject, credential.payload.issuedAtAsInstant)) {
+                val device = credential.payload.getClaim("did").asString()
+                if (!authService.isSessionAlive("merchant", subject, credential.payload.issuedAtAsInstant, device)) {
                     return@validate null
                 }
                 JWTPrincipal(credential.payload)

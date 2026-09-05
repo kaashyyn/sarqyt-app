@@ -68,6 +68,26 @@ class ConfigTest {
         }
     }
 
+    /**
+     * Лимиты частоты живут в памяти процесса: второй инстанс делит каждый
+     * из них на число инстансов и делает это молча. Защита от перебора
+     * кода входа ослабевала бы без единого признака в логах — поэтому
+     * масштабирование обязано ломать старт.
+     */
+    @Test
+    fun `несколько инстансов не дают стартовать с лимитами в памяти`() {
+        val e = assertFailsWith<IllegalArgumentException> {
+            kaspiConfig("SERVER_INSTANCES" to "3").validate()
+        }
+        assertTrue(e.message!!.contains("RateLimiter"), "сообщение должно говорить, что чинить")
+        assertTrue(e.message!!.contains("Redis"), "и куда переносить")
+    }
+
+    @Test
+    fun `один инстанс — обычный случай, старт не ломается`() {
+        kaspiConfig("SERVER_INSTANCES" to "1").validate()
+    }
+
     @Test
     fun `KASPI_ENABLED без адреса API не даёт стартовать`() {
         val e = assertFailsWith<IllegalArgumentException> {

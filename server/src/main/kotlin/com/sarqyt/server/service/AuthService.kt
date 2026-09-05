@@ -3,6 +3,7 @@ package com.sarqyt.server.service
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.sarqyt.api.ErrorCode
+import com.sarqyt.api.SessionDto
 import com.sarqyt.model.Gender
 import com.sarqyt.model.UserProfile
 import com.sarqyt.server.ApiException
@@ -12,6 +13,7 @@ import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.PushTokens
 import com.sarqyt.server.db.ServerState
+import com.sarqyt.server.db.Sessions
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.security.constantTimeEquals
 import com.sarqyt.server.security.hmacSha256
@@ -326,23 +328,71 @@ class AuthService(
 
     // ── Сессии ───────────────────────────────────────────────
 
-    fun issueToken(userId: String, subjectType: String = "user"): String {
+    fun issueToken(
+        userId: String,
+        subjectType: String = "user",
+        device: DeviceInfo = DeviceInfo.UNKNOWN,
+    ): String {
         val now = Instant.now()
         val expires = when (subjectType) {
             "merchant" -> now.plus(config.jwtMerchantTtlHours, ChronoUnit.HOURS)
             "admin" -> now.plus(config.jwtAdminTtlHours, ChronoUnit.HOURS)
             else -> now.plus(config.jwtTtlDays, ChronoUnit.DAYS)
         }
+
+        // Своя строка на каждое устройство: без неё отзыв был только
+        // оптовым — «выйти везде», — и потерянный телефон выкидывал
+        // человека заодно из кабинета на рабочем планшете.
+        //
+        // Админку не заводим: субъект один, сессия живёт часы, а список
+        // «устройств администратора» не нужен никому.
+        val deviceId = if (subjectType == "admin") null else UUID.randomUUID().toString()
+        if (deviceId != null) {
+            transaction {
+                Sessions.insert {
+                    it[id] = deviceId
+                    it[Sessions.subjectType] = subjectType
+                    it[subjectId] = userId
+                    it[deviceName] = device.name.take(100)
+                    it[platform] = device.platform.take(16)
+                    it[issuedAt] = now
+                    it[lastSeenAt] = now
+                    it[deviceSuspect] = device.suspect
+                }
+            }
+        }
+
         return JWT.create()
             .withIssuer(config.jwtIssuer)
             .withClaim("sub", userId)
             .withClaim("typ", subjectType)
+            // Идентификатор устройства. У токенов, выданных до появления
+            // таблицы сессий, claim нет — они остаются действительными
+            // до своего exp и гасятся только оптовым отзывом. Иначе
+            // выкатка выкинула бы разом всех, кто уже вошёл.
+            .apply { if (deviceId != null) withClaim("did", deviceId) }
             // Момент выдачи нужен для отзыва: всё, что старше sessions_revoked_at,
             // сервер перестаёт принимать.
             .withIssuedAt(Date.from(now))
             .withJWTId(UUID.randomUUID().toString())
             .withExpiresAt(Date.from(expires))
             .sign(algorithm)
+    }
+
+    /**
+     * Чем человек вошёл. Всё приходит от клиента и потому непроверяемо:
+     * показывается владельцу аккаунта как подсказка «это моё устройство?»
+     * и попадает в журнал, но ни на какие решения сервера не влияет.
+     */
+    data class DeviceInfo(
+        val name: String = "",
+        val platform: String = "",
+        /** Клиент сообщил о признаках root/jailbreak. Метка, не запрет. */
+        val suspect: Boolean = false,
+    ) {
+        companion object {
+            val UNKNOWN = DeviceInfo()
+        }
     }
 
     /**
@@ -358,7 +408,7 @@ class AuthService(
      * Карта живёт в памяти процесса — после перезапуска первый запрос
      * каждого просто запишется заново, и это ровно то, что нужно.
      */
-    fun touch(userId: String) {
+    fun touch(userId: String, deviceId: String? = null) {
         val now = Instant.now()
         val previous = lastTouch[userId]
         if (previous != null && previous.plusSeconds(TOUCH_INTERVAL_MINUTES * 60L).isAfter(now)) return
@@ -367,8 +417,67 @@ class AuthService(
         // Отметка присутствия не должна ронять запрос: если база
         // недоступна, человек всё равно должен увидеть витрину.
         runCatching {
-            transaction { Users.update({ Users.id eq userId }) { it[lastSeenAt] = now } }
+            transaction {
+                Users.update({ Users.id eq userId }) { it[lastSeenAt] = now }
+                // «Последняя активность» в списке устройств. Тем же редким
+                // тактом, что и отметка пользователя: писать на каждый
+                // запрос значило бы держать базу занятой ради строки,
+                // которую смотрят раз в полгода.
+                if (deviceId != null) {
+                    Sessions.update({ Sessions.id eq deviceId }) { it[lastSeenAt] = now }
+                }
+            }
         }.onFailure { lastTouch.remove(userId) }
+    }
+
+    /**
+     * Устройства, на которых выполнен вход.
+     *
+     * Погашенные строки не показываем: список нужен, чтобы отозвать
+     * лишнее, а история выходов — это уже журнал, которого человек
+     * не просил.
+     */
+    fun sessions(subjectType: String, subjectId: String, currentDeviceId: String?): List<SessionDto> =
+        transaction {
+            Sessions.selectAll()
+                .where {
+                    (Sessions.subjectType eq subjectType) and
+                        (Sessions.subjectId eq subjectId) and
+                        Sessions.revokedAt.isNull()
+                }
+                .orderBy(Sessions.lastSeenAt, SortOrder.DESC)
+                .map {
+                    SessionDto(
+                        id = it[Sessions.id],
+                        deviceName = it[Sessions.deviceName],
+                        platform = it[Sessions.platform],
+                        issuedAt = it[Sessions.issuedAt].toString(),
+                        lastSeenAt = it[Sessions.lastSeenAt].toString(),
+                        current = it[Sessions.id] == currentDeviceId,
+                        suspect = it[Sessions.deviceSuspect],
+                    )
+                }
+        }
+
+    /**
+     * Погасить одну сессию.
+     *
+     * Владельца проверяем в том же запросе, а не отдельным чтением: иначе
+     * между проверкой и обновлением остаётся щель, а сам факт «такая
+     * сессия существует» подтверждался бы чужому. Не нашли — 404,
+     * одинаковый и для несуществующей строки, и для чужой.
+     */
+    fun revokeSession(subjectType: String, subjectId: String, deviceId: String) = transaction {
+        val updated = Sessions.update({
+            (Sessions.id eq deviceId) and
+                (Sessions.subjectType eq subjectType) and
+                (Sessions.subjectId eq subjectId) and
+                Sessions.revokedAt.isNull()
+        }) {
+            it[revokedAt] = Instant.now()
+        }
+        if (updated == 0) throw ApiException(404, ErrorCode.NOT_FOUND, "Сессия не найдена")
+        Unit
     }
 
     /**
@@ -376,7 +485,12 @@ class AuthService(
      * означало стереть токен на своём устройстве, а украденный работал
      * до конца срока.
      */
-    fun isSessionAlive(subjectType: String, subjectId: String, issuedAt: Instant?): Boolean = transaction {
+    fun isSessionAlive(
+        subjectType: String,
+        subjectId: String,
+        issuedAt: Instant?,
+        deviceId: String? = null,
+    ): Boolean = transaction {
         // У админки нет строки в базе: субъект один, и момент отзыва
         // держится в памяти процесса. Перезапуск сервера гасит сессию —
         // для панели, которую открывают на час, это скорее плюс.
@@ -395,6 +509,27 @@ class AuthService(
                 ?: return@transaction false
             if (row[Users.deletedAt] != null) return@transaction false
             row[Users.sessionsRevokedAt]
+        }
+
+        // Точечный отзыв: строка этого устройства погашена или удалена.
+        //
+        // Токены, выданные до появления таблицы, приходят без `did` —
+        // для них этой проверки нет вовсе, и их по-прежнему держит только
+        // оптовый отзыв ниже. Иначе выкатка разлогинила бы всех сразу.
+        if (deviceId != null) {
+            val session = Sessions.selectAll()
+                .where { Sessions.id eq deviceId }
+                .limit(1)
+                .firstOrNull()
+                ?: return@transaction false
+            if (session[Sessions.revokedAt] != null) return@transaction false
+            // Чужой `did` в своём токене: подпись бы это не поймала, если
+            // строка существует и не погашена. Сверяем владельца явно.
+            if (session[Sessions.subjectId] != subjectId ||
+                session[Sessions.subjectType] != subjectType
+            ) {
+                return@transaction false
+            }
         }
 
         // Отзыва не было — токен действителен до своего exp.
@@ -422,6 +557,16 @@ class AuthService(
             Merchants.update({ Merchants.id eq subjectId }) { it[sessionsRevokedAt] = now }
         } else {
             Users.update({ Users.id eq subjectId }) { it[sessionsRevokedAt] = now }
+        }
+        // Список устройств должен опустеть вместе с сессиями: иначе после
+        // «выйти везде» человек видит строки, которые уже ничего не значат,
+        // и гасит их повторно, не понимая, работают они или нет.
+        Sessions.update({
+            (Sessions.subjectType eq subjectType) and
+                (Sessions.subjectId eq subjectId) and
+                Sessions.revokedAt.isNull()
+        }) {
+            it[revokedAt] = now
         }
         Unit
     }
@@ -452,6 +597,9 @@ class AuthService(
         }
         if (updated == 0) throw ApiException(404, ErrorCode.UNAUTHORIZED, "Аккаунт уже удалён")
         PushTokens.deleteWhere { PushTokens.userId eq userId }
+        // Строки сессий содержат название устройства — это тоже данные
+        // человека, и переживать удаление аккаунта им незачем.
+        Sessions.deleteWhere { (Sessions.subjectType eq "user") and (Sessions.subjectId eq userId) }
         log.info("Аккаунт {} удалён по запросу пользователя, заказов затронуто: {}", userId,
             Orders.selectAll().where { Orders.userId eq userId }.count())
     }

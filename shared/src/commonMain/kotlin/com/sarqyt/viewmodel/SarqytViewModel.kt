@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.sarqyt.data.PersistedState
 import com.sarqyt.data.SarqytStore
 import com.sarqyt.api.ReferralSource
+import com.sarqyt.api.SessionDto
 import com.sarqyt.api.NewsItemDto
 import com.sarqyt.referral.Referrals
 import com.sarqyt.referral.readInstallReferrer
@@ -116,6 +117,13 @@ data class SarqytUiState(
     /** Заполняется, когда сервер работает с SMS_SIMULATED: код видно прямо в UI. */
     val devCode: String? = null,
     val codeSent: Boolean = false,
+    /**
+     * Устройства, на которых выполнен вход. Пусто, пока список не открывали:
+     * грузится по открытию экрана, а не при каждом запуске — смотрят его
+     * редко, а запрос стоит как любой другой.
+     */
+    val sessions: List<SessionDto> = emptyList(),
+    val isSessionsLoading: Boolean = false,
     /** Сервер подтвердил, что оплата симулируется — экран оплаты скажет это честно. */
     val paymentsSimulated: Boolean = false,
     /**
@@ -729,7 +737,8 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 reviewTarget = null,
                 authPrompt = null,
                 codeSent = false,
-                devCode = null
+                devCode = null,
+                sessions = emptyList(),
             )
         }
         viewModelScope.launch { store.clear() }
@@ -739,6 +748,47 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
      * Удаление аккаунта прямо из приложения — этого требует Google Play,
      * и до сих пор такой возможности не было ни в приложении, ни в API.
      */
+    /**
+     * Загрузить список устройств.
+     *
+     * Ошибку показываем общим механизмом: пустой список без объяснения
+     * выглядел бы как «нигде не вошёл», а это ровно то заблуждение,
+     * ради которого экран и сделан.
+     */
+    fun loadSessions() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSessionsLoading = true) }
+            runCatching { api.sessions() }
+                .onSuccess { list -> _uiState.update { it.copy(sessions = list, isSessionsLoading = false) } }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isSessionsLoading = false, errorMessage = e.userMessage()) }
+                }
+        }
+    }
+
+    /**
+     * Отключить устройство.
+     *
+     * Своё текущее — тоже можно: это ровно «выйти здесь», и после успеха
+     * мы честно разлогиниваемся, а не оставляем экран с мёртвым токеном.
+     */
+    fun revokeSession(id: String) {
+        val isCurrent = _uiState.value.sessions.firstOrNull { it.id == id }?.current == true
+        viewModelScope.launch {
+            runCatching { api.revokeSession(id) }
+                .onSuccess {
+                    if (isCurrent) {
+                        logout()
+                    } else {
+                        _uiState.update { state ->
+                            state.copy(sessions = state.sessions.filterNot { it.id == id })
+                        }
+                    }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.userMessage()) } }
+        }
+    }
+
     fun deleteAccount() {
         viewModelScope.launch {
             runCatching { api.deleteAccount() }

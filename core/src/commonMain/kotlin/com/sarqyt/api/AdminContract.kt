@@ -288,6 +288,16 @@ object SecurityKind {
     const val ADMIN_LOGIN = "ADMIN_LOGIN"
     const val BANNED = "BANNED"
     const val SERVER_ERROR = "SERVER_ERROR"
+
+    /**
+     * Вход с устройства, сообщившего о признаках root/jailbreak.
+     *
+     * Отметка, а не отказ: сигнал приходит от самого клиента и потому
+     * подделывается тривиально — ровно тем, кто и злоупотребляет. Ценность
+     * в другом: когда с аккаунтом что-то не так, эта строка показывает,
+     * с чего начинать разбор.
+     */
+    const val DEVICE_INTEGRITY = "DEVICE_INTEGRITY"
 }
 
 @Serializable

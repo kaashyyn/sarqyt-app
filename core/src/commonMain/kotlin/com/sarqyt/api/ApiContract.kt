@@ -20,6 +20,31 @@ import kotlinx.serialization.Serializable
 object Api {
     const val BASE_PATH = "/api/v1"
 
+    /**
+     * Название устройства для списка сессий: «iPhone 14», «Chrome на macOS».
+     *
+     * Заголовком, а не полем тела, потому что нужен на выдаче токена и при
+     * его продлении, а тела у этих запросов разной формы. Значение
+     * непроверяемое — показывается человеку, ни на что не влияет.
+     */
+    const val HEADER_DEVICE_NAME = "X-Device-Name"
+
+    /** `android` / `ios` / `web`. Тоже подсказка для человека, не проверка. */
+    const val HEADER_DEVICE_PLATFORM = "X-Device-Platform"
+
+    /**
+     * Признаки root/jailbreak на устройстве: `suspect` или ничего.
+     *
+     * Значение приходит от клиента, то есть подделывается тривиально —
+     * ровно тем, кто и так злоупотребляет. Поэтому оно ничего не блокирует
+     * и служит одному: пометке в журнале безопасности, по которой человек
+     * в панели решает, смотреть ли на этот аккаунт внимательнее.
+     */
+    const val HEADER_DEVICE_INTEGRITY = "X-Device-Integrity"
+
+    /** Значение [HEADER_DEVICE_INTEGRITY], означающее «есть признаки». */
+    const val DEVICE_SUSPECT = "suspect"
+
     object Auth {
         const val REQUEST_CODE = "$BASE_PATH/auth/request-code"
         const val VERIFY = "$BASE_PATH/auth/verify"
@@ -28,6 +53,17 @@ object Api {
         const val LOGOUT = "$BASE_PATH/auth/logout"
         /** GET — профиль, DELETE — удаление аккаунта (требование Google Play). */
         const val ME = "$BASE_PATH/me"
+
+        /**
+         * GET — устройства, на которых выполнен вход.
+         *
+         * Отдельно от [LOGOUT], который гасит вообще всё: потерянный телефон
+         * не повод выкидывать человека из кабинета на рабочем планшете.
+         */
+        const val SESSIONS = "$BASE_PATH/me/sessions"
+
+        /** DELETE — погасить одну сессию по её идентификатору. */
+        fun session(id: String) = "$SESSIONS/$id"
     }
 
     object Catalog {
@@ -269,6 +305,14 @@ object ErrorCode {
     const val INTERNAL = "INTERNAL"
 
     /**
+     * Объекта нет — или он есть, но не принадлежит спрашивающему.
+     *
+     * Один код на оба случая намеренно: раздельные ответы подтверждали бы
+     * чужому, что такая сессия существует.
+     */
+    const val NOT_FOUND = "NOT_FOUND"
+
+    /**
      * Код не ушёл к человеку: отказал канал доставки, а не мы.
      *
      * Отдельно от [INTERNAL], потому что клиент показывает INTERNAL общей
@@ -342,6 +386,31 @@ data class AuthResponse(
     /** true — пользователь только что создан, надо показать онбординг. */
     val isNew: Boolean = false
 )
+
+/**
+ * Сессия на одном устройстве.
+ *
+ * Отдаётся только своему владельцу и намеренно не содержит ни токена,
+ * ни IP: список нужен, чтобы человек узнал своё устройство и погасил
+ * чужое, а не чтобы показать ему журнал доступа.
+ */
+@Serializable
+data class SessionDto(
+    val id: String,
+    /** Непроверяемая строка от клиента: «iPhone 14», «Chrome на macOS». */
+    val deviceName: String = "",
+    val platform: String = "",
+    /** ISO-8601. */
+    val issuedAt: String,
+    val lastSeenAt: String,
+    /** true — та сессия, из которой пришёл этот запрос. Её не гасят случайно. */
+    val current: Boolean = false,
+    /** Устройство сообщило о признаках root/jailbreak при входе. */
+    val suspect: Boolean = false,
+)
+
+@Serializable
+data class SessionsResponse(val sessions: List<SessionDto> = emptyList())
 
 @Serializable
 data class OnboardingRequest(
