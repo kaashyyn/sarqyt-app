@@ -18,12 +18,14 @@ import com.sarqyt.server.db.Users
 import com.sarqyt.server.security.constantTimeEquals
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.numericCode
+import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.randomToken
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -47,6 +49,17 @@ private const val MAX_ATTEMPTS = 5
 private const val RESEND_COOLDOWN_SECONDS = 60L
 
 /**
+ * Попыток ввода кода на один адрес за сутки — по всем кодам вместе.
+ *
+ * Пять попыток на код не останавливают перебор сами по себе: код можно
+ * запрашивать заново раз в минуту, и за сутки набегает семь тысяч
+ * попыток — около процента шанса угадать миллион вариантов. Живому
+ * человеку двадцати хватает с запасом, после успешного входа счётчик
+ * обнуляется.
+ */
+private const val MAX_DAILY_ATTEMPTS = 20
+
+/**
  * Шесть цифр вместо четырёх: при пяти попытках на код и лимите запросов
  * перебор четырёхзначного упирался в тысячи запросов — достижимо. Шесть
  * дают миллион вариантов при том же удобстве ввода.
@@ -60,6 +73,20 @@ class AuthService(
 ) {
 
     private val algorithm: Algorithm = Algorithm.HMAC256(config.jwtSecret)
+
+    /**
+     * Суточный лимит попыток на адрес. В памяти, как и остальные лимиты:
+     * инстанс один, а перезапуск возвращает перебору не больше двадцати
+     * попыток.
+     */
+    private val dailyAttempts = RateLimiter(
+        MAX_DAILY_ATTEMPTS,
+        Duration.ofDays(1),
+        "Слишком много попыток входа на этот адрес. Попробуйте завтра или напишите в поддержку.",
+    )
+
+    /** Одно оповещение на адрес в сутки, а не на каждую отбитую попытку. */
+    private val bruteforceAlerts = RateLimiter(1, Duration.ofDays(1), "")
 
     /**
      * Момент отзыва админских сессий.
@@ -216,21 +243,47 @@ class AuthService(
     }
 
     /** Проверка кода. Возвращает пользователя и признак «создан только что». */
-    fun verify(rawEmail: String, code: String): Pair<UserProfile, Boolean> =
-        verifyInTransaction(normalizeEmail(rawEmail), code)
+    fun verify(rawEmail: String, code: String): Pair<UserProfile, Boolean> {
+        val address = normalizeEmail(rawEmail)
+        consumeCode(address, code)
+        return findOrCreateUser(address)
+    }
 
     /**
      * Проверка кода без заведения аккаунта покупателя — вход владельца
      * в кабинет заведения идёт через тот же код и ту же почту.
+     *
+     * Попытка списывается в своей транзакции, а ошибка бросается уже
+     * после её фиксации. Раньше счётчик увеличивался и тут же откатывался
+     * вместе с исключением «Неверный код»: в базе всегда оставался ноль,
+     * и лимит в пять попыток на код не действовал вовсе.
      */
     fun consumeCode(rawEmail: String, code: String) {
         val address = normalizeEmail(rawEmail)
-        transaction { consumeCodeInTransaction(address, code) }
+        if (!dailyAttempts.tryAcquire(address)) {
+            if (bruteforceAlerts.tryAcquire(address)) {
+                log.warn("Суточный лимит попыток ввода кода исчерпан для {}", maskEmail(address))
+                transaction {
+                    queueTelegramAlert(
+                        config,
+                        "login_bruteforce",
+                        "⚠️ Похоже на перебор кода входа: $MAX_DAILY_ATTEMPTS попыток за сутки " +
+                            "для ${maskEmail(address)}. Вход на этот адрес закрыт до завтра.",
+                    )
+                }
+            }
+            throw ApiException(
+                429,
+                ErrorCode.TOO_MANY_REQUESTS,
+                "Слишком много попыток входа на этот адрес. Попробуйте завтра или напишите в поддержку.",
+            )
+        }
+        transaction { checkCode(address, code) }?.let { throw it }
+        dailyAttempts.reset(address)
+        bruteforceAlerts.reset(address)
     }
 
-    private fun verifyInTransaction(address: String, code: String): Pair<UserProfile, Boolean> = transaction {
-        consumeCodeInTransaction(address, code)
-
+    private fun findOrCreateUser(address: String): Pair<UserProfile, Boolean> = transaction {
         val existing = Users.selectAll().where { Users.email eq address }.limit(1).firstOrNull()
         if (existing != null) {
             Users.update({ Users.email eq address }) { it[lastSeenAt] = Instant.now() }
@@ -249,30 +302,36 @@ class AuthService(
 
     /**
      * Разбор одной попытки: код либо подошёл и стёрт, либо потрачена
-     * попытка. Возвращает идентификатор сообщения в Telegram, если код
-     * доставлялся через него.
+     * попытка. Ошибку возвращает, а не бросает: исключение откатило бы
+     * транзакцию, а с ней и списанную попытку.
+     *
+     * Попытка списывается одним условным UPDATE до сравнения: две
+     * параллельные попытки не прочитают один и тот же остаток.
      */
-    private fun consumeCodeInTransaction(address: String, code: String) {
+    private fun checkCode(address: String, code: String): ApiException? {
         val row = LoginCodes.selectAll().where { LoginCodes.identity eq address }.limit(1).firstOrNull()
-            ?: throw ApiException(400, ErrorCode.INVALID_CODE, "Код не запрашивали или он уже использован")
+            ?: return ApiException(400, ErrorCode.INVALID_CODE, "Код не запрашивали или он уже использован")
 
         if (row[LoginCodes.expiresAt] < Instant.now()) {
             LoginCodes.deleteWhere { LoginCodes.identity eq address }
-            throw ApiException(400, ErrorCode.CODE_EXPIRED, "Код истёк, запросите новый")
+            return ApiException(400, ErrorCode.CODE_EXPIRED, "Код истёк, запросите новый")
         }
-        if (row[LoginCodes.attempts] >= MAX_ATTEMPTS) {
+        val charged = LoginCodes.update({
+            (LoginCodes.identity eq address) and (LoginCodes.attempts less MAX_ATTEMPTS)
+        }) {
+            it[attempts] = LoginCodes.attempts + 1
+        }
+        if (charged == 0) {
             LoginCodes.deleteWhere { LoginCodes.identity eq address }
-            throw ApiException(429, ErrorCode.TOO_MANY_REQUESTS, "Слишком много попыток, запросите новый код")
+            return ApiException(429, ErrorCode.TOO_MANY_REQUESTS, "Слишком много попыток, запросите новый код")
         }
         val expected = hmacSha256(config.codeHmacKey, "$address:${code.trim()}")
         if (!constantTimeEquals(row[LoginCodes.codeHash], expected)) {
-            LoginCodes.update({ LoginCodes.identity eq address }) {
-                it[attempts] = LoginCodes.attempts + 1
-            }
-            throw ApiException(400, ErrorCode.INVALID_CODE, "Неверный код")
+            return ApiException(400, ErrorCode.INVALID_CODE, "Неверный код")
         }
 
         LoginCodes.deleteWhere { LoginCodes.identity eq address }
+        return null
     }
 
     fun completeOnboarding(
@@ -602,6 +661,42 @@ class AuthService(
         Sessions.deleteWhere { (Sessions.subjectType eq "user") and (Sessions.subjectId eq userId) }
         log.info("Аккаунт {} удалён по запросу пользователя, заказов затронуто: {}", userId,
             Orders.selectAll().where { Orders.userId eq userId }.count())
+    }
+
+    /**
+     * Запомнить push-токен устройства за пользователем.
+     *
+     * Токен принадлежит телефону, а не человеку: если на том же телефоне
+     * вошёл другой аккаунт, прежний владелец рассылку на это устройство
+     * теряет — иначе ему продолжали бы приходить чужие уведомления.
+     */
+    fun registerPushToken(userId: String, token: String, platform: String) = transaction {
+        val clean = token.trim()
+        if (clean.isEmpty() || clean.length > 255) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Некорректный push-токен")
+        }
+        val kind = platform.trim().lowercase().takeIf { it == "ios" || it == "android" }
+            ?: throw ApiException(400, ErrorCode.VALIDATION, "Неизвестная платформа")
+        PushTokens.deleteWhere { (PushTokens.token eq clean) and (PushTokens.userId neq userId) }
+        PushTokens.upsert {
+            it[PushTokens.userId] = userId
+            it[PushTokens.token] = clean
+            it[PushTokens.platform] = kind
+            it[createdAt] = Instant.now()
+        }
+        Unit
+    }
+
+    /** Выход на одном устройстве: пуши на него больше не идут. */
+    fun unregisterPushToken(userId: String, token: String) = transaction {
+        PushTokens.deleteWhere { (PushTokens.userId eq userId) and (PushTokens.token eq token.trim()) }
+        Unit
+    }
+
+    /** Выход со всех устройств гасит и рассылку на все устройства. */
+    fun clearPushTokens(userId: String) = transaction {
+        PushTokens.deleteWhere { PushTokens.userId eq userId }
+        Unit
     }
 
     /** +7 700 000 00 00, 8700…, 7700… — всё приводим к +7XXXXXXXXXX. */

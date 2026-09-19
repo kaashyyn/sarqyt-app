@@ -58,13 +58,13 @@ class MerchantPhotoRouteTest {
     private val shopId = "mch-1"
     private lateinit var token: String
 
-    /** Однопиксельный PNG: сигнатура настоящая, а весит несколько десятков байт. */
-    private val png = byteArrayOf(
-        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(), 0x89.toByte(),
-    )
+    /**
+     * Однопиксельный PNG. Настоящий, целиком: сервер читает заголовок
+     * и перебирает блоки, и обрывок после IHDR теперь не проходит.
+     */
+    private val png = java.io.ByteArrayOutputStream().also {
+        javax.imageio.ImageIO.write(java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", it)
+    }.toByteArray()
 
     @BeforeTest
     fun setUp() {

@@ -6,6 +6,7 @@ import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.EmailGateway
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -154,5 +155,68 @@ class EmailAuthTest {
         )
         val e = assertFailsWith<IllegalArgumentException> { c.validate() }
         assertTrue(e.message!!.contains("SMS_CODE_IN_RESPONSE"))
+    }
+    @Test
+    fun `неверная попытка списывается и переживает ошибку`() {
+        val service = auth(null, "SMS_CODE_IN_RESPONSE" to "true")
+        val code = service.requestCode(address)!!
+        val wrong = if (code == "000000") "111111" else "000000"
+
+        repeat(2) { assertFailsWith<ApiException> { service.verify(address, wrong) } }
+
+        // Раньше UPDATE откатывался вместе с исключением «Неверный код»,
+        // и здесь всегда был ноль.
+        assertEquals(2, codeRow()!![LoginCodes.attempts])
+    }
+
+    @Test
+    fun `после пяти ошибок код сгорает, даже верный уже не подходит`() {
+        val service = auth(null, "SMS_CODE_IN_RESPONSE" to "true")
+        val code = service.requestCode(address)!!
+        val wrong = if (code == "000000") "111111" else "000000"
+
+        repeat(5) {
+            val e = assertFailsWith<ApiException> { service.verify(address, wrong) }
+            assertEquals(ErrorCode.INVALID_CODE, e.code)
+        }
+        val e = assertFailsWith<ApiException> { service.verify(address, code) }
+
+        assertEquals(ErrorCode.TOO_MANY_REQUESTS, e.code)
+        assertNull(codeRow(), "сгоревший код стирается")
+    }
+
+    @Test
+    fun `за сутки на адрес не больше двадцати попыток по всем кодам`() {
+        val service = auth(null, "SMS_CODE_IN_RESPONSE" to "true")
+
+        // Каждый новый код даёт пять попыток; кулдаун на запрос обходим,
+        // состаривая строку, — в жизни это минута ожидания.
+        repeat(4) {
+            val code = service.requestCode(address)!!
+            val wrong = if (code == "000000") "111111" else "000000"
+            repeat(5) { assertFailsWith<ApiException> { service.verify(address, wrong) } }
+            transaction {
+                LoginCodes.deleteWhere { LoginCodes.identity eq address }
+            }
+        }
+        val code = service.requestCode(address)!!
+        val e = assertFailsWith<ApiException> { service.verify(address, code) }
+
+        assertEquals(ErrorCode.TOO_MANY_REQUESTS, e.code, "даже верный код не проходит до завтра")
+        assertEquals(0, codeRow()!![LoginCodes.attempts], "отбитая лимитом попытка до кода не доходит")
+    }
+
+    @Test
+    fun `успешный вход обнуляет суточный счётчик`() {
+        val service = auth(null, "SMS_CODE_IN_RESPONSE" to "true")
+        // 5 × 5 = 25 попыток — больше суточных двадцати: без обнуления
+        // последний вход упёрся бы в лимит.
+        repeat(5) {
+            val code = service.requestCode(address)!!
+            val wrong = if (code == "000000") "111111" else "000000"
+            repeat(4) { assertFailsWith<ApiException> { service.verify(address, wrong) } }
+            service.verify(address, code)
+            transaction { LoginCodes.deleteWhere { LoginCodes.identity eq address } }
+        }
     }
 }

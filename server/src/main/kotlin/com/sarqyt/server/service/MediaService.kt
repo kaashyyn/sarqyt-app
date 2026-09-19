@@ -31,6 +31,17 @@ class MediaService(private val config: Config) {
     private val dir: Path = Path.of(config.mediaDir).also { Files.createDirectories(it) }
 
     init {
+        // Файлы, загруженные до вычистки метаданных, ещё хранят EXIF
+        // с координатами — чистим на месте. Проход идемпотентный: чистый
+        // файл не меняется и не перезаписывается.
+        Files.list(dir).use { files ->
+            files.filter { isOriginal(it) }.forEach { stripExisting(it) }
+        }
+        // Build display copies for existing uploads too.
+        Files.list(dir).use { files ->
+            files.filter { isOriginal(it) && it.fileName.toString().endsWith(".jpg") }
+                .forEach { prepareDisplay(it) }
+        }
         // Каталог может существовать и при этом быть чужим: именованный том
         // Docker наследует владельца от каталога в образе, а процесс ходит
         // под непривилегированным пользователем. Тогда всё поднимается как
@@ -52,20 +63,34 @@ class MediaService(private val config: Config) {
      * заголовку `Content-Type`: и то и другое пишет клиент, а нам этим
      * файлом потом отвечать браузеру.
      */
-    fun save(bytes: ByteArray): String {
-        val type = ImageType.of(bytes)
+    fun save(upload: ByteArray): String {
+        val type = ImageType.of(upload)
             ?: throw ApiException(
                 400,
                 ErrorCode.VALIDATION,
                 "Это не картинка. Подойдёт JPEG, PNG или WebP — обычное фото с телефона.",
             )
-        if (bytes.size > MAX_BYTES) {
+        if (upload.size > MAX_BYTES) {
             throw ApiException(
                 413,
                 ErrorCode.VALIDATION,
                 "Фото больше ${MAX_BYTES / 1024 / 1024} МБ. Снимок с телефона обычно меньше.",
             )
         }
+        // Разрешение — из заголовка, до всякой распаковки. Пять мегабайт
+        // одноцветной картинки разворачиваются в гигабайты пикселей:
+        // сервер и приложения всех, кто откроет отзыв, упали бы на ней.
+        val (width, height) = imageDimensions(upload, type)
+            ?: throw ApiException(400, ErrorCode.VALIDATION, "Не удалось прочитать фото. Попробуйте другое.")
+        if (width.toLong() * height > MAX_PIXELS) {
+            throw ApiException(
+                400,
+                ErrorCode.VALIDATION,
+                "Слишком большое разрешение фото. Подойдёт обычный снимок с камеры телефона.",
+            )
+        }
+        val bytes = stripMetadata(upload, type)
+            ?: throw ApiException(400, ErrorCode.VALIDATION, "Не удалось прочитать фото. Попробуйте другое.")
 
         val name = randomToken(16).lowercase() + "." + type.extension
         // Пишем во временный файл рядом и переименовываем: на половину
@@ -92,6 +117,7 @@ class MediaService(private val config: Config) {
             throw e
         }
 
+        prepareDisplay(dir.resolve(name))
         return config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/" + name
     }
 
@@ -115,6 +141,8 @@ class MediaService(private val config: Config) {
         if (name.isEmpty() || !name.all { it.isLetterOrDigit() || it == '.' } || name.contains("..")) return
         try {
             Files.deleteIfExists(dir.resolve(name))
+            Files.deleteIfExists(dir.resolve(name.substringBeforeLast('.') + "-display.jpg"))
+            displayUrls.remove(url)
         } catch (e: IOException) {
             // Не повод отменять удаление аккаунта: строка в базе уже стёрта,
             // а осиротевший файл виден в журнале и убирается руками.
@@ -122,9 +150,63 @@ class MediaService(private val config: Config) {
         }
     }
 
+    private fun isOriginal(path: Path): Boolean {
+        val name = path.fileName.toString()
+        return !name.endsWith(".part") && !name.endsWith("-display.jpg") && Files.isRegularFile(path)
+    }
+
+    private fun stripExisting(file: Path) {
+        try {
+            val bytes = Files.readAllBytes(file)
+            val type = ImageType.of(bytes) ?: return
+            val clean = stripMetadata(bytes, type)
+            if (clean == null) {
+                log.warn("Не удалось разобрать {} — метаданные не вычищены", file.fileName)
+                return
+            }
+            if (clean.contentEquals(bytes)) return
+            val temp = Files.createTempFile(dir, "strip", ".part")
+            try {
+                Files.write(temp, clean)
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally { Files.deleteIfExists(temp) }
+            log.info("Метаданные вычищены из {}", file.fileName)
+        } catch (e: Exception) {
+            log.warn("Не удалось вычистить метаданные из {}", file.fileName, e)
+        }
+    }
+
+    private fun prepareDisplay(original: Path) {
+        try {
+            val name = original.fileName.toString()
+            val display = dir.resolve(name.substringBeforeLast('.') + "-display.jpg")
+            if (!Files.exists(display)) {
+                val bytes = displayPhoto(Files.readAllBytes(original)) ?: return
+                val temp = Files.createTempFile(dir, "display", ".part")
+                try {
+                    Files.write(temp, bytes)
+                    Files.move(temp, display, StandardCopyOption.ATOMIC_MOVE)
+                } finally { Files.deleteIfExists(temp) }
+            }
+            val prefix = config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/"
+            displayUrls[prefix + name] = prefix + display.fileName.toString()
+        } catch (e: Exception) {
+            log.warn("Display copy unavailable for {}; keeping original", original.fileName, e)
+        }
+    }
+
     companion object {
+        private val displayUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+        fun displayUrl(original: String): String = displayUrls[original] ?: original
+
         /** Потолок на файл. Фотография блюда с телефона — единицы мегабайт. */
         const val MAX_BYTES = 5 * 1024 * 1024
+
+        /**
+         * Потолок разрешения: 50 Мп. Основная камера телефона — 12–48 Мп,
+         * а 50 Мп в памяти — около 200 МБ, ещё не смертельно для сервера.
+         */
+        const val MAX_PIXELS = 50_000_000L
     }
 }
 

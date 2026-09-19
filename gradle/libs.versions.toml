@@ -1,13 +1,13 @@
 [versions]
 agp = "8.11.1"
 kotlin = "2.2.21"
-compose = "1.7.0"
+compose = "1.10.3"
 composeBom = "2025.06.01"
 activityCompose = "1.10.1"
 coreKtx = "1.16.0"
 lifecycleRuntimeKtx = "2.9.1"
-coroutines = "1.8.1"
-ktor = "2.3.12"
+coroutines = "1.11.0"
+ktor = "2.3.13"
 # Netty и Jackson приезжают транзитивно через Ktor и java-jwt, и приезжали
 # с уязвимостями: Netty 4.1.111 — CVE-2026-47691/45674 (CVSS 10.0) прямо
 # на периметре HTTP, jackson-databind 2.15.0 — CVE-2026-54512/54513.
@@ -35,21 +35,21 @@ zxingEmbedded = "4.3.0"
 # Play Install Referrer: единственный способ узнать на Android, по чьей
 # ссылке поставили приложение. На iOS аналога не существует.
 installReferrer = "2.2"
-serializationJson = "1.7.3"
+serializationJson = "1.9.0"
 # Multiplatform-версии androidx-библиотек от JetBrains: те же API, но с iOS-таргетами.
-lifecycleMultiplatform = "2.8.4"
-coil3 = "3.0.4"
+lifecycleMultiplatform = "2.10.0"
+coil3 = "3.3.0"
 okio = "3.9.1"
 # ── Бэкенд ───────────────────────────────────────────────────────────────────
 exposed = "0.55.0"
 hikari = "5.1.0"
-postgres = "42.7.4"
+postgres = "42.7.13"
 h2 = "2.3.232"
-logback = "1.5.8"
+logback = "1.5.38"
 bcrypt = "0.10.2"
 # Договор партнёра: PDF на подпись и проверка ЭЦП НУЦ РК (CMS).
 pdfbox = "3.0.3"
-bouncycastle = "1.78.1"
+bouncycastle = "1.86"
 # Сканер зависимостей на известные CVE: ./gradlew dependencyCheckAnalyze
 dependencyCheck = "10.0.4"
 
