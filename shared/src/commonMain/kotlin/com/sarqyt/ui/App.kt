@@ -2,6 +2,8 @@ package com.sarqyt.ui
 
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -591,8 +593,32 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         return
     }
 
+    // Страница заведения въезжает и уезжает, как слайд в презентации:
+    // она сдвигает вкладки целиком, а не ложится поверх них. 0 — страница
+    // на месте, 1 — за правым краем. Страница рисуется по [shownVenue],
+    // а не по состоянию модели: после closeVenue её ещё надо довезти
+    // до края, прежде чем убрать.
+    val venueSlide = remember { Animatable(1f) }
+    val slideScope = rememberCoroutineScope()
+    var shownVenue by remember { mutableStateOf<com.sarqyt.model.Listing?>(null) }
+    LaunchedEffect(uiState.selectedVenue) {
+        val venue = uiState.selectedVenue
+        if (venue != null) {
+            if (shownVenue == null) venueSlide.snapTo(1f)
+            shownVenue = venue
+            venueSlide.animateTo(0f, tween(VENUE_SLIDE_MS, easing = FastOutSlowInEasing))
+        } else if (shownVenue != null) {
+            venueSlide.animateTo(1f, tween(VENUE_SLIDE_MS, easing = FastOutSlowInEasing))
+            shownVenue = null
+        }
+    }
+
     SarqytBackground {
     Scaffold(
+        modifier = Modifier.graphicsLayer {
+            // Вкладки уходят влево, пока страница заведения въезжает справа.
+            if (shownVenue != null) translationX = -(1f - venueSlide.value) * size.width
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             // У заказов в макете своя шапка «Мои заказы» — город и поиск там лишние.
@@ -788,21 +814,24 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     // объявлены ниже по файлу, и вернуть их из composable раньше — как
     // сделано для профиля — значит оставить страницу без кнопки
     // «Забронировать», работающей до конца.
-    uiState.selectedVenue?.let { venue ->
+    shownVenue?.let { venue ->
         // Страница лежит поверх вкладок, и «назад» закрывает её, а не
         // приложение. Объявлена ниже обработчика вкладок, поэтому
         // перехватывает нажатие первой.
-        SarqytBackHandler { viewModel.closeVenue() }
+        SarqytBackHandler(enabled = uiState.selectedVenue != null) { viewModel.closeVenue() }
         val venueListings = remember(uiState.listings, venue.venueKey) {
             uiState.venueListings(venue.venueKey)
         }
         Box(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer { translationX = venueSlide.value * size.width }
                 .sarqytBackground()
                 // Тяга от левого края возвращает к списку — привычный
                 // на iOS жест, которого у Compose-слоя своего нет.
-                .swipeBackFromLeftEdge { viewModel.closeVenue() },
+                .swipeBackFromLeftEdge(venueSlide, slideScope, enabled = uiState.selectedVenue != null) {
+                    viewModel.closeVenue()
+                },
             contentAlignment = Alignment.TopCenter,
         ) {
             VenueScreen(
@@ -1394,3 +1423,6 @@ private fun BoxScope.ConnectionBanner(status: ConnectionStatus) {
         )
     }
 }
+
+/** Въезд и уезд страницы заведения. */
+private const val VENUE_SLIDE_MS = 320
