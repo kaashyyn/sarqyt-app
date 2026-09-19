@@ -41,8 +41,8 @@ android {
         applicationId = "com.sarqytapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.1.2"
+        versionCode = 7
+        versionName = "1.1.3"
 
         // Ключ Google Maps: из env (CI) или local.properties, иначе плейсхолдер
         manifestPlaceholders["MAPS_API_KEY"] = secret("MAPS_API_KEY") ?: "PLACEHOLDER"
