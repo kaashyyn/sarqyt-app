@@ -512,7 +512,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             totalSavedMoney = uiState.totalSavedMoney,
             totalSavedCo2 = uiState.totalSavedCo2,
             themeMode = uiState.themeMode,
-            notificationsEnabled = uiState.notificationsEnabled,
+            notificationsEnabled = uiState.notificationsOn,
             biometricEnabled = uiState.biometricEnabled,
             biometricAvailable = BiometricAuth.kind() != BiometricKind.NONE,
             biometricLabel = when (BiometricAuth.kind()) {
@@ -706,8 +706,8 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                     },
                     onVenueClick = { viewModel.openVenue(it) },
                     comingSoon = comingSoon,
-                    notifyOn = uiState.notificationsEnabled,
-                    onNotify = { viewModel.setNotificationsEnabled(!uiState.notificationsEnabled) },
+                    notifyOn = uiState.notificationsOn,
+                    onNotify = { viewModel.setNotificationsEnabled(!uiState.notificationsOn) },
                     filtersActive = catalogFilter.isActive,
                     onShowVenues = { currentTab = Tab.VENUES },
                     modifier = Modifier.fillMaxSize(),
@@ -849,7 +849,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         NotificationsBottomSheet(
             orders = uiState.orders,
             newBoxes = uiState.newBoxNotifications.filter { it.city == uiState.selectedCity.id && !it.isExpiredAt(com.sarqyt.platform.nowEpochSeconds()) },
-            notificationsEnabled = uiState.notificationsEnabled,
+            notificationsEnabled = uiState.notificationsOn,
             sheetState = notificationsSheetState,
             onDismiss = { showNotifications = false },
             onOpenOrders = {

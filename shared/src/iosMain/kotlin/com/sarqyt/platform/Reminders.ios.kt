@@ -3,7 +3,13 @@ package com.sarqyt.platform
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
+import platform.Foundation.NSURL
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationStatusAuthorized
+import platform.UserNotifications.UNAuthorizationStatusEphemeral
+import platform.UserNotifications.UNAuthorizationStatusProvisional
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
@@ -20,6 +26,21 @@ actual suspend fun ensureNotificationPermission(): Boolean = suspendCancellableC
     ) { granted, _ ->
         if (cont.isActive) cont.resume(granted)
     }
+}
+
+actual suspend fun notificationPermissionGranted(): Boolean = suspendCancellableCoroutine { cont ->
+    center.getNotificationSettingsWithCompletionHandler { settings ->
+        val status = settings?.authorizationStatus
+        val granted = status == UNAuthorizationStatusAuthorized ||
+            status == UNAuthorizationStatusProvisional ||
+            status == UNAuthorizationStatusEphemeral
+        if (cont.isActive) cont.resume(granted)
+    }
+}
+
+actual fun openNotificationSettings() {
+    val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
+    UIApplication.sharedApplication.openURL(url, options = mapOf<Any?, Any>(), completionHandler = null)
 }
 
 actual fun scheduleReminder(id: String, title: String, body: String, atEpochSeconds: Long) {

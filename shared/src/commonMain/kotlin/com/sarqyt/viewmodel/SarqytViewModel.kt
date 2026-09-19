@@ -47,6 +47,8 @@ import com.sarqyt.platform.locationPermissionGranted
 import com.sarqyt.platform.cancelReminder
 import com.sarqyt.platform.devicePlatform
 import com.sarqyt.platform.ensureNotificationPermission
+import com.sarqyt.platform.notificationPermissionGranted
+import com.sarqyt.platform.openNotificationSettings
 import com.sarqyt.platform.scheduleReminder
 import com.sarqyt.platform.pickPhoto
 import com.sarqyt.platform.scanQrCode
@@ -198,6 +200,11 @@ data class SarqytUiState(
     /** Язык интерфейса. Меняется в профиле и переживает перезапуск. */
     val language: Lang = Lang.RU,
     val notificationsEnabled: Boolean = true,
+    /**
+     * Разрешение системы. Без него включённый в приложении флаг ничего
+     * не значит: телефон не покажет ни одного уведомления.
+     */
+    val notificationPermission: Boolean = false,
     val biometricEnabled: Boolean = false,
     val storageNoticeAccepted: Boolean = false,
     // ── Где человек, что он любит и что набрал ──
@@ -280,6 +287,14 @@ data class SarqytUiState(
      */
     val supportUnread: Int = 0,
 ) {
+    /**
+     * Уведомления действительно будут приходить: включены в приложении
+     * и разрешены системой. Кнопки показывают это, а не один флаг: флаг
+     * включён по умолчанию, и главная писала «Уведомления включены»
+     * человеку, у которого разрешения никто не спрашивал.
+     */
+    val notificationsOn: Boolean get() = notificationsEnabled && notificationPermission
+
     /** Свои отзывы по номеру заказа: экран заказов ищет в них по id. */
     val reviewsByOrder: Map<String, Review> get() = myReviews.associateBy { it.orderId }
 
@@ -507,7 +522,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
             loadListings(showLoading = false)
             refreshOrders()
         }
-        if (resumed) refreshAppUpdate()
+        if (resumed) {
+            refreshAppUpdate()
+            refreshNotificationPermission()
+        }
         // Человек мог уйти на другую улицу, пока приложение было свёрнуто:
         // расстояния от старой точки врали бы. Не чаще раза в пять минут.
         if (resumed && _uiState.value.userLocation != null && nowEpochSeconds() - locatedAt > RELOCATE_AFTER_SECONDS) {
@@ -522,6 +540,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     private var updateOpenedVersion = ""
 
     init {
+        refreshNotificationPermission()
         viewModelScope.launch(Dispatchers.Default) {
             for (state in persistQueue) if (state == null) store.clear() else store.save(state)
         }
@@ -1083,7 +1102,24 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         if (!enabled) _uiState.value.orders.forEach { cancelPickupReminders(it.id) }
         persist()
         if (enabled) {
-            viewModelScope.launch { runCatching { ensureNotificationPermission() } }
+            viewModelScope.launch {
+                val asked = TimeSource.Monotonic.markNow()
+                val granted = runCatching { ensureNotificationPermission() }.getOrDefault(false)
+                _uiState.update { it.copy(notificationPermission = granted) }
+                // Отказ быстрее, чем человек успел бы ответить, значит диалога
+                // не было: система его после отказа больше не показывает.
+                // Включить теперь можно только в настройках — туда и ведём,
+                // иначе кнопка молча ничего не делает.
+                if (!granted && asked.elapsedNow().inWholeMilliseconds < 500) openNotificationSettings()
+            }
+        }
+    }
+
+    /** Сверить разрешение с системой: его могли дать или забрать в настройках. */
+    private fun refreshNotificationPermission() {
+        viewModelScope.launch {
+            val granted = runCatching { notificationPermissionGranted() }.getOrDefault(false)
+            _uiState.update { it.copy(notificationPermission = granted) }
         }
     }
 

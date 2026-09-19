@@ -15,6 +15,15 @@ package com.sarqyt.platform
 /** Спрашивает разрешение на уведомления. `false` — отказ или недоступно. */
 expect suspend fun ensureNotificationPermission(): Boolean
 
+/** Разрешены ли уведомления в системе сейчас. Ничего не спрашивает. */
+expect suspend fun notificationPermissionGranted(): Boolean
+
+/**
+ * Настройки уведомлений приложения в системе. После отказа система
+ * второй раз диалог не показывает, и включить можно только там.
+ */
+expect fun openNotificationSettings()
+
 /**
  * Ставит напоминание на [atEpochSeconds]. Время в прошлом игнорируется:
  * уведомление, пришедшее сразу после оплаты, — это шум, а не помощь.

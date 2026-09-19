@@ -57,6 +57,20 @@ actual suspend fun ensureNotificationPermission(): Boolean {
     }
 }
 
+actual suspend fun notificationPermissionGranted(): Boolean =
+    androidx.core.app.NotificationManagerCompat.from(sarqytAppContext()).areNotificationsEnabled()
+
+actual fun openNotificationSettings() {
+    val context = sarqytAppContext()
+    runCatching {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
 actual fun scheduleReminder(id: String, title: String, body: String, atEpochSeconds: Long) {
     val context = sarqytAppContext()
     val atMillis = atEpochSeconds * 1000
