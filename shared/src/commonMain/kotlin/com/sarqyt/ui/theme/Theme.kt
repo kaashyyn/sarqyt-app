@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.Color
 
 // Брендовые
 val SarqytGreen = Color(0xFF10B981)      // green500
-val SarqytGreenDark = Color(0xFF059669)  // green600
+val SarqytGreenDark = Color(0xFF02625E)  // green600
 val SarqytGreenDarker = Color(0xFF064E3B) // green900
 val SarqytGreenLight = Color(0xFFD1FAE5)
 val SarqytGreenExtraLight = Color(0xFFECFDF5)
@@ -35,14 +35,14 @@ val SarqytBrandMark = Color(0xFF5F9774)
 val KaspiRed = Color(0xFFF14635)
 
 // Светлая тема (html[data-theme='light'])
-val SlateBackground = Color(0xFFF6F9F7)
+val SlateBackground = Color(0xFFFFFFFF)
 val SlateCard = Color(0xFFFFFFFF)
 /** Подложка выделенных блоков: мятная, а не серая. */
 val SlateSurfaceAlt = Color(0xFFECFDF5)
-val SlateText = Color(0xFF0B1F18)
-val SlateTextMuted = Color(0xFF5B7268)
-val SlateTextLight = Color(0xFF8AA096)
-val SlateBorder = Color(0x1A064E3B)
+val SlateText = Color(0xFF0F172A)
+val SlateTextMuted = Color(0xFF64748B)
+val SlateTextLight = Color(0xFF94A3B8)
+val SlateBorder = Color(0xFFF1F5F9)
 
 // Тёмная тема (html[data-theme='dark'])
 val DarkBackground = Color(0xFF07100D)

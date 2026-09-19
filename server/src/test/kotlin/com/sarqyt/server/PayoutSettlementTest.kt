@@ -115,7 +115,7 @@ class PayoutSettlementTest {
         assertEquals(1, queue.merchants.size)
         val row = queue.merchants.first()
         assertEquals(1000, row.pending, "заведению причитается полная цена бокса")
-        assertEquals(380, row.commission, "цена за сервис: 350 + 3% от 1000 — она остаётся у нас")
+        assertEquals(250, row.commission, "цена за сервис: 25% от 1000 — она остаётся у нас")
         assertEquals(1, row.orders)
         assertEquals("KZ86125KZT5004100100", row.payoutAccount.iban, "переводить без реквизитов некуда")
         assertEquals(1000, queue.pendingTotal)
@@ -129,7 +129,7 @@ class PayoutSettlementTest {
         val payout = admin.payMerchant(shopId, note = "kaspi 42")
         assertEquals(2000, payout.amount, "два бокса по 1000")
         assertEquals(2, payout.orders)
-        assertEquals(760, payout.commission)
+        assertEquals(500, payout.commission)
         assertEquals("KZ86125KZT5004100100", payout.destination, "в истории остаётся счёт на момент перевода")
         assertEquals("ИП Асанов", payout.destinationName, "по имени получателя строку узнают в выписке")
 

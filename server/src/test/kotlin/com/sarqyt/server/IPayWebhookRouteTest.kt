@@ -74,7 +74,7 @@ class IPayWebhookRouteTest {
     private companion object {
         const val OPERATION = "987654321"
         const val BUYER = "user-buyer"
-        const val TOTAL = 1200 + 350 + 36 // цена за сервис: 350 + 3% от 1200
+        const val TOTAL = 1200 + 300 // цена за сервис: 25% от 1200
     }
 
     private lateinit var orders: OrderService

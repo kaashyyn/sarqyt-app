@@ -29,6 +29,7 @@ kotlin {
     }
 
     sourceSets {
+        commonTest.dependencies { implementation(kotlin("test")) }
         commonMain.dependencies {
             // Модели и контракт API общие с сервером и сайтом.
             api(project(":core"))

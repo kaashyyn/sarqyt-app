@@ -1,16 +1,24 @@
 package com.sarqyt.viewmodel
 
+import com.sarqyt.platform.DeviceLocation
+import com.sarqyt.push.PushRegistration
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sarqyt.data.PersistedState
 import com.sarqyt.data.SarqytStore
 import com.sarqyt.api.ReferralSource
+import com.sarqyt.api.ServerInfo
 import com.sarqyt.api.SessionDto
-import com.sarqyt.api.NewsItemDto
+import com.sarqyt.api.SupportThreadResponse
 import com.sarqyt.referral.Referrals
 import com.sarqyt.referral.readInstallReferrer
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
+import com.sarqyt.model.resolveAppUpdate
+import com.sarqyt.model.PublishedIosRelease
 import com.sarqyt.ui.i18n.Lang
 import com.sarqyt.model.Gender
 import com.sarqyt.model.Listing
@@ -29,12 +37,15 @@ import com.sarqyt.network.CheckoutResult
 import com.sarqyt.network.SarqytApi
 import com.sarqyt.network.SarqytApiException
 import com.sarqyt.ui.AppConfig
+import com.sarqyt.platform.loadAvatar
+import com.sarqyt.platform.saveAvatar
 import com.sarqyt.platform.BiometricAuth
 import com.sarqyt.platform.nowEpochSeconds
 import com.sarqyt.platform.GeoPoint
 import com.sarqyt.platform.currentLocation
 import com.sarqyt.platform.locationPermissionGranted
 import com.sarqyt.platform.cancelReminder
+import com.sarqyt.platform.devicePlatform
 import com.sarqyt.platform.ensureNotificationPermission
 import com.sarqyt.platform.scheduleReminder
 import com.sarqyt.platform.pickPhoto
@@ -48,7 +59,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
@@ -57,7 +72,26 @@ private const val PAYMENT_POLL_INTERVAL_MS = 4_000L
 
 /** Пока витрина открыта, новые боксы из кабинета появляются не позже этого интервала. */
 private const val CATALOG_REFRESH_INTERVAL_MS = 15_000L
+
+/**
+ * Опрос заказов. Каждый опрос — три запроса (заказы, свои отзывы, ответы
+ * поддержки), и это половина всей нагрузки открытого приложения. Часто
+ * нужно, только пока есть заказ к выдаче: заведение вот-вот отметит его
+ * выданным. Без такого заказа новость может быть одна — заказ с сайта
+ * под тем же аккаунтом, и минута для неё не задержка.
+ */
 private const val ORDERS_REFRESH_INTERVAL_MS = 8_000L
+private const val ORDERS_IDLE_REFRESH_INTERVAL_MS = 60_000L
+
+/**
+ * Как часто перечитывать переписку с поддержкой, пока чат открыт.
+ *
+ * Чаще каталога: в открытом чате ждут ответа прямо сейчас, и десять
+ * секунд тишины после «сейчас посмотрю» — это уже долго. Опрос идёт
+ * только с открытым экраном и только на переднем плане; закрыли чат —
+ * запросы прекращаются.
+ */
+private const val SUPPORT_POLL_INTERVAL_MS = 5_000L
 
 /**
  * Как часто сверять витрину с часами.
@@ -81,11 +115,16 @@ private const val DEFAULT_PAYMENT_WAIT_MINUTES = 15
 private const val REMINDER_BEFORE_SECONDS = 45L * 60
 
 /** Больше одного бокса в одни руки корзина не даёт: их и так мало. */
-private const val MAX_QTY_PER_BOX = 5
+internal const val MAX_QTY_PER_BOX = 5
 
 data class SarqytUiState(
     val listings: List<Listing> = emptyList(),
-    val news: List<NewsItemDto> = emptyList(),
+    val venues: List<com.sarqyt.model.Venue> = emptyList(),
+    /**
+     * «Скоро в Sarqyt» для выбранного города. Приходит с сервера уже без
+     * тех, кто успел подключиться, — приложение только рисует.
+     */
+    val comingSoon: List<com.sarqyt.model.ComingSoonVenue> = emptyList(),
     val orders: List<Order> = emptyList(),
     val selectedCategory: Category = Category.ALL,
     /**
@@ -114,6 +153,8 @@ data class SarqytUiState(
     val authPrompt: AuthPrompt? = null,
     val isAuthLoading: Boolean = false,
     val user: UserProfile = UserProfile(),
+    /** Фото профиля с устройства; `null` — не выбрано. */
+    val avatar: ByteArray? = null,
     /** Заполняется, когда сервер работает с SMS_SIMULATED: код видно прямо в UI. */
     val devCode: String? = null,
     val codeSent: Boolean = false,
@@ -165,6 +206,10 @@ data class SarqytUiState(
      * тогда расстояние считается от центра города, как раньше.
      */
     val userLocation: GeoPoint? = null,
+    /** Улица и дом последней точки, если платформа умеет их назвать. */
+    val userAddress: String? = null,
+    /** Жалобы на отзывы в этой сессии: что отправлено, что идёт, что не ушло. */
+    val reviewReports: ReviewReportState = ReviewReportState(),
     /** Идёт запрос геопозиции: кнопка «рядом со мной» показывает ожидание. */
     val locatingUser: Boolean = false,
     /** Избранные заведения — ключи `Listing.venueKey`. */
@@ -195,6 +240,45 @@ data class SarqytUiState(
     val reviewSentEvent: Boolean = false,
     /** Гость отсканировал QR заведения и заказ закрылся: название заведения для подтверждения. */
     val pickupConfirmedAt: String? = null,
+    /**
+     * Заведения, о новых боксах которых просили сообщить — ключи `Listing.venueKey`.
+     *
+     * Не то же, что [favourites]: избранное прячет с витрины всё остальное,
+     * а подписка ничего не прячет. Человек, следящий за одной пекарней,
+     * не должен ради этого терять из виду остальной город.
+     */
+    val venueAlerts: Set<String> = emptySet(),
+    val newBoxNotifications: List<Listing> = emptyList(),
+    /**
+     * Вышла версия новее той, что установлена. `null` — обновляться не с чего
+     * или человек уже сказал «позже» про эту самую версию.
+     */
+    val appUpdate: AppUpdate? = null,
+    /** Остаётся доступным по кнопке даже после «Позже». */
+    val availableUpdate: AppUpdate? = null,
+    /**
+     * Заведение, чья страница открыта. `null` — страницы нет на экране.
+     *
+     * Хранится сам бокс, а не ключ: со страницы нужны название, адрес,
+     * координаты и фото, а они лежат в любой карточке этого заведения.
+     * Отдельно от [selectedListing]: карточка бокса и страница заведения
+     * открываются друг из друга и какое-то время живут одновременно.
+     */
+    val selectedVenue: Listing? = null,
+    /**
+     * Переписка с поддержкой. null — ещё не загружали; пустой `ticketId`
+     * внутри — человек открыл чат, но ничего не написал.
+     */
+    val supportThread: SupportThreadResponse? = null,
+    val supportLoading: Boolean = false,
+    val supportSending: Boolean = false,
+    /**
+     * Непрочитанные ответы поддержки — красная точка на строке в профиле.
+     *
+     * Считается сервером и обновляется вместе с заказами: пуш-уведомлений
+     * у нас пока нет, и узнать об ответе человек иначе не может.
+     */
+    val supportUnread: Int = 0,
 ) {
     /** Свои отзывы по номеру заказа: экран заказов ищет в них по id. */
     val reviewsByOrder: Map<String, Review> get() = myReviews.associateBy { it.orderId }
@@ -226,6 +310,20 @@ data class SarqytUiState(
 
     fun isFavourite(listing: Listing): Boolean = listing.venueKey in favourites
 
+    /** Просили ли сообщать о новых боксах этого заведения. */
+    fun isVenueAlerted(venueKey: String): Boolean = venueKey in venueAlerts
+
+    /**
+     * Всё, что заведение выставило сейчас, — для его страницы.
+     *
+     * Берётся из уже загруженного каталога, а не отдельным запросом:
+     * страница открывается с карточки бокса, то есть каталог к этому
+     * моменту заведомо в памяти, и лишний круг по сети только задержал бы
+     * экран, который можно показать мгновенно.
+     */
+    fun venueListings(venueKey: String): List<Listing> =
+        listings.filter { it.venueKey == venueKey }
+
     val cartCount: Int get() = cart.sumOf { it.qty }
 
     /** Сумма к оплате: цена бокса плюс сервисный сбор, как и на сервере. */
@@ -240,7 +338,8 @@ data class SarqytUiState(
      * общее с сайтом (`core/model/ListingSearch.kt`).
      */
     fun visibleListings(categoryTitle: (Category) -> String): List<Listing> {
-        val base = if (favouritesOnly) listings.filter(::isFavourite) else listings
+        val categoryListings = listings.filter { selectedCategory == Category.ALL || it.category == selectedCategory }
+        val base = if (favouritesOnly) categoryListings.filter(::isFavourite) else categoryListings
         if (!isSearching) return base
         return base
             .filter { it.matchesQuery(query, extra = categoryTitle(it.category)) }
@@ -259,6 +358,29 @@ data class SarqytUiState(
  * бы лишней работой. Свежесть поддерживает [SarqytViewModel.syncCart].
  */
 data class CartLine(val listing: Listing, val qty: Int)
+
+/**
+ * Жалобы на отзывы, отправленные в этой сессии.
+ *
+ * @param reported отзывы, на которые жалоба уже принята сервером
+ * @param sending отзыв, жалоба на который отправляется прямо сейчас
+ * @param failedId отзыв, жалоба на который не ушла, и [failedMessage] — почему
+ */
+data class ReviewReportState(
+    val reported: Set<String> = emptySet(),
+    val sending: String? = null,
+    val failedId: String? = null,
+    val failedMessage: String? = null,
+)
+
+/**
+ * Обновление, о котором стоит сказать.
+ *
+ * [required] — старая сборка объявлена неработоспособной, и экран не
+ * закрывается: это не реклама новой версии, а признание, что эта уже
+ * не работает. Обычное обновление всегда можно отложить.
+ */
+typealias AppUpdate = com.sarqyt.model.AppUpdate
 
 /**
  * Ход оформления корзины.
@@ -316,9 +438,36 @@ enum class ThemeMode(val displayName: String) {
     SYSTEM("Системная")
 }
 
+/** Суффикс id напоминания об открытии окна выдачи. */
+private const val START_REMINDER_SUFFIX = "-start"
+
+/** Точку перечитываем при возврате в приложение, если ей больше пяти минут. */
+private const val RELOCATE_AFTER_SECONDS = 300L
+
 class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
+    /**
+     * Очередь на запись состояния. Сохраняем часто — после каждого
+     * обновления заказов, — а писать нужно только последнее: старые снимки
+     * конфлейтятся. Запись идёт одним потребителем вне главного потока,
+     * так что JSON заказов и файл не отнимают кадры у прокрутки, а более
+     * старый снимок не может лечь поверх нового.
+     *
+     * `null` — стереть всё при выходе. Очистка идёт той же очередью:
+     * иначе снимок, записанный до выхода, мог бы лечь уже после неё
+     * и вернуть на устройство токен и чужие заказы.
+     *
+     * Объявлена первой: `init` ниже уже читает её и зовёт [persist].
+     */
+    private val persistQueue = Channel<PersistedState?>(Channel.CONFLATED)
+
     private var token: String? = null
+
+    /** Когда последний раз брали точку — секунды эпохи. */
+    private var locatedAt: Long = 0
+
+    /** Какой push-токен уже записан на сервер за текущей сессией. */
+    private var registeredPushToken: String? = null
 
     private val api = SarqytApi(
         baseUrl = AppConfig.apiBaseUrl.ifBlank { "http://localhost:8080" },
@@ -343,7 +492,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     /** То же для отзывов: карточки листают быстрее, чем отвечает сеть. */
     private var venueReviewsJob: Job? = null
-    private var seenListingIds: Set<Int>? = null
+
+    /** Опрос переписки с поддержкой. Живёт ровно столько, сколько открыт чат. */
+    private var supportPollJob: Job? = null
+    private val newListingTracker = com.sarqyt.model.NewListingTracker()
 
     /** Приложение вышло на передний план или ушло с него. */
     fun setAppActive(active: Boolean) {
@@ -355,25 +507,81 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
             loadListings(showLoading = false)
             refreshOrders()
         }
+        if (resumed) refreshAppUpdate()
+        // Человек мог уйти на другую улицу, пока приложение было свёрнуто:
+        // расстояния от старой точки врали бы. Не чаще раза в пять минут.
+        if (resumed && _uiState.value.userLocation != null && nowEpochSeconds() - locatedAt > RELOCATE_AFTER_SECONDS) {
+            locateSilentlyIfAllowed()
+        }
     }
 
+    private var lastServerInfo: ServerInfo? = null
+    private var publishedIosRelease: PublishedIosRelease? = null
+    private var updateCheckJob: Job? = null
+    private var nextUpdateCheckAt = 0L
+    private var updateOpenedVersion = ""
+
     init {
+        viewModelScope.launch(Dispatchers.Default) {
+            for (state in persistQueue) if (state == null) store.clear() else store.save(state)
+        }
         viewModelScope.launch {
             restoreSession()
             // После restoreSession: код с прошлого запуска уже поднят
             // с диска, и подписка увидит его сразу.
             trackReferrals()
-            runCatching { api.info() }.onSuccess { info ->
-                _uiState.update { it.copy(paymentsSimulated = info.paymentsSimulated) }
-            }
+            // Проверка версии не задерживает каталог при медленном ответе Apple.
+            refreshAppUpdate()
             if (_uiState.value.appStage == AppStage.MAIN) {
                 refreshOrders()
             }
             loadListings()
-            loadNews()
+            loadComingSoon()
             // Разрешение выдали в прошлый раз — спрашивать снова незачем,
             // и витрина сразу открывается отсортированной по расстоянию.
             locateSilentlyIfAllowed()
+        }
+
+        // Push-токен приходит от платформы в любой момент — до входа, после
+        // него или при смене токена системой. На сервер он уходит, только
+        // когда есть и токен, и сессия: гостю пуши о боксах слать некуда.
+        viewModelScope.launch {
+            combine(
+                PushRegistration.token,
+                _uiState.map { it.appStage != AppStage.GUEST }.distinctUntilChanged(),
+            ) { push, signedIn -> push to signedIn }
+                .collect { (push, signedIn) ->
+                    if (push == null || !signedIn || token == null) return@collect
+                    if (push.value == registeredPushToken) return@collect
+                    runCatching { api.registerPushToken(push.value, push.platform) }
+                        .onSuccess { registeredPushToken = push.value }
+                }
+        }
+
+        viewModelScope.launch {
+            DeviceLocation.address.collect { address ->
+                _uiState.update { it.copy(userAddress = if (it.userLocation != null) address else null) }
+            }
+        }
+
+        // Нажали на пуш о новом боксе — показываем его. Если каталог ещё
+        // не загружен или бокс уже сняли, открываем страницу заведения.
+        viewModelScope.launch {
+            PushRegistration.opened.collect { opened ->
+                if (opened == null) return@collect
+                var listing = _uiState.value.listings.firstOrNull { it.id == opened.listingId }
+                if (listing == null) {
+                    loadListings(showLoading = false)
+                    listingsLoadJob?.join()
+                    listing = _uiState.value.listings.firstOrNull { it.id == opened.listingId }
+                }
+                if (listing != null) {
+                    selectListing(listing)
+                } else {
+                    _uiState.value.venues.firstOrNull { it.id == opened.merchantId }?.let { openVenue(it.asProfile()) }
+                }
+                PushRegistration.consumeOpened()
+            }
         }
 
         // Публикация в кабинете записывается на сервер сразу. Пока покупатель
@@ -386,6 +594,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 delay(CATALOG_REFRESH_INTERVAL_MS)
                 if (appActive.value && _uiState.value.appStage != AppStage.ONBOARDING) {
                     loadListings(showLoading = false)
+                    refreshAppUpdate()
                 }
             }
         }
@@ -396,7 +605,8 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         viewModelScope.launch {
             while (true) {
                 appActive.first { it }
-                delay(ORDERS_REFRESH_INTERVAL_MS)
+                val waitingPickup = _uiState.value.orders.any { it.status == OrderStatus.ACTIVE }
+                delay(if (waitingPickup) ORDERS_REFRESH_INTERVAL_MS else ORDERS_IDLE_REFRESH_INTERVAL_MS)
                 if (appActive.value && _uiState.value.appStage == AppStage.MAIN) {
                     refreshOrders()
                 }
@@ -441,6 +651,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     private suspend fun restoreSession() {
         val saved = store.load()
+        newListingTracker.restore(saved.seenListings)
         token = saved.token.ifBlank { null }
         _uiState.update {
             it.copy(
@@ -452,6 +663,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     else -> AppStage.MAIN
                 },
                 user = saved.user,
+                avatar = runCatching { loadAvatar() }.getOrNull(),
                 selectedCity = City.ALL.find { c -> c.id == saved.cityId } ?: City.DEFAULT,
                 themeMode = runCatching { ThemeMode.valueOf(saved.themeMode) }.getOrDefault(ThemeMode.SYSTEM),
                 language = runCatching { Lang.valueOf(saved.language) }.getOrDefault(Lang.RU),
@@ -460,6 +672,8 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 storageNoticeAccepted = saved.storageNoticeAccepted,
                 orders = saved.orders,
                 favourites = saved.favourites,
+                venueAlerts = saved.venueAlerts,
+                newBoxNotifications = saved.newBoxNotifications.filterNot { box -> box.isExpiredAt(nowEpochSeconds()) },
             )
         }
         // Сами боксы подставит первый же ответ каталога: в файле лежат
@@ -536,10 +750,12 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     /** Корзина, поднятая из файла и ещё не сопоставленная с каталогом. */
     private var restoredCart: Map<Int, Int> = emptyMap()
 
+    /** Версия, про которую уже сказали «позже». Второй раз не спрашиваем. */
+    private var dismissedUpdateVersion: String = ""
+
     private fun persist() {
         val s = _uiState.value
-        viewModelScope.launch {
-            store.save(
+        persistQueue.trySend(
                 PersistedState(
                     signedIn = s.appStage != AppStage.GUEST,
                     onboardingDone = s.appStage == AppStage.MAIN,
@@ -555,6 +771,9 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     savedMoney = s.totalSavedMoney,
                     savedCo2 = s.totalSavedCo2,
                     favourites = s.favourites,
+                    venueAlerts = s.venueAlerts,
+                    seenListings = newListingTracker.snapshot(),
+                    newBoxNotifications = s.newBoxNotifications,
                     // Пока каталог не ответил, в состоянии корзины пусто,
                     // а в файле лежит настоящая — затирать её нельзя.
                     cart = if (s.cart.isEmpty() && restoredCart.isNotEmpty()) {
@@ -566,8 +785,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     pendingReferralSource = Referrals.pending.value?.source?.name.orEmpty(),
                     installReferrerChecked = installReferrerChecked,
                 )
-            )
-        }
+        )
     }
 
     /** Больше не показывать информационное уведомление о локальном хранении. */
@@ -724,7 +942,14 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         // токен продолжал работать до конца срока, а «выход» был лишь локальной
         // чисткой. Ошибка сети не должна мешать выйти на устройстве.
         val current = token
-        if (current != null) viewModelScope.launch { runCatching { api.logout() } }
+        val push = registeredPushToken
+        if (current != null) viewModelScope.launch {
+            // Токен устройства снимаем до выхода: после него запрос уже без
+            // сессии, а пуши чужого аккаунта на этом телефоне ни к чему.
+            if (push != null) runCatching { api.unregisterPushToken(push, current) }
+            runCatching { api.logout(current) }
+        }
+        registeredPushToken = null
         token = null
         _uiState.update {
             it.copy(
@@ -739,9 +964,16 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 codeSent = false,
                 devCode = null,
                 sessions = emptyList(),
+                // Переписка с поддержкой — тоже чужая: на устройстве
+                // остался другой человек, и его чат ему не показываем.
+                supportThread = null,
+                supportUnread = 0,
+                avatar = null,
             )
         }
-        viewModelScope.launch { store.clear() }
+        closeSupport()
+        runCatching { saveAvatar(null) }
+        persistQueue.trySend(null)
     }
 
     /**
@@ -797,6 +1029,33 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         }
     }
 
+    // ── Профиль ───────────────────────────────────────────
+
+    fun setAvatar(bytes: ByteArray) {
+        runCatching { saveAvatar(bytes) }
+        _uiState.update { it.copy(avatar = bytes) }
+    }
+
+    /**
+     * Правка имени и телефона из профиля. Сервер принимает их тем же
+     * запросом, что и анкету; пол и возраст отправляем прежние.
+     */
+    fun updateProfile(firstName: String, lastName: String, phone: String) {
+        _uiState.update {
+            it.copy(user = it.user.copy(firstName = firstName.trim(), lastName = lastName.trim(), phone = phone.trim()))
+        }
+        persist()
+        if (_uiState.value.appStage == AppStage.GUEST) return
+        viewModelScope.launch {
+            val s = _uiState.value
+            runCatching {
+                api.completeOnboarding(s.user.firstName, s.user.lastName, s.user.gender, s.user.age, s.selectedCity.id, s.user.phone.ifBlank { null })
+            }
+                .onSuccess { me -> _uiState.update { it.copy(user = me.user) }; persist() }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.userMessage()) } }
+        }
+    }
+
     // ── Settings ──────────────────────────────────────────
 
     fun setThemeMode(mode: ThemeMode) {
@@ -813,6 +1072,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     fun setLanguage(lang: Lang) {
         if (lang == _uiState.value.language) return
         _uiState.update { it.copy(language = lang) }
+        applyAppUpdate()
         persist()
     }
 
@@ -820,8 +1080,11 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         _uiState.update { it.copy(notificationsEnabled = enabled) }
         // Выключили — снимаем уже поставленные будильники: иначе тумблер
         // выключен, а телефон вечером всё равно звенит.
-        if (!enabled) _uiState.value.orders.forEach { cancelReminder(it.id) }
+        if (!enabled) _uiState.value.orders.forEach { cancelPickupReminders(it.id) }
         persist()
+        if (enabled) {
+            viewModelScope.launch { runCatching { ensureNotificationPermission() } }
+        }
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
@@ -842,9 +1105,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     fun selectCity(city: City) {
         if (city.id == _uiState.value.selectedCity.id) return
-        _uiState.update { it.copy(selectedCity = city) }
+        _uiState.update { it.copy(selectedCity = city, venues = emptyList(), comingSoon = emptyList()) }
         persist()
         loadListings()
+        loadComingSoon()
     }
 
     /** Поиск сверху. Каталог уже в памяти — в сеть за этим не ходим. */
@@ -855,7 +1119,6 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     fun selectCategory(category: Category) {
         _uiState.update { it.copy(selectedCategory = category) }
-        loadListings()
     }
 
     // ── Где я ─────────────────────────────────────────────
@@ -873,13 +1136,30 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         // Кнопка работает как переключатель: повторное нажатие убирает
         // фильтр «Рядом со мной» и возвращает расстояния от центра города.
         if (_uiState.value.userLocation != null) {
-            _uiState.update { it.copy(userLocation = null) }
+            _uiState.update { it.copy(userLocation = null, userAddress = null) }
             loadListings(showLoading = false)
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(locatingUser = true) }
             val point = runCatching { currentLocation() }.getOrNull()
+            if (point != null) locatedAt = nowEpochSeconds()
+            _uiState.update { it.copy(userLocation = point ?: it.userLocation, locatingUser = false) }
+            if (point != null) loadListings(showLoading = false)
+        }
+    }
+
+    /**
+     * «Определить местоположение» из шторки города: всегда ищет точку
+     * заново. [useMyLocation] — переключатель, и повторное нажатие там
+     * снимало точку, из-за чего кнопка казалась зависшей.
+     */
+    fun locateNow() {
+        if (_uiState.value.locatingUser) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(locatingUser = true) }
+            val point = runCatching { currentLocation() }.getOrNull()
+            if (point != null) locatedAt = nowEpochSeconds()
             _uiState.update { it.copy(userLocation = point ?: it.userLocation, locatingUser = false) }
             if (point != null) loadListings(showLoading = false)
         }
@@ -890,6 +1170,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         if (!locationPermissionGranted()) return
         viewModelScope.launch {
             val point = runCatching { currentLocation() }.getOrNull() ?: return@launch
+            locatedAt = nowEpochSeconds()
             _uiState.update { it.copy(userLocation = point) }
             loadListings(showLoading = false)
         }
@@ -924,15 +1205,16 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     // ── Корзина ───────────────────────────────────────────
 
-    fun addToCart(listing: Listing) {
+    fun addToCart(listing: Listing, quantity: Int = 1) {
+        if (quantity <= 0) return
         _uiState.update { state ->
             val existing = state.cart.find { it.listing.id == listing.id }
             val limit = minOf(listing.bagsLeft, MAX_QTY_PER_BOX)
             val cart = when {
                 limit <= 0 -> state.cart
-                existing == null -> state.cart + CartLine(listing, 1)
+                existing == null -> state.cart + CartLine(listing, quantity.coerceAtMost(limit))
                 else -> state.cart.map {
-                    if (it.listing.id == listing.id) it.copy(qty = minOf(it.qty + 1, limit)) else it
+                    if (it.listing.id == listing.id) it.copy(qty = minOf(it.qty + quantity.coerceAtMost(limit), limit)) else it
                 }
             }
             state.copy(cart = cart)
@@ -980,8 +1262,13 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 state.cart.associate { it.listing.id to it.qty }
             }
             if (wanted.isEmpty()) return@update state
+            // The server response covers the selected city only. Keep other-city cart lines;
+            // checkout revalidates them server-side when the buyer actually places an order.
+            val catalog = fresh + state.cart.map { it.listing }.filter {
+                it.city != state.selectedCity.id && !it.isExpiredAt(nowEpochSeconds())
+            }
             val cart = wanted.mapNotNull { (id, qty) ->
-                val listing = fresh.find { it.id == id } ?: return@mapNotNull null
+                val listing = catalog.find { it.id == id } ?: return@mapNotNull null
                 val limit = minOf(listing.bagsLeft, MAX_QTY_PER_BOX)
                 if (limit <= 0) null else CartLine(listing, qty.coerceAtMost(limit))
             }
@@ -1043,9 +1330,43 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         // Закрылась — стираем: следующая карточка не должна мигнуть
         // чужими отзывами, пока грузятся её собственные.
         if (listing == null) {
-            _uiState.update { it.copy(venueReviews = null, venueReviewsLoading = false) }
+            _uiState.update { state ->
+                // Кроме случая, когда под карточкой осталась открытой
+                // страница того же заведения: она показывает те же отзывы,
+                // и стереть их при закрытии шторки значило бы опустошить
+                // секцию на экране, который никуда не делся.
+                if (state.selectedVenue != null) state
+                else state.copy(venueReviews = null, venueReviewsLoading = false)
+            }
         } else {
             loadVenueReviews(listing.merchantId)
+        }
+    }
+
+    /**
+     * Открыть страницу заведения.
+     *
+     * Отзывы перезапрашиваются, даже если те же самые только что показывала
+     * карточка: между её закрытием и открытием страницы их успевают
+     * сбросить, и надёжнее сходить второй раз, чем показать пустую секцию
+     * там, где отзывы есть.
+     */
+    fun openVenue(listing: Listing) {
+        _uiState.update { it.copy(selectedVenue = listing) }
+        loadVenueReviews(listing.merchantId)
+    }
+
+    /** Закрыть страницу заведения. */
+    fun closeVenue() {
+        venueReviewsJob?.cancel()
+        _uiState.update {
+            // Отзывы чистим только если под страницей не осталось открытой
+            // карточки того же заведения — иначе она обеднеет на ровном месте.
+            if (it.selectedListing?.merchantId == it.selectedVenue?.merchantId) {
+                it.copy(selectedVenue = null)
+            } else {
+                it.copy(selectedVenue = null, venueReviews = null, venueReviewsLoading = false)
+            }
         }
     }
 
@@ -1065,10 +1386,122 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
             val loaded = runCatching { api.merchantReviews(merchantId) }.getOrNull()
             _uiState.update { state ->
                 // Пока грузили, карточку могли закрыть или открыть другую:
-                // тогда ответ уже не про то, что на экране.
-                if (state.selectedListing?.merchantId != merchantId) state
+                // тогда ответ уже не про то, что на экране. Смотрим и на
+                // страницу заведения — она живёт своей жизнью и переживает
+                // закрытие карточки, с которой её открыли.
+                val shown = state.selectedListing?.merchantId == merchantId ||
+                    state.selectedVenue?.merchantId == merchantId
+                if (!shown) state
                 else state.copy(venueReviews = loaded, venueReviewsLoading = false)
             }
+        }
+    }
+
+    // ── Поддержка ─────────────────────────────────────────
+
+    /**
+     * Открыть чат с поддержкой.
+     *
+     * Гостю сначала предлагаем вход: переписка привязана к аккаунту, и
+     * отвечать некуда, если человека нельзя опознать при следующем
+     * запуске. Возвращает false — экран открывать не нужно, вместо него
+     * показан вход.
+     */
+    fun openSupport(): Boolean {
+        if (_uiState.value.isGuest) {
+            promptAuth(AuthPrompt.PROFILE)
+            return false
+        }
+        _uiState.update { it.copy(supportLoading = it.supportThread == null, errorMessage = null) }
+        loadSupportThread(markRead = true)
+        startSupportPolling()
+        return true
+    }
+
+    /** Чат закрыт — опрос прекращается, переписка остаётся в памяти. */
+    fun closeSupport() {
+        supportPollJob?.cancel()
+        supportPollJob = null
+    }
+
+    /**
+     * Сообщение в поддержку.
+     *
+     * Сервер отвечает всей перепиской, а не одним сообщением: так экран
+     * не собирает её по кусочкам и не расходится с сервером, если
+     * параллельно пришёл ответ поддержки.
+     */
+    fun sendSupportMessage(text: String, onSent: () -> Unit = {}) {
+        val message = text.trim()
+        if (message.isEmpty() || _uiState.value.supportSending) return
+        _uiState.update { it.copy(supportSending = true, errorMessage = null) }
+        viewModelScope.launch {
+            runCatching { api.sendSupportMessage(message) }
+                .onSuccess { thread ->
+                    _uiState.update { it.copy(supportThread = thread, supportUnread = thread.unread, supportSending = false) }
+                    onSent()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(supportSending = false, errorMessage = e.userMessage()) }
+                }
+        }
+    }
+
+    /**
+     * Перечитать переписку.
+     *
+     * @param markRead чат открыт человеком — ответы поддержки перестают
+     *   быть новыми. При фоновом опросе отметку не двигаем: она нужна
+     *   ровно для того, чтобы точка в профиле гасла осознанно.
+     */
+    private fun loadSupportThread(markRead: Boolean = false) {
+        if (token == null) return
+        viewModelScope.launch {
+            runCatching { api.supportThread() }
+                .onSuccess { thread ->
+                    _uiState.update {
+                        it.copy(
+                            supportThread = thread,
+                            supportLoading = false,
+                            supportUnread = if (markRead) 0 else thread.unread,
+                        )
+                    }
+                    if (markRead && thread.unread > 0) runCatching { api.markSupportRead() }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        // Пустой экран во время обрыва хуже, чем последняя
+                        // переписка: ошибку показываем, разговор оставляем.
+                        it.copy(supportLoading = false, errorMessage = if (it.supportThread == null) e.userMessage() else null)
+                    }
+                }
+        }
+    }
+
+    /**
+     * Пока чат открыт и приложение на экране — перечитываем переписку.
+     *
+     * Пришедшее сюда сразу считается прочитанным: экран перед человеком,
+     * он видит ответ. Иначе тот же ответ ещё и висел бы точкой в профиле,
+     * как непрочитанный.
+     */
+    private fun startSupportPolling() {
+        supportPollJob?.cancel()
+        supportPollJob = viewModelScope.launch {
+            while (true) {
+                appActive.first { it }
+                delay(SUPPORT_POLL_INTERVAL_MS)
+                if (appActive.value && token != null) loadSupportThread(markRead = true)
+            }
+        }
+    }
+
+    /** Есть ли новые ответы поддержки — для точки на строке в профиле. */
+    private fun refreshSupportUnread() {
+        if (token == null) return
+        viewModelScope.launch {
+            runCatching { api.supportThread() }
+                .onSuccess { thread -> _uiState.update { it.copy(supportUnread = thread.unread) } }
         }
     }
 
@@ -1103,12 +1536,31 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         }, onError = { message -> _uiState.update { it.copy(errorMessage = message) } })
     }
 
+    /**
+     * Жалоба на отзыв.
+     *
+     * Результат показывается на самой кнопке, а не снэкбаром: отзывы
+     * открыты в шторке, и снэкбар под ней не виден — раньше после нажатия
+     * не менялось ничего, и кнопка выглядела нерабочей.
+     */
     fun reportReview(reviewId: String) {
         if (_uiState.value.isGuest) return promptAuth(AuthPrompt.PROFILE)
+        if (_uiState.value.reviewReports.sending != null) return
+        _uiState.update {
+            it.copy(reviewReports = it.reviewReports.copy(sending = reviewId, failedId = null, failedMessage = null))
+        }
         viewModelScope.launch {
             runCatching { api.reportReview(reviewId) }
-                .onSuccess { _uiState.update { it.copy(errorMessage = null) } }
-                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(reviewReports = it.reviewReports.copy(reported = it.reviewReports.reported + reviewId, sending = null))
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(reviewReports = it.reviewReports.copy(sending = null, failedId = reviewId, failedMessage = e.userMessage()))
+                    }
+                }
         }
     }
 
@@ -1142,6 +1594,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     // Средняя оценка заведения изменилась — витрина
                     // должна показать новую, а не ту, что была до отзыва.
                     loadListings(showLoading = false)
+                    refreshAppUpdate()
                 }
                 .onFailure { e ->
                     val alreadyDone = e is SarqytApiException && e.code == ErrorCode.ALREADY_REVIEWED
@@ -1167,31 +1620,48 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
             // Точка человека уходит на сервер: он сортирует выдачу по
             // расстоянию сам (`GET /listings?lat=&lng=`).
             val here = state.userLocation
+            // A separate request keeps the storefront usable during a staged server rollout.
+            val venueProfiles = runCatching {
+                api.venues(state.selectedCity.id, here?.lat, here?.lng)
+            }.getOrElse {
+                if (it is CancellationException) throw it
+                state.venues
+            }
             runCatching {
-                api.listings(state.selectedCity.id, state.selectedCategory, here?.lat, here?.lng)
+                api.listings(state.selectedCity.id, Category.ALL, here?.lat, here?.lng)
             }
                 .onSuccess { data ->
                     val now = nowEpochSeconds()
                     val alive = data.filterNot { it.isExpiredAt(now) }
-                    val previousIds = seenListingIds
-                    seenListingIds = alive.mapTo(mutableSetOf()) { it.id }
-                    if (previousIds != null && _uiState.value.notificationsEnabled) {
-                        val freshFavourite = alive.firstOrNull {
-                            it.id !in previousIds && it.venueKey in _uiState.value.favourites
+                    val previousSeen = newListingTracker.snapshot()
+                    val newIds = newListingTracker.additions(state.selectedCity.id, alive.mapTo(mutableSetOf()) { it.id })
+                    if (newIds.isNotEmpty() && _uiState.value.notificationsEnabled) {
+                        val fresh = alive.filter { it.id in newIds }.distinctBy { it.venueKey }
+                        _uiState.update { current ->
+                            current.copy(newBoxNotifications = (fresh + current.newBoxNotifications)
+                                .distinctBy { it.id }.filter { it.city == state.selectedCity.id && !it.isExpiredAt(now) }.take(30))
                         }
-                        if (freshFavourite != null && runCatching { ensureNotificationPermission() }.getOrDefault(false)) {
+                        if (fresh.isNotEmpty() && runCatching { ensureNotificationPermission() }.getOrElse {
+                                if (it is CancellationException) throw it
+                                false
+                            }) {
                             val lang = _uiState.value.language
-                            scheduleReminder(
-                                id = "favourite-${freshFavourite.id}",
-                                title = t(lang, "Новый бокс в избранном", "Таңдаулы жерде жаңа бокс", "New box at a favourite"),
-                                body = freshFavourite.headline,
-                                atEpochSeconds = now + 2,
-                            )
+                            fresh.forEach { listing ->
+                                scheduleReminder(
+                                    id = "favourite-${listing.id}",
+                                    title = t(lang, "Новые боксы в «${listing.name}»", "«${listing.name}» жерінде жаңа бокстар", "New boxes at ${listing.name}"),
+                                    body = t(lang, "Появились боксы — успейте забрать. ${listing.pickupTime}", "Бокстар пайда болды — алып үлгеріңіз. ${listing.pickupTime}", "Boxes are available — pick yours up. ${listing.pickupTime}"),
+                                    atEpochSeconds = now + 2,
+                                )
+                            }
                         }
                     }
+                    if (previousSeen != newListingTracker.snapshot()) persist()
+                    currentCoroutineContext().ensureActive()
                     _uiState.update { state ->
                         state.copy(
                             listings = alive,
+                            venues = venueProfiles,
                             // Открытая карточка — снимок момента нажатия, и
                             // после покупки она показывала прежний остаток:
                             // «осталось 3» там, где боксов уже два.
@@ -1232,10 +1702,20 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         }
     }
 
-    fun loadNews() {
+    /**
+     * Обещанные заведения выбранного города.
+     *
+     * Сеть подвела — оставляем то, что уже показано: пустой блок вместо
+     * знакомых вывесок выглядит как отказ приложения, а не как отсутствие
+     * договорённостей.
+     */
+    fun loadComingSoon() {
         viewModelScope.launch {
-            runCatching { api.news() }.onSuccess { response ->
-                _uiState.update { it.copy(news = response.items) }
+            val city = _uiState.value.selectedCity.id
+            runCatching { api.comingSoon(city) }.onSuccess { response ->
+                if (_uiState.value.selectedCity.id == city) {
+                    _uiState.update { it.copy(comingSoon = response.venues) }
+                }
             }
         }
     }
@@ -1282,6 +1762,10 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     // Вместе с заказами — свои отзывы: без них экран заказов
                     // предлагает оценить то, что уже оценено.
                     refreshMyReviews()
+                    // Заодно — не ответила ли поддержка. Пушей у нас нет,
+                    // и без этого человек узнаёт об ответе, только зайдя
+                    // в чат наугад.
+                    refreshSupportUnread()
                 }
                 .onFailure { e ->
                     if (e is SarqytApiException && e.code == ErrorCode.UNAUTHORIZED) logout()
@@ -1377,10 +1861,22 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
      *   тогда ждём столько, сколько занимает автоматическая оплата
      */
     private suspend fun awaitPayment(paymentId: String, expiresInMinutes: Int): Boolean {
+        activePaymentId = paymentId
+        try {
+            return pollPayment(paymentId, expiresInMinutes)
+        } finally {
+            if (activePaymentId == paymentId) activePaymentId = null
+        }
+    }
+
+    private suspend fun pollPayment(paymentId: String, expiresInMinutes: Int): Boolean {
         val minutes = if (expiresInMinutes > 0) expiresInMinutes else DEFAULT_PAYMENT_WAIT_MINUTES
         val deadline = TimeSource.Monotonic.markNow() + minutes.minutes
         while (true) {
             delay(PAYMENT_POLL_INTERVAL_MS)
+            // Человек сам отменил оплату — итог уже объявил [cancelPayment],
+            // опрос не должен перебить его своим «оплата не прошла».
+            if (activePaymentId != paymentId) return false
             // Шторку закрыли — ждать больше некому: сервер сам снимет
             // резерв, когда срок выйдет.
             if (!cartCheckoutActive &&
@@ -1456,6 +1952,112 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     }
 
     /**
+     * Что сказать про обновление, если вообще есть что.
+     *
+     * Обязательное важнее необязательного: если сборка ниже минимальной,
+     * «позже» не предлагается вовсе. Необязательное показывается один раз
+     * на версию за запуск: «Позже» откладывает предложение до следующего запуска.
+     *
+     * Ссылка выбирается по платформе здесь, а не на экране: экран общий,
+     * а магазин у Android и iOS разный, и решать это в разметке значит
+     * однажды увести айфон в Google Play.
+     */
+    private fun refreshAppUpdate() {
+        if (updateCheckJob?.isActive == true || nowEpochSeconds() < nextUpdateCheckAt) return
+        updateCheckJob = viewModelScope.launch {
+            var succeeded = false
+            try {
+                try {
+                    lastServerInfo = api.info()
+                    succeeded = true
+                    _uiState.update { it.copy(paymentsSimulated = lastServerInfo!!.paymentsSimulated) }
+                    applyAppUpdate()
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                if (devicePlatform() == "ios") {
+                    try {
+                        publishedIosRelease = api.publishedIosRelease()
+                        succeeded = true
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                        // Повторяем после восстановления сети, не теряя уже найденное обновление.
+                        succeeded = false
+                    }
+                }
+                applyAppUpdate()
+            } finally {
+                nextUpdateCheckAt = nowEpochSeconds() + if (succeeded) 3600L else 60L
+            }
+        }
+    }
+
+    private fun applyAppUpdate() {
+        val update = resolveAppUpdate(
+            current = AppConfig.appVersion,
+            platform = devicePlatform(),
+            info = lastServerInfo,
+            publishedIos = publishedIosRelease,
+            osVersion = AppConfig.osVersion,
+            language = _uiState.value.language.name.lowercase(),
+        )
+        _uiState.update { state ->
+            state.copy(
+                availableUpdate = update,
+                appUpdate = update?.takeIf {
+                    it.required || state.appUpdate?.version == it.version ||
+                        (it.version != dismissedUpdateVersion && it.version != updateOpenedVersion)
+                },
+            )
+        }
+    }
+
+    fun showUpdate() {
+        _uiState.update { it.copy(appUpdate = it.availableUpdate) }
+    }
+
+    fun dismissUpdate() {
+        val update = _uiState.value.appUpdate ?: return
+        if (update.required) return
+        dismissedUpdateVersion = update.version
+        _uiState.update { it.copy(appUpdate = null) }
+    }
+
+    fun updateOpened() {
+        val update = _uiState.value.appUpdate ?: return
+        if (update.required) return
+        updateOpenedVersion = update.version
+        _uiState.update { it.copy(appUpdate = null) }
+    }
+
+    override fun onCleared() {
+        api.close()
+        super.onCleared()
+    }
+
+    /**
+     * Подписка на новые боксы заведения.
+     *
+     * Уведомление ставится локально при обновлении каталога
+     * (см. [loadListings]) — своего push-канала у продукта нет, и обещать
+     * сообщение при закрытом приложении было бы обманом.
+     */
+    fun toggleVenueAlert(venueKey: String) {
+        if (venueKey.isBlank()) return
+        _uiState.update { state ->
+            val next = if (venueKey in state.venueAlerts) {
+                state.venueAlerts - venueKey
+            } else {
+                state.venueAlerts + venueKey
+            }
+            state.copy(venueAlerts = next)
+        }
+        persist()
+        // Разрешение спрашиваем в момент подписки: здесь понятно, о чём
+        // именно приложение собирается уведомлять.
+        if (venueKey in _uiState.value.venueAlerts) {
+            viewModelScope.launch { runCatching { ensureNotificationPermission() } }
+        }
+    }
+
+    /**
      * Напоминание забрать заказ.
      *
      * Ставится за [REMINDER_BEFORE_SECONDS] до закрытия окна выдачи и
@@ -1465,37 +2067,70 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
      */
     private suspend fun remindAboutPickup(order: Order) {
         if (!_uiState.value.notificationsEnabled) return
+        val now = nowEpochSeconds()
+        val startsAt = order.listing.startsAt
         val closesAt = order.listing.expiresAt
-        if (closesAt <= 0) return
-        val at = closesAt - REMINDER_BEFORE_SECONDS
-        if (at <= nowEpochSeconds()) return
+        val remindEndAt = closesAt - REMINDER_BEFORE_SECONDS
+        val needStart = startsAt > now
+        val needEnd = closesAt > 0 && remindEndAt > now
+        if (!needStart && !needEnd) return
         if (!runCatching { ensureNotificationPermission() }.getOrDefault(false)) return
         val lang = _uiState.value.language
         val venue = order.listing.name
-        scheduleReminder(
-            id = order.id,
-            title = t(
-                lang,
-                "Заберите заказ в «$venue»",
-                "«$venue» тапсырысын алыңыз",
-                "Pick up your order at $venue",
-            ),
-            // Окно выдачи подставляется как есть: в нём уже может стоять
-            // «Завтра», и дописывать «до» перед ним значит получить
-            // «ждёт до Завтра, 21:30».
-            body = t(
-                lang,
-                "Окно выдачи: ${order.listing.pickupTime}. Код: ${order.pickupCode}",
-                "Беру уақыты: ${order.listing.pickupTime}. Код: ${order.pickupCode}",
-                "Pickup window: ${order.listing.pickupTime}. Code: ${order.pickupCode}",
-            ),
-            atEpochSeconds = at,
-        )
+
+        // Окно открылось — пора выходить. Без этого напоминания человек
+        // узнавал о выдаче, только открыв приложение, а напоминание о конце
+        // окна приходило, когда идти было уже поздно.
+        if (needStart) {
+            scheduleReminder(
+                id = "${order.id}$START_REMINDER_SUFFIX",
+                title = t(
+                    lang,
+                    "Выдача началась — идите в «$venue»",
+                    "«$venue» беру басталды — барыңыз",
+                    "Pickup is open at $venue",
+                ),
+                body = t(
+                    lang,
+                    "Покажите код ${order.pickupCode} на кассе. ${order.listing.pickupTime}",
+                    "Кассада ${order.pickupCode} кодын көрсетіңіз. ${order.listing.pickupTime}",
+                    "Show code ${order.pickupCode} at the counter. ${order.listing.pickupTime}",
+                ),
+                atEpochSeconds = startsAt,
+            )
+        }
+        if (needEnd) {
+            scheduleReminder(
+                id = order.id,
+                title = t(
+                    lang,
+                    "Заберите заказ в «$venue»",
+                    "«$venue» тапсырысын алыңыз",
+                    "Pick up your order at $venue",
+                ),
+                // Окно выдачи подставляется как есть: в нём уже может стоять
+                // «Завтра», и дописывать «до» перед ним значит получить
+                // «ждёт до Завтра, 21:30».
+                body = t(
+                    lang,
+                    "Окно выдачи: ${order.listing.pickupTime}. Код: ${order.pickupCode}",
+                    "Беру уақыты: ${order.listing.pickupTime}. Код: ${order.pickupCode}",
+                    "Pickup window: ${order.listing.pickupTime}. Code: ${order.pickupCode}",
+                ),
+                atEpochSeconds = remindEndAt,
+            )
+        }
+    }
+
+    /** Оба напоминания заказа: об открытии окна и о его скором конце. */
+    private fun cancelPickupReminders(orderId: String) {
+        cancelReminder(orderId)
+        cancelReminder("$orderId$START_REMINDER_SUFFIX")
     }
 
     /** Заказ закрыт или отменён — будильник больше не нужен. */
     private fun dropReminders(orders: List<Order>) {
-        orders.filter { it.status != OrderStatus.ACTIVE }.forEach { cancelReminder(it.id) }
+        orders.filter { it.status != OrderStatus.ACTIVE }.forEach { cancelPickupReminders(it.id) }
     }
 
     /** Сигнал о оформленном заказе обработан экраном. */
@@ -1526,19 +2161,46 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         _uiState.update { it.copy(pendingInvoice = null) }
     }
 
-    fun cancelOrder(orderId: String) {
+    /** Платёж, которого сейчас ждёт экран оплаты; null — ждать нечего. */
+    private var activePaymentId: String? = null
+
+    /**
+     * Человек передумал платить.
+     *
+     * Без этого бокс, снятый с витрины при нажатии «Оплатить», возвращался
+     * только по истечении срока QR — а до тех пор пропадал для всех, включая
+     * самого человека, который вернулся его купить. Сервер перед отменой
+     * спрашивает Kaspi: если оплата уже прошла, в ответе приходит заказ,
+     * и показываем его, а не отказ.
+     */
+    fun cancelPayment() {
+        val paymentId = activePaymentId ?: return
         viewModelScope.launch {
-            runCatching { api.cancelOrder(orderId) }
-                .onSuccess { updated ->
-                    _uiState.update { state ->
-                        state.copy(orders = state.orders.map { if (it.id == updated.id) updated else it })
+            _uiState.update { it.copy(isPaymentLoading = true, errorMessage = null) }
+            runCatching { api.cancelPayment(paymentId) }
+                .onSuccess { view ->
+                    if (view.order != null) {
+                        // Оплата успела пройти. Заказ объявит опрос — он
+                        // ждёт этот же платёж и в корзине поведёт очередь
+                        // дальше; объявить здесь значило бы объявить дважды.
+                        _uiState.update { it.copy(isPaymentLoading = false) }
+                        return@onSuccess
                     }
-                    cancelReminder(updated.id)
-                    persist()
+                    activePaymentId = null
+                    // В корзине отмена останавливает всю очередь: платить
+                    // за следующий бокс человек не собирался.
+                    _uiState.update {
+                        it.copy(
+                            isPaymentLoading = false,
+                            pendingInvoice = null,
+                            paymentFlow = PaymentFlow.IDLE,
+                            errorMessage = "Оплата отменена — бокс вернулся на витрину.",
+                        )
+                    }
                     loadListings()
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(errorMessage = e.userMessage()) }
+                    _uiState.update { it.copy(isPaymentLoading = false, errorMessage = e.userMessage()) }
                 }
         }
     }
@@ -1582,7 +2244,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                                     pickupConfirmedAt = answer.merchantName,
                                 )
                             }
-                            cancelReminder(answer.order.id)
+                            cancelPickupReminders(answer.order.id)
                             persist()
                             loadListings(showLoading = false)
                         }

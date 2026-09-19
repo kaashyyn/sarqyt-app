@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminMerchantDto
+import com.sarqyt.api.CreateMerchantRequest
 import com.sarqyt.web.i18n.count
+import com.sarqyt.web.i18n.title
 import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PS
@@ -15,6 +17,9 @@ import org.jetbrains.compose.web.attributes.InputType
 import com.sarqyt.api.ContractDto
 import com.sarqyt.api.ContractStatus
 import com.sarqyt.api.PayoutAccountDto
+import com.sarqyt.model.Category
+import com.sarqyt.model.City
+import com.sarqyt.model.MapLink
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -73,6 +78,8 @@ fun MerchantsScreen(store: AdminStore) {
             }) { Text(t("Обновить", "Жаңарту", "Refresh")) }
         }
 
+        AddMerchant(store)
+
         Div({ classes(AS.gridWide) }) {
             if (list.isEmpty()) {
                 Div({ classes(PS.emptyState) }) { Text(t("Ничего не нашлось.", "Ештеңе табылмады.", "Nothing found.")) }
@@ -80,6 +87,211 @@ fun MerchantsScreen(store: AdminStore) {
                 list.forEach { MerchantCard(store, it) }
             }
         }
+    }
+}
+
+/**
+ * Завести заведение руками.
+ *
+ * Штатный путь — заявка с сайта, и он остаётся главным. Но договариваются
+ * с кофейней раньше, чем она доходит до формы: витрина в районе должна
+ * быть не пустой к дню, когда там появятся первые боксы. Поля здесь те же,
+ * что менеджер заполняет при одобрении заявки, плюс контакты владельца —
+ * их можно оставить пустыми и вписать позже в карточке.
+ */
+@Composable
+private fun AddMerchant(store: AdminStore) {
+    var open by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var city by remember { mutableStateOf(City.DEFAULT.id) }
+    var category by remember { mutableStateOf(Category.COFFEE) }
+    var address by remember { mutableStateOf("") }
+    /** Точка, найденная по адресу. Пока её нет — заводить нечего. */
+    var point by remember { mutableStateOf<MapLink.Point?>(null) }
+    var imageUrl by remember { mutableStateOf("") }
+    var ownerPhone by remember { mutableStateOf("") }
+    var ownerEmail by remember { mutableStateOf("") }
+    var active by remember { mutableStateOf(true) }
+    var geocoding by remember { mutableStateOf(false) }
+    var geocodedName by remember { mutableStateOf("") }
+
+    fun reset() {
+        name = ""; address = ""; imageUrl = ""; ownerPhone = ""; ownerEmail = ""
+        point = null; geocodedName = ""; active = true; category = Category.COFFEE
+        open = false
+    }
+
+    if (!open) {
+        Div({ style { property("margin-bottom", "14px") } }) {
+            Button({
+                classes(PS.btn, PS.btnPrimary)
+                onClick { open = true }
+            }) { Text(t("Добавить заведение", "Мекеме қосу", "Add a venue")) }
+        }
+        return
+    }
+
+    Div({ classes(PS.card, PS.cardTight); style { property("margin-bottom", "14px") } }) {
+        Div({ classes(PS.rowTitle) }) { Text(t("Новое заведение", "Жаңа мекеме", "New venue")) }
+        Div({ classes(PS.rowSub) }) {
+            Text(
+                t(
+                    "Без заявки: кабинет и код входа выдаются сразу.",
+                    "Өтінімсіз: кабинет пен кіру коды бірден беріледі.",
+                    "Without an application: the dashboard and its code are issued right away.",
+                ),
+            )
+        }
+
+        Field(t("Название", "Атауы", "Name"), name) { name = it }
+
+        Label(t("Город", "Қала", "City"))
+        Div({ classes(PS.chips) }) {
+            City.ALL.forEach { c ->
+                Button({
+                    if (c.id == city) classes(PS.chip, PS.chipOn) else classes(PS.chip)
+                    onClick { city = c.id; point = null; geocodedName = "" }
+                }) { Text(c.name) }
+            }
+        }
+
+        Label(t("Категория", "Санат", "Category"))
+        Div({ classes(PS.chips) }) {
+            Category.entries.filter { it != Category.ALL }.forEach { c ->
+                Button({
+                    if (c == category) classes(PS.chip, PS.chipOn) else classes(PS.chip)
+                    onClick { category = c }
+                }) { Text(c.title()) }
+            }
+        }
+
+        Field(
+            t("Адрес или ссылка с карты", "Мекенжай немесе картадан сілтеме", "Address or map link"),
+            address,
+        ) { address = it; point = null; geocodedName = "" }
+
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            style { property("margin-top", "8px") }
+            if (geocoding || address.isBlank()) attr("disabled", "")
+            onClick {
+                geocoding = true
+                geocodedName = ""
+                store.geocode(city, address.trim()) { result ->
+                    geocoding = false
+                    if (result.found) {
+                        point = MapLink.Point(result.lat, result.lng)
+                        geocodedName = result.displayName
+                        // Ссылка в поле адреса — способ показать место, а не
+                        // адрес для витрины: её покупателю читать нечем.
+                        if (address.trim().startsWith("http") && result.displayName.isNotBlank()) {
+                            address = result.displayName
+                        }
+                    } else {
+                        point = null
+                        geocodedName = PLACE_NOT_FOUND
+                    }
+                }
+            }
+        }) {
+            Text(
+                if (geocoding) t("Проверяем…", "Тексерудеміз…", "Checking…")
+                else t("Проверить на карте", "Картада тексеру", "Check on the map"),
+            )
+        }
+
+        if (geocodedName.isNotBlank()) {
+            Div({
+                style {
+                    property("margin-top", "8px")
+                    property("font-size", "13px")
+                    property("opacity", if (geocodedName == PLACE_NOT_FOUND) "0.75" else "1")
+                }
+            }) {
+                Text(
+                    if (geocodedName == PLACE_NOT_FOUND) {
+                        t(
+                            "Не нашли такого места. Уточните улицу и дом или вставьте ссылку с карты.",
+                            "Мұндай орын табылмады. Көше мен үйді нақтылаңыз немесе картадан сілтеме қойыңыз.",
+                            "No such place found. Refine the street and building, or paste a map link.",
+                        )
+                    } else {
+                        t("Нашли: ", "Табылды: ", "Found: ") + geocodedName
+                    },
+                )
+            }
+        }
+
+        Field(t("Ссылка на фото заведения", "Мекеме фотосының сілтемесі", "Venue photo link"), imageUrl) { imageUrl = it }
+        Field(t("Телефон владельца (необязательно)", "Иесінің телефоны (міндетті емес)", "Owner phone (optional)"), ownerPhone) { ownerPhone = it }
+        Field(t("Почта владельца (необязательно)", "Иесінің поштасы (міндетті емес)", "Owner email (optional)"), ownerEmail) { ownerEmail = it }
+
+        Button({
+            if (active) classes(PS.chip, PS.chipOn) else classes(PS.chip)
+            style { property("margin-top", "10px") }
+            onClick { active = !active }
+        }) {
+            Text(
+                if (active) t("Показывать покупателям", "Сатып алушыларға көрсету", "Visible to buyers")
+                else t("Пока скрыто", "Әзірге жасырын", "Hidden for now"),
+            )
+        }
+
+        Div({ style { property("display", "flex"); property("gap", "8px"); property("margin-top", "12px") } }) {
+            val ready = name.isNotBlank() && address.isNotBlank() && point != null
+            Button({
+                if (ready) classes(PS.btn, PS.btnPrimary) else classes(PS.btn, PS.btnGhost)
+                if (!ready) attr("disabled", "")
+                onClick {
+                    point?.let {
+                        store.createMerchant(
+                            CreateMerchantRequest(
+                                name = name.trim(),
+                                city = city,
+                                address = address.trim(),
+                                category = category,
+                                lat = it.lat,
+                                lng = it.lng,
+                                imageUrl = imageUrl.trim(),
+                                ownerPhone = ownerPhone.trim(),
+                                ownerEmail = ownerEmail.trim(),
+                                active = active,
+                            ),
+                        ) { reset() }
+                    }
+                }
+            }) { Text(t("Создать", "Құру", "Create")) }
+            Button({
+                classes(PS.btn, PS.btnGhost)
+                onClick { reset() }
+            }) { Text(t("Отмена", "Болдырмау", "Cancel")) }
+        }
+    }
+}
+
+/** Геокодер не нашёл место: пустая строка значила бы «ещё не искали». */
+private const val PLACE_NOT_FOUND = "\u0000not-found"
+
+@Composable
+private fun Label(text: String) {
+    Div({
+        style {
+            property("margin-top", "12px")
+            property("font-size", "13px")
+            property("opacity", "0.7")
+        }
+    }) { Text(text) }
+}
+
+@Composable
+private fun Field(placeholder: String, value: String, onChange: (String) -> Unit) {
+    Input(InputType.Text) {
+        classes(AS.search)
+        style { property("width", "100%"); property("margin-top", "8px") }
+        attr("placeholder", placeholder)
+        attr("aria-label", placeholder)
+        value(value)
+        onInput { onChange(it.value) }
     }
 }
 
@@ -119,9 +331,9 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
             Row(
                 t("Оборот", "Айналым", "Revenue"),
                 merchant.revenue.tenge() + " · " + t(
-                    "цена за сервис ${merchant.serviceFee.tenge()} + $SERVICE_FEE_PERCENT% с бокса",
-                    "бокс үшін сервис бағасы ${merchant.serviceFee.tenge()} + $SERVICE_FEE_PERCENT%",
-                    "service price ${merchant.serviceFee.tenge()} + $SERVICE_FEE_PERCENT% per box",
+                    "цена за сервис $SERVICE_FEE_PERCENT% с бокса",
+                    "бокс үшін сервис бағасы $SERVICE_FEE_PERCENT%",
+                    "service price $SERVICE_FEE_PERCENT% per box",
                 ),
             )
             Row(

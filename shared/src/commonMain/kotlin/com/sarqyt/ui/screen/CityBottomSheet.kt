@@ -1,7 +1,6 @@
 package com.sarqyt.ui.screen
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,125 +14,110 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sarqyt.ui.icons.CityIcons
 import com.sarqyt.ui.icons.SqIcons
+import com.sarqyt.ui.i18n.title
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.City
 
+/**
+ * «Выберите ваше местоположение» из макета: сверху определение по
+ * геопозиции, ниже — города, где работает Sarqyt. Произвольных адресов
+ * нет: витрина строится от города или от точки телефона, и адрес,
+ * набранный руками, ей не на что опереть без геокодера.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CityBottomSheet(
     selectedCity: City,
     onCitySelect: (City) -> Unit,
     onDismiss: () -> Unit,
-    sheetState: SheetState
+    sheetState: SheetState,
+    onUseLocation: (() -> Unit)? = null,
 ) {
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
-    val activeBg = if (isDark) SarqytGreenDarker.copy(alpha = 0.35f) else SarqytGreenExtraLight
-    val activeBorder = if (isDark) SarqytGreenDark else SarqytGreenLight
-    // Плитка невыбранного города: приглушённая, но не блёклая — силуэт в ней
-    // должен читаться, а не угадываться.
-    val glyphBg = if (isDark) DarkSurfaceAlt else SlateSurfaceAlt
-    val glyphFg = if (isDark) SarqytGreenBright else SarqytGreenDark
+    val border = if (isDark) DarkBorder else SlateBorder
+    val tint = if (isDark) DarkSurfaceAlt else SarqytGreenExtraLight
+    val accent = sarqytAccent()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        containerColor = surface
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 32.dp),
         ) {
-            Text(
-                text = t("Выберите город", "Қаланы таңдаңыз", "Choose your city"),
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 24.sp,
-                color = onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = t("Показываем заведения поблизости", "Маңайдағы мекемелерді көрсетеміз", "We show venues near you"),
-                color = muted,
-                fontSize = 14.sp
-            )
-            Spacer(Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = t("Выберите ваше местоположение", "Орналасқан жеріңізді таңдаңыз", "Choose your location"),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 22.sp,
+                    lineHeight = 28.sp,
+                    color = onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) DarkSurfaceAlt else Color(0xFFF1F5F9))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(SqIcons.Close, contentDescription = t("Закрыть", "Жабу", "Close"), tint = muted, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            if (onUseLocation != null) {
+                LocationRow(
+                    iconBg = tint,
+                    icon = { Icon(SqIcons.MyLocation, null, tint = accent, modifier = Modifier.size(20.dp)) },
+                    title = t("Определить местоположение", "Орналасқан жерді анықтау", "Detect my location"),
+                    titleColor = accent,
+                    subtitle = t(
+                        "Используется текущее местоположение",
+                        "Қазіргі орналасқан жер қолданылады",
+                        "Uses your current location",
+                    ),
+                    subtitleColor = muted,
+                    trailing = { Icon(SqIcons.ChevronRight, null, tint = subtle, modifier = Modifier.size(18.dp)) },
+                    onClick = onUseLocation,
+                )
+                HorizontalDivider(color = border, modifier = Modifier.padding(vertical = 4.dp))
+            }
 
             City.ALL.forEach { city ->
                 val isActive = city.id == selectedCity.id
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isActive) activeBg else Color.Transparent)
-                        .then(
-                            if (isActive) Modifier.border(1.dp, activeBorder, RoundedCornerShape(16.dp))
-                            else Modifier
-                        )
-                        .clickable { onCitySelect(city) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Силуэт города вместо монограммы: горы, высотки, солнце,
-                    // трубы — город виден в самой плитке, а не только в подписи.
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isActive) SarqytGreen else glyphBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            CityIcons.forCity(city.id),
-                            contentDescription = null,
-                            tint = if (isActive) Color.White else glyphFg,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(city.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = onSurface)
-                        Text(city.subtitle, color = subtle, fontSize = 12.sp)
-                    }
-                    if (isActive) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(SarqytGreen),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                SqIcons.Check,
-                                contentDescription = t("Выбран", "Таңдалды", "Selected"),
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    } else {
-                        Icon(
-                            SqIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = subtle,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                LocationRow(
+                    iconBg = if (isActive) tint else (if (isDark) DarkSurfaceAlt else Color(0xFFF1F5F9)),
+                    icon = { Icon(SqIcons.LocationOn, null, tint = if (isActive) accent else muted, modifier = Modifier.size(20.dp)) },
+                    title = city.title(),
+                    titleColor = onSurface,
+                    subtitle = if (isActive) t("Выбран сейчас", "Қазір таңдалған", "Selected") else null,
+                    subtitleColor = accent,
+                    trailing = {
+                        if (isActive) Icon(SqIcons.Check, contentDescription = t("Выбран", "Таңдалды", "Selected"), tint = accent, modifier = Modifier.size(20.dp))
+                    },
+                    onClick = { onCitySelect(city) },
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = t(
                     "Скоро в других городах Казахстана",
@@ -143,8 +127,40 @@ fun CityBottomSheet(
                 color = subtle,
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth(),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+@Composable
+private fun LocationRow(
+    iconBg: Color,
+    icon: @Composable () -> Unit,
+    title: String,
+    titleColor: Color,
+    subtitle: String?,
+    subtitleColor: Color,
+    trailing: @Composable () -> Unit,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(iconBg),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = titleColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            if (subtitle != null) Text(subtitle, color = subtitleColor, fontSize = 12.sp)
+        }
+        trailing()
     }
 }

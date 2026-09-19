@@ -1,5 +1,6 @@
 package com.sarqyt.ui.screen
 
+import com.sarqyt.viewmodel.ReviewReportState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,6 +78,8 @@ fun ReviewsSection(
     loading: Boolean,
     isDark: Boolean,
     onReport: (String) -> Unit = {},
+    /** Что уже отправлено и что идёт — показывается на кнопке жалобы. */
+    reportState: ReviewReportState = ReviewReportState(),
     modifier: Modifier = Modifier,
 ) {
     val onSurface = if (isDark) DarkText else SlateText
@@ -130,7 +133,7 @@ fun ReviewsSection(
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 reviews.reviews.forEach { review ->
-                    ReviewRow(review, isDark, border, inputBg, onReport)
+                    ReviewRow(review, isDark, border, inputBg, onReport, reportState)
                 }
             }
         }
@@ -138,7 +141,14 @@ fun ReviewsSection(
 }
 
 @Composable
-private fun ReviewRow(review: Review, isDark: Boolean, border: Color, background: Color, onReport: (String) -> Unit) {
+private fun ReviewRow(
+    review: Review,
+    isDark: Boolean,
+    border: Color,
+    background: Color,
+    onReport: (String) -> Unit,
+    reportState: ReviewReportState,
+) {
     val onSurface = if (isDark) DarkText else SlateText
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
@@ -192,8 +202,60 @@ private fun ReviewRow(review: Review, isDark: Boolean, border: Color, background
             Spacer(Modifier.height(6.dp))
             Text(review.listingTitle, color = subtle, fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
-        TextButton(onClick = { onReport(review.id) }, modifier = Modifier.align(Alignment.End)) {
-            Text(t("Пожаловаться", "Шағымдану", "Report"), color = subtle, fontSize = 11.sp)
+        val reported = review.reported || review.id in reportState.reported
+        val sending = reportState.sending == review.id
+        val failed = reportState.failedId == review.id
+        var confirm by remember(review.id) { mutableStateOf(false) }
+        Row(
+            modifier = Modifier.align(Alignment.End).padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when {
+                reported -> {
+                    Icon(SqIcons.Check, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(t("Жалоба отправлена", "Шағым жіберілді", "Report sent"), color = sarqytAccent(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                sending -> Text(t("Отправляем…", "Жіберілуде…", "Sending…"), color = subtle, fontSize = 12.sp)
+                else -> TextButton(onClick = { confirm = true }) {
+                    Text(
+                        if (failed) t("Не отправилось — повторить", "Жіберілмеді — қайталау", "Not sent — retry") else t("Пожаловаться", "Шағымдану", "Report"),
+                        color = if (failed) Color(0xFFEF4444) else subtle,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+        if (failed && !reportState.failedMessage.isNullOrBlank()) {
+            Text(
+                reportState.failedMessage,
+                color = Color(0xFFEF4444),
+                fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.End),
+            )
+        }
+        if (confirm) {
+            AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text(t("Пожаловаться на отзыв?", "Пікірге шағымданасыз ба?", "Report this review?"), fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        t(
+                            "Отзыв проверит модерация. Если на него пожалуются несколько человек, он скроется до проверки.",
+                            "Пікірді модерация тексереді. Бірнеше адам шағымданса, ол тексерілгенше жасырылады.",
+                            "Moderators will check it. If several people report it, it is hidden until reviewed.",
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { confirm = false; onReport(review.id) }) {
+                        Text(t("Пожаловаться", "Шағымдану", "Report"), color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirm = false }) { Text(t("Отмена", "Болдырмау", "Cancel")) }
+                },
+            )
         }
     }
 }

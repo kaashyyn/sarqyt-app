@@ -13,6 +13,10 @@
 
 	     Проверка после выкладки:
 	       https://app-site-association.cdn-apple.com/a/v1/sarqytapp.com -->
+	<!-- Push-уведомления о новых боксах. Xcode сам заменяет development
+	     на production при архивации для App Store. -->
+	<key>aps-environment</key>
+	<string>development</string>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:sarqytapp.com</string>

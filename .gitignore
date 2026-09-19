@@ -46,3 +46,6 @@ store/partner-screenshots/ios-iphone-6.9/
 # Архивы юридического пакета — собираются из docs/legal-review/
 docs/legal-review.zip
 docs/sarqyt-legal-review.zip
+
+# Готовая сборка для деплоя с ноутбука — собирается заново каждый раз
+deploy/prebuilt/

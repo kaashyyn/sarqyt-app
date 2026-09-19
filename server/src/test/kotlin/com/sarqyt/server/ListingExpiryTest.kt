@@ -120,8 +120,12 @@ class ListingExpiryTest {
                 it[oldPrice] = 2500
                 it[bagsTotal] = 2
                 it[bagsLeft] = 2
-                it[pickupFrom] = Instant.now().minusSeconds(3 * 3600)
-                it[pickupTo] = Instant.now().minusSeconds(3600)
+                // Окно обязано закрыться сегодня по Казахстану: «час назад» сразу
+                // после полуночи — это уже вчера, и тест падал с 00:00 до 01:00.
+                val startOfToday = today().atStartOfDay(KZ_ZONE).toInstant()
+                val now = Instant.now()
+                it[pickupFrom] = maxOf(startOfToday, now.minusSeconds(3 * 3600))
+                it[pickupTo] = maxOf(startOfToday.plusSeconds(1), now.minusSeconds(3600)).coerceAtMost(now.minusMillis(1))
                 it[createdAt] = Instant.now()
             }.value
         }
@@ -156,6 +160,10 @@ class ListingExpiryTest {
         }
 
         assertEquals(expected, fromCatalog.expiresAt)
+        val expectedStart = transaction {
+            Listings.selectAll().where { Listings.id eq id }.first()[Listings.pickupFrom].epochSecond
+        }
+        assertEquals(expectedStart, fromCatalog.startsAt, "начало окна нужно приложению для «можно забирать»")
         assertNotNull(catalog.listing(id))
         assertTrue(fromCatalog.isExpiredAt(expected + 1), "после конца окна карточка считается просроченной")
         assertTrue(!fromCatalog.isExpiredAt(expected - 1))

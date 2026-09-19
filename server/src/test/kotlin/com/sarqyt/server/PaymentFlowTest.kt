@@ -125,9 +125,9 @@ class PaymentFlowTest {
     fun `сумму считает сервер, а не клиент`() {
         val intent = orders.initPayment(buyer, listingId)
 
-        // 1200 за бокс + цена за сервис 386 (350 плюс 3% от 1200). Клиент в запросе передаёт
+        // 1200 за бокс + цена за сервис 386 (25% от 1200). Клиент в запросе передаёт
         // только идентификатор предложения — подставить свою сумму негде.
-        assertEquals(1586, intent.amount)
+        assertEquals(1500, intent.amount)
         assertEquals(KZT, intent.currency)
         assertEquals(2, bagsLeft(), "бокс зарезервирован под платёж")
     }
@@ -136,15 +136,15 @@ class PaymentFlowTest {
     fun `подтверждение вебхуком создаёт заказ и закрывает платёж`() {
         val intent = orders.initPayment(buyer, listingId)
 
-        val order = orders.confirmPayment(intent.paymentId, kaspiId = "kaspi-1", paidAmount = 1586, paidCurrency = KZT)
+        val order = orders.confirmPayment(intent.paymentId, kaspiId = "kaspi-1", paidAmount = 1500, paidCurrency = KZT)
 
         assertEquals(OrderStatus.ACTIVE, order.status)
-        assertEquals(1586, order.pricePaid)
+        assertEquals(1500, order.pricePaid)
         assertTrue(order.pickupCode.isNotBlank(), "без кода выдачи заказ не забрать")
 
         val view = orders.paymentView(buyer, intent.paymentId)
         assertEquals(PaymentStatus.SUCCESS, view.status)
-        assertEquals(1586, view.amount)
+        assertEquals(1500, view.amount)
         assertEquals(KZT, view.currency)
         assertEquals(order.id, view.order?.id)
     }
@@ -155,9 +155,9 @@ class PaymentFlowTest {
     fun `три одинаковых вебхука дают один заказ`() {
         val intent = orders.initPayment(buyer, listingId)
 
-        val first = orders.confirmPayment(intent.paymentId, "kaspi-1", 1586, KZT)
-        val second = orders.confirmPayment(intent.paymentId, "kaspi-1", 1586, KZT)
-        val third = orders.confirmPayment(intent.paymentId, "kaspi-1", 1586, KZT)
+        val first = orders.confirmPayment(intent.paymentId, "kaspi-1", 1500, KZT)
+        val second = orders.confirmPayment(intent.paymentId, "kaspi-1", 1500, KZT)
+        val third = orders.confirmPayment(intent.paymentId, "kaspi-1", 1500, KZT)
 
         assertEquals(first.id, second.id)
         assertEquals(first.id, third.id)
@@ -179,7 +179,7 @@ class PaymentFlowTest {
     @Test
     fun `чужой платёж не виден по идентификатору`() {
         val intent = orders.initPayment(buyer, listingId)
-        orders.confirmPayment(intent.paymentId, "kaspi-1", 1586, KZT)
+        orders.confirmPayment(intent.paymentId, "kaspi-1", 1500, KZT)
 
         // Идентификатор платежа мог утечь — этого не должно хватать,
         // чтобы прочитать чужой заказ вместе с кодом выдачи.
@@ -206,21 +206,21 @@ class PaymentFlowTest {
         val intent = orders.initPayment(buyer, listingId)
 
         val e = assertFailsWith<ApiException> {
-            orders.confirmPayment(intent.paymentId, "kaspi-1", paidAmount = 1586, paidCurrency = "USD")
+            orders.confirmPayment(intent.paymentId, "kaspi-1", paidAmount = 1500, paidCurrency = "USD")
         }
 
         assertEquals(400, e.status)
-        assertEquals(0, ordersCount(), "1586 в другой валюте — это не 1586 ₸")
+        assertEquals(0, ordersCount(), "1500 в другой валюте — это не 1500 ₸")
     }
 
     @Test
     fun `номер платежа провайдера не переиспользуется между платежами`() {
         val first = orders.initPayment(buyer, listingId)
-        orders.confirmPayment(first.paymentId, "kaspi-1", 1586, KZT)
+        orders.confirmPayment(first.paymentId, "kaspi-1", 1500, KZT)
 
         val second = orders.initPayment(buyer, listingId)
         val e = assertFailsWith<ApiException> {
-            orders.confirmPayment(second.paymentId, "kaspi-1", 1586, KZT)
+            orders.confirmPayment(second.paymentId, "kaspi-1", 1500, KZT)
         }
 
         assertEquals(409, e.status)
@@ -232,7 +232,7 @@ class PaymentFlowTest {
     @Test
     fun `неизвестный платёж не подтверждается`() {
         val e = assertFailsWith<ApiException> {
-            orders.confirmPayment("нет-такого", "kaspi-1", 1586, KZT)
+            orders.confirmPayment("нет-такого", "kaspi-1", 1500, KZT)
         }
         assertEquals(404, e.status)
     }
@@ -255,7 +255,7 @@ class PaymentFlowTest {
         assertEquals(1, released)
         assertEquals(3, bagsLeft(), "бокс вернулся на витрину")
         val e = assertFailsWith<ApiException> {
-            orders.confirmPayment(intent.paymentId, "kaspi-late", 1586, KZT)
+            orders.confirmPayment(intent.paymentId, "kaspi-late", 1500, KZT)
         }
         assertEquals(409, e.status, "оплата после возврата бокса не должна создавать заказ")
         assertEquals(0, ordersCount())
@@ -275,7 +275,7 @@ class PaymentFlowTest {
     @Test
     fun `в платеже сохраняются провайдер, валюта и номер провайдера`() {
         val intent = orders.initPayment(buyer, listingId)
-        orders.confirmPayment(intent.paymentId, "kaspi-77", 1586, KZT)
+        orders.confirmPayment(intent.paymentId, "kaspi-77", 1500, KZT)
 
         transaction {
             val row = Payments.selectAll().where { Payments.id eq intent.paymentId }.first()

@@ -4,13 +4,14 @@ import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
 import com.sarqyt.api.AttachReferralRequest
 import com.sarqyt.api.PickupByQrRequest
+import com.sarqyt.api.PushTokenRequest
 import com.sarqyt.api.PickupByQrResponse
 import com.sarqyt.api.AttachReferralResponse
 import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CreateOrderRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.ListingsResponse
-import com.sarqyt.api.NewsResponse
+import com.sarqyt.api.ComingSoonResponse
 import com.sarqyt.api.MeResponse
 import com.sarqyt.api.OnboardingRequest
 import com.sarqyt.api.OrdersResponse
@@ -40,7 +41,9 @@ import com.sarqyt.api.ReferralApi
 import com.sarqyt.api.ReferralSource
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.RequestCodeResponse
+import com.sarqyt.api.SendSupportMessageRequest
 import com.sarqyt.api.ServerInfo
+import com.sarqyt.api.SupportThreadResponse
 import com.sarqyt.api.VerifyRequest
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
@@ -59,6 +62,7 @@ import com.sarqyt.platform.deviceIdentity
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -148,7 +152,25 @@ class SarqytApi(
         return checked(r).body()
     }
 
-    suspend fun news(): NewsResponse = checked(client.get(url(Api.News.ROOT))).body()
+    /** Публичный каталог Apple: без токена сессии и идентификатора устройства. */
+    suspend fun publishedIosRelease(): com.sarqyt.model.PublishedIosRelease? {
+        // Кэш Apple может ещё отдавать предыдущую версию после публикации.
+        // Меняем ключ раз в час, сохраняя общий кэш между устройствами.
+        val lookupHour = com.sarqyt.platform.nowEpochSeconds() / 3600
+        val response = client.get("https://itunes.apple.com/lookup?id=6803882511&country=kz&entity=software&refresh=$lookupHour")
+        if (!response.status.isSuccess()) error("App Store lookup failed")
+        // Apple может вернуть text/javascript вместо application/json.
+        val lookup = Json { ignoreUnknownKeys = true }.decodeFromString<com.sarqyt.model.IosLookupResponse>(
+            response.body<String>()
+        )
+        return lookup.results.firstOrNull { it.bundleId == "com.sarqytapp" && it.trackId == 6803882511L }
+    }
+
+    fun close() = client.close()
+
+    /** «Скоро в Sarqyt» для города: сервер уже убрал тех, кто подключился. */
+    suspend fun comingSoon(city: String): ComingSoonResponse =
+        checked(client.get(url(Api.ComingSoon.ROOT)) { parameter("city", city) }).body()
 
     // ── Auth ─────────────────────────────────────────────────
 
@@ -192,6 +214,14 @@ class SarqytApi(
 
     // ── Partner auth and dashboard ───────────────────────────
 
+    suspend fun loginPartnerByVenueCode(code: String): com.sarqyt.api.MerchantAuthResponse {
+        val r = client.post(url(Api.Merchant.LOGIN)) {
+            jsonBody(com.sarqyt.api.MerchantLoginRequest(code))
+            device()
+        }
+        return checked(r).body()
+    }
+
     suspend fun requestPartnerCode(email: String): String? {
         val r = client.post(url(Api.Partner.REQUEST_CODE)) { jsonBody(PartnerCodeRequest(email)) }
         return checked(r).body<PartnerCodeResponse>().devCode
@@ -213,6 +243,11 @@ class SarqytApi(
     /** Отзывает все активные сессии заведения, а не только стирает локальный JWT. */
     suspend fun partnerLogout() {
         checked(client.post(url(Api.Merchant.LOGOUT)) { auth() })
+    }
+
+    /** Удаление кабинета: вход и витрина закрываются, договор и выплаты сервер хранит. */
+    suspend fun deletePartnerAccount() {
+        checked(client.delete(url(Api.Merchant.ME)) { auth() })
     }
 
     suspend fun createPartnerListing(request: CreateListingRequest): Listing {
@@ -317,9 +352,23 @@ class SarqytApi(
      * Выход. Сервер отзывает все токены аккаунта: стереть токен только
      * у себя мало, если устройство потеряно или токен успели скопировать.
      */
-    suspend fun logout() {
-        val r = client.post(url(Api.Auth.LOGOUT)) { auth() }
+    suspend fun logout(sessionToken: String? = tokenProvider()) {
+        val r = client.post(url(Api.Auth.LOGOUT)) { auth(sessionToken) }
         checked(r)
+    }
+
+    /** Записать push-токен устройства за вошедшим пользователем. */
+    suspend fun registerPushToken(token: String, platform: String) {
+        checked(client.post(url(Api.Push.TOKEN)) { jsonBody(PushTokenRequest(token, platform)) })
+    }
+
+    /** Забыть push-токен этого устройства: выход здесь, пуши больше не нужны. */
+    suspend fun unregisterPushToken(token: String, sessionToken: String? = tokenProvider()) {
+        checked(client.delete(url(Api.Push.TOKEN)) {
+            contentType(ContentType.Application.Json)
+            auth(sessionToken)
+            setBody(PushTokenRequest(token))
+        })
     }
 
     /** Удаление аккаунта: ПДн стираются, заказы обезличиваются. */
@@ -329,6 +378,17 @@ class SarqytApi(
     }
 
     // ── Каталог ──────────────────────────────────────────────
+
+    suspend fun venues(city: String, lat: Double? = null, lng: Double? = null): List<com.sarqyt.model.Venue> {
+        val r = client.get(url(Api.Catalog.VENUES)) {
+            parameter("city", city)
+            if (lat != null && lng != null) {
+                parameter("lat", lat)
+                parameter("lng", lng)
+            }
+        }
+        return checked(r).body()
+    }
 
     suspend fun listings(
         city: String,
@@ -385,8 +445,14 @@ class SarqytApi(
         return checked(r).body()
     }
 
-    suspend fun cancelOrder(orderId: String): Order {
-        val r = client.patch(url(Api.Orders.ROOT + "/$orderId/cancel")) { auth() }
+    /**
+     * Отказ от оплаты: бокс сразу возвращается на витрину.
+     *
+     * Ответ — статус платежа, а не «ок»: оплата могла пройти раньше отмены,
+     * и тогда в ответе уже лежит заказ.
+     */
+    suspend fun cancelPayment(paymentId: String): PaymentStatusResponse {
+        val r = client.post(url(Api.Payments.cancel(paymentId))) { auth() }
         return checked(r).body()
     }
 
@@ -442,12 +508,30 @@ class SarqytApi(
         checked(client.post(url(Api.Reviews.report(reviewId))) { auth() })
     }
 
+    // ── Поддержка ────────────────────────────────────────────
+
+    /**
+     * Переписка с поддержкой. Пустой `ticketId` — человек ещё не писал:
+     * это не ошибка, а первое открытие экрана.
+     */
+    suspend fun supportThread(): SupportThreadResponse =
+        checked(client.get(url(Api.Support.ROOT)) { auth() }).body()
+
+    /** Ответ — вся переписка целиком: так экран не собирает её по кусочкам. */
+    suspend fun sendSupportMessage(text: String): SupportThreadResponse =
+        checked(client.post(url(Api.Support.ROOT)) { jsonBody(SendSupportMessageRequest(text)) }).body()
+
+    /** Чат открыт — гасим счётчик непрочитанных в профиле. */
+    suspend fun markSupportRead() {
+        checked(client.post(url(Api.Support.READ)) { auth() })
+    }
+
     // ── Транспорт ────────────────────────────────────────────
 
     private fun url(path: String) = baseUrl.trimEnd('/') + path
 
-    private fun HttpRequestBuilder.auth() {
-        tokenProvider()?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+    private fun HttpRequestBuilder.auth(sessionToken: String? = tokenProvider()) {
+        sessionToken?.let { header(HttpHeaders.Authorization, "Bearer $it") }
     }
 
     /**

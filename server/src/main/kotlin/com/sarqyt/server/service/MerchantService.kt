@@ -6,6 +6,7 @@ import com.sarqyt.api.MerchantOrderDto
 import com.sarqyt.api.MerchantPickupQrResponse
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
+import com.sarqyt.api.PayoutStatus
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
@@ -19,7 +20,9 @@ import com.sarqyt.server.db.KZ_ZONE
 import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
+import com.sarqyt.server.db.PartnerApplications
 import com.sarqyt.server.db.Payouts
+import com.sarqyt.server.db.Sessions
 import com.sarqyt.server.db.Users
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -27,6 +30,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.lessEq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.time.Instant
@@ -65,6 +69,73 @@ class MerchantService(private val config: Config) {
 
     fun merchant(id: String): MerchantDto? = transaction {
         Merchants.selectAll().where { Merchants.id eq id }.limit(1).map { it.toMerchantDto() }.firstOrNull()
+    }
+
+    /**
+     * Удаление кабинета самим владельцем, из приложения.
+     *
+     * App Store 5.1.1(v): раз в кабинет можно войти и из него попасть
+     * на анкету подключения, удалить его должно быть можно там же, а не
+     * письмом в поддержку.
+     *
+     * Строку заведения не удаляем: на неё ссылаются заказы покупателей,
+     * отзывы, договор и выплаты — договор и первичку по выплатам мы
+     * обязаны хранить, а деньги по уже закрытым заказам должны дойти до
+     * заведения вечерним переводом, поэтому реквизиты остаются. Стираем
+     * всё, чем в кабинет входят и по чему находят владельца: почту,
+     * телефон, код входа и QR у кассы; заведение уходит с витрины.
+     *
+     * Живые заказы — те, что оплачены и ещё могут быть выданы, — не дают
+     * удалить кабинет: иначе покупатель приходит с оплаченным кодом,
+     * а закрыть его заказ уже нечем.
+     */
+    fun closeAccount(merchantId: String) = transaction {
+        val now = Instant.now()
+        val pending = Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .selectAll().where {
+                (Listings.merchantId eq merchantId) and
+                    (Orders.status eq OrderStatus.ACTIVE) and
+                    (Listings.pickupTo greater now)
+            }
+            .count()
+        if (pending > 0) {
+            throw ApiException(
+                409,
+                ErrorCode.VALIDATION,
+                "Остались оплаченные заказы ($pending): выдайте их или отметьте неявку, затем удалите кабинет",
+            )
+        }
+
+        val owner = Merchants.selectAll()
+            .where { (Merchants.id eq merchantId) and (Merchants.active eq true) }
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Кабинет уже удалён")
+        val email = owner[Merchants.ownerEmail]
+
+        Merchants.update({ Merchants.id eq merchantId }) {
+            it[active] = false
+            it[ownerEmail] = null
+            it[ownerPhone] = null
+            it[loginCodeHash] = null
+            it[loginCode] = null
+            it[pickupQrToken] = null
+            it[sessionsRevokedAt] = now
+        }
+        Listings.update({ (Listings.merchantId eq merchantId) and (Listings.active eq true) }) {
+            it[active] = false
+        }
+        // Анкета подключения — те же контакты владельца, записанные раньше.
+        if (!email.isNullOrBlank()) {
+            PartnerApplications.update({ PartnerApplications.email eq email }) {
+                it[contactName] = ""
+                it[PartnerApplications.email] = ""
+                it[phone] = ""
+            }
+        }
+        // В строках сессий названия устройств: после удаления им незачем оставаться.
+        Sessions.deleteWhere { (Sessions.subjectType eq "merchant") and (Sessions.subjectId eq merchantId) }
     }
 
     /**
@@ -121,6 +192,9 @@ class MerchantService(private val config: Config) {
      * Разница только в описании — цена, окно и остаток считаются одинаково,
      * и заказ по позиции ничем не отличается от заказа по боксу.
      */
+    /** Бокс опубликован: сюда подключается рассылка пушей (см. PushService). */
+    var onListingPublished: (Long) -> Unit = {}
+
     fun createListing(
         merchantId: String,
         description: String,
@@ -185,12 +259,22 @@ class MerchantService(private val config: Config) {
             it[createdAt] = Instant.now()
         }
 
-        Listings
+        val published = Listings
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
             .selectAll().where { Listings.id eq id }
             .limit(1)
             .map { it.toListing() }
             .first()
+        queueTelegramAlert(config, "listing:${id.value}", buildString {
+            appendLine("📦 Заведение опубликовало ${if (kind == ListingKind.ITEM) "позицию" else "бокс"}")
+            appendLine("Заведение: ${published.name}")
+            appendLine("Адрес: ${published.address}")
+            if (kind == ListingKind.ITEM) appendLine("Название: $cleanTitle")
+            appendLine("Количество: $bags")
+            appendLine("Цена заведения: $price ₸")
+            append("Выдача: $date, $from–$to")
+        })
+        published
     }
 
     /**
@@ -529,7 +613,7 @@ class MerchantService(private val config: Config) {
         val fees = closed.sumOf { it.second }
 
         val history = Payouts.selectAll()
-            .where { Payouts.merchantId eq merchantId }
+            .where { (Payouts.merchantId eq merchantId) and (Payouts.status neq PayoutStatus.RETURNED.name) }
             .orderBy(Payouts.paidAt to SortOrder.DESC)
             .limit(PAYOUT_HISTORY)
             .map { row ->
@@ -544,6 +628,8 @@ class MerchantService(private val config: Config) {
                     destination = row[Payouts.destination],
                     destinationName = row[Payouts.destinationName],
                     note = row[Payouts.note],
+                    status = row.payoutStatus(),
+                    batchId = row[Payouts.batchId],
                 )
             }
 
@@ -555,8 +641,11 @@ class MerchantService(private val config: Config) {
             // «Перечислено» берётся из самих переводов, а не из заказов
             // с отметкой: перевод — это то, что ушло из Kaspi, и сходиться
             // заведение будет с ним, а не с нашим пересчётом его заказов.
+            // Вернувшийся из банка перевод в «перечислено» не входит:
+            // денег заведение не получило, а его заказы уже вернулись
+            // в очередь и уедут следующим реестром.
             paid = Payouts.selectAll()
-                .where { Payouts.merchantId eq merchantId }
+                .where { (Payouts.merchantId eq merchantId) and (Payouts.status neq PayoutStatus.RETURNED.name) }
                 .sumOf { it[Payouts.amount] },
             pending = closed.filter { it.third == null }.sumOf { it.first - it.second },
             payouts = history,
@@ -599,8 +688,17 @@ private fun ResultRow.toMerchantOrder(): MerchantOrderDto {
         status = this[Orders.status],
         window = "${HHMM.format(this[Listings.pickupFrom])}–${HHMM.format(this[Listings.pickupTo])}",
         createdAt = ISO.format(this[Orders.createdAt]),
+        serviceFee = this[Orders.serviceFee],
     )
 }
 
 /** Сколько переводов показывать в кабинете: месяц ежевечерних. */
 private const val PAYOUT_HISTORY = 30
+
+/**
+ * Состояние перевода из строки базы: как и в панели, незнакомое значение
+ * читается как «сошёлся с выпиской» — кабинет заведения должен показывать
+ * историю, а не ошибку.
+ */
+private fun ResultRow.payoutStatus(): PayoutStatus =
+    runCatching { PayoutStatus.valueOf(this[Payouts.status]) }.getOrDefault(PayoutStatus.SETTLED)

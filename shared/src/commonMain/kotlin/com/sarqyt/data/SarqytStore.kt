@@ -71,6 +71,24 @@ data class PersistedState(
      * известна.
      */
     val installReferrerChecked: Boolean = false,
+    /**
+     * Версия, про которую человек уже сказал «позже».
+     *
+     * Без неё предложение обновиться приходило бы на каждый запуск, а это
+     * ровно тот экран, который люди перестают читать через два раза.
+     * Хранится номер, а не флаг: следующая версия спросит заново.
+     */
+    val dismissedUpdateVersion: String = "",
+    /**
+     * Заведения, о новых боксах которых просили сообщить, — ключи `Listing.venueKey`.
+     *
+     * Отдельно от избранного: избранное — это фильтр витрины («покажи
+     * только их»), а это подписка на уведомление. Человек, который следит
+     * за одной пекарней, не обязан ради этого прятать всю остальную еду.
+     */
+    val venueAlerts: Set<String> = emptySet(),
+    val seenListings: Map<String, Set<Int>> = emptyMap(),
+    val newBoxNotifications: List<com.sarqyt.model.Listing> = emptyList(),
 )
 
 /**
@@ -84,6 +102,17 @@ class SarqytStore(filePath: String) {
         PreferenceDataStoreFactory.createWithPath(produceFile = { filePath.toPath() })
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Токен, который уже лежит в Keychain/Keystore.
+     *
+     * Состояние сохраняется после каждого фонового обновления заказов, раз
+     * в несколько секунд, а токен при этом почти никогда не меняется. Запись
+     * в Keychain на iOS — это удаление и добавление через системный сервис,
+     * заметная пауза; без этой проверки приложение подтормаживало на ровном
+     * месте. `null` — ещё не знаем, что там лежит.
+     */
+    private var storedToken: String? = null
+
     suspend fun load(): PersistedState {
         val p = store.data.first()
         // Миграция: токен, сохранённый прошлой версией открытым текстом,
@@ -95,7 +124,7 @@ class SarqytStore(filePath: String) {
         return PersistedState(
             signedIn = p[KEY_SIGNED_IN] ?: false,
             onboardingDone = p[KEY_ONBOARDING_DONE] ?: false,
-            token = SecureTokenStore.load() ?: "",
+            token = (SecureTokenStore.load() ?: "").also { storedToken = it },
             user = p[KEY_USER]?.let { decode(it, UserProfile()) } ?: UserProfile(),
             cityId = p[KEY_CITY] ?: City.DEFAULT.id,
             themeMode = p[KEY_THEME] ?: "SYSTEM",
@@ -111,12 +140,19 @@ class SarqytStore(filePath: String) {
             pendingReferral = p[KEY_REFERRAL] ?: "",
             pendingReferralSource = p[KEY_REFERRAL_SOURCE] ?: "",
             installReferrerChecked = p[KEY_REFERRER_CHECKED] ?: false,
+            dismissedUpdateVersion = p[KEY_DISMISSED_UPDATE] ?: "",
+            venueAlerts = p[KEY_VENUE_ALERTS] ?: emptySet(),
+            seenListings = p[KEY_SEEN_LISTINGS]?.let { decode(it, emptyMap()) } ?: emptyMap(),
+            newBoxNotifications = p[KEY_NEW_BOXES]?.let { decode(it, emptyList()) } ?: emptyList(),
         )
     }
 
     suspend fun save(state: PersistedState) {
         // Токен — не в настройки: Keychain на iOS, Keystore на Android.
-        SecureTokenStore.save(state.token)
+        if (state.token != storedToken) {
+            SecureTokenStore.save(state.token)
+            storedToken = state.token
+        }
         store.edit { p ->
             p[KEY_SIGNED_IN] = state.signedIn
             p[KEY_ONBOARDING_DONE] = state.onboardingDone
@@ -135,12 +171,17 @@ class SarqytStore(filePath: String) {
             p[KEY_REFERRAL] = state.pendingReferral
             p[KEY_REFERRAL_SOURCE] = state.pendingReferralSource
             p[KEY_REFERRER_CHECKED] = state.installReferrerChecked
+            p[KEY_DISMISSED_UPDATE] = state.dismissedUpdateVersion
+            p[KEY_VENUE_ALERTS] = state.venueAlerts
+            p[KEY_SEEN_LISTINGS] = json.encodeToString(state.seenListings)
+            p[KEY_NEW_BOXES] = json.encodeToString(state.newBoxNotifications)
         }
     }
 
     /** Выход: чистим всё, чтобы на общем устройстве не осталось чужих заказов. */
     suspend fun clear() {
         SecureTokenStore.clear()
+        storedToken = ""
         store.edit { it.clear() }
     }
 
@@ -168,5 +209,9 @@ class SarqytStore(filePath: String) {
         val KEY_REFERRAL = stringPreferencesKey("pending_referral")
         val KEY_REFERRAL_SOURCE = stringPreferencesKey("pending_referral_source")
         val KEY_REFERRER_CHECKED = booleanPreferencesKey("install_referrer_checked")
+        val KEY_DISMISSED_UPDATE = stringPreferencesKey("dismissed_update_version")
+        val KEY_SEEN_LISTINGS = stringPreferencesKey("seen_listings")
+        val KEY_NEW_BOXES = stringPreferencesKey("new_box_notifications")
+        val KEY_VENUE_ALERTS = stringSetPreferencesKey("venue_alerts")
     }
 }

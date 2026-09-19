@@ -2,6 +2,8 @@ package com.sarqyt.web.net
 
 import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
+import com.sarqyt.api.CreateMerchantRequest
+import com.sarqyt.api.CreateMerchantResponse
 import com.sarqyt.api.AdminPaths
 import com.sarqyt.api.PendingPaymentsResponse
 import com.sarqyt.api.AdminLoginRequest
@@ -29,6 +31,9 @@ import com.sarqyt.model.Review
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.GeocodeRequest
+import com.sarqyt.api.AdminComingSoonResponse
+import com.sarqyt.api.AdminComingSoonItem
+import com.sarqyt.api.ComingSoonUpsertRequest
 import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.CitiesResponse
@@ -43,9 +48,6 @@ import com.sarqyt.api.ListingsResponse
 import com.sarqyt.api.MerchantActiveRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.AdminUsersResponse
-import com.sarqyt.api.NewsItemDto
-import com.sarqyt.api.NewsResponse
-import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.ContractDto
@@ -54,7 +56,11 @@ import com.sarqyt.api.MobileSignStatusResponse
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.SignContractRequest
 import com.sarqyt.api.PayMerchantRequest
+import com.sarqyt.api.PayoutBatchRequest
+import com.sarqyt.api.PayoutBatchResponse
 import com.sarqyt.api.PayoutDto
+import com.sarqyt.api.PayoutStatus
+import com.sarqyt.api.PayoutStatusRequest
 import com.sarqyt.api.MerchantAuthResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantLoginRequest
@@ -78,7 +84,12 @@ import com.sarqyt.api.ReferralActiveRequest
 import com.sarqyt.api.ReferralDto
 import com.sarqyt.api.ReferralsResponse
 import com.sarqyt.api.RevokeRequest
+import com.sarqyt.api.AdminSupportTicketsResponse
 import com.sarqyt.api.SecuritySnapshot
+import com.sarqyt.api.SupportReplyRequest
+import com.sarqyt.api.SupportStatusRequest
+import com.sarqyt.api.SupportThreadResponse
+import com.sarqyt.api.SupportTicketStatus
 import com.sarqyt.model.Category
 import com.sarqyt.model.Listing
 import com.sarqyt.model.OrderStatus
@@ -502,15 +513,37 @@ class WebApi(
     suspend fun adminOverview(): AdminOverview =
         checked(client.get(url(admin.overview)) { auth() }).body()
 
-    suspend fun adminNews(): NewsResponse = checked(client.get(url(admin.news)) { auth() }).body()
-    suspend fun adminSaveNews(request: NewsUpsertRequest): NewsItemDto = checked(client.post(url(admin.news)) { jsonBody(request); auth() }).body()
-    suspend fun adminDeleteNews(id: String) { checked(client.delete(url("${admin.news}/$id")) { auth() }) }
+
+    suspend fun adminComingSoon(): AdminComingSoonResponse =
+        checked(client.get(url(admin.comingSoon)) { auth() }).body()
+
+    suspend fun adminSaveComingSoon(request: ComingSoonUpsertRequest): AdminComingSoonItem =
+        checked(client.post(url(admin.comingSoon)) { jsonBody(request); auth() }).body()
+
+    suspend fun adminDeleteComingSoon(id: String) {
+        checked(client.delete(url(admin.comingSoonItem(id))) { auth() })
+    }
 
     suspend fun adminReviews(): AdminReviewsResponse =
         checked(client.get(url(admin.reviews)) { auth() }).body()
 
     suspend fun adminSetReviewHidden(id: String, hidden: Boolean): Review =
         checked(client.patch(url(admin.reviewVisibility(id))) { jsonBody(ReviewVisibilityRequest(hidden)) }).body()
+
+    // ── Поддержка ────────────────────────────────────────────
+
+    suspend fun adminSupportQueue(): AdminSupportTicketsResponse =
+        checked(client.get(url(admin.support)) { auth() }).body()
+
+    /** Открытая переписка сразу помечается прочитанной — это делает сервер. */
+    suspend fun adminSupportTicket(id: String): SupportThreadResponse =
+        checked(client.get(url(admin.supportTicket(id))) { auth() }).body()
+
+    suspend fun adminSupportReply(id: String, text: String): SupportThreadResponse =
+        checked(client.post(url(admin.supportReply(id))) { jsonBody(SupportReplyRequest(text)) }).body()
+
+    suspend fun adminSupportStatus(id: String, status: SupportTicketStatus): SupportThreadResponse =
+        checked(client.patch(url(admin.supportStatus(id))) { jsonBody(SupportStatusRequest(status)) }).body()
 
     suspend fun adminSecurity(): SecuritySnapshot =
         checked(client.get(url(admin.security)) { auth() }).body()
@@ -568,6 +601,26 @@ class WebApi(
     suspend fun adminPayMerchant(merchantId: String, note: String): PayoutDto =
         checked(client.post(url(admin.payMerchant(merchantId))) { jsonBody(PayMerchantRequest(note)) }).body()
 
+    /**
+     * Собрать переводы всем, кому должны, одним реестром. Денег ещё
+     * никто не отправлял: сервер считает суммы и закрепляет за ними
+     * заказы, а в банк уезжает файл из [adminPayoutRegistry].
+     */
+    suspend fun adminPayBatch(note: String): PayoutBatchResponse =
+        checked(client.post(url(admin.payoutBatch)) { jsonBody(PayoutBatchRequest(note)) }).body()
+
+    /**
+     * Файл реестра. Скачивается запросом с токеном, а не ссылкой:
+     * реквизиты всех заведений за одним GET — не то, что стоит отдавать
+     * по адресу, который остаётся в истории браузера.
+     */
+    suspend fun adminPayoutRegistry(batchId: String): ByteArray =
+        checked(client.get(url(admin.payoutRegistry(batchId))) { auth() }).body()
+
+    /** Перевод переехал: отдан банку, сошёлся с выпиской или вернулся. */
+    suspend fun adminSetPayoutStatus(payoutId: String, status: PayoutStatus, note: String): PayoutDto =
+        checked(client.patch(url(admin.payoutStatus(payoutId))) { jsonBody(PayoutStatusRequest(status, note)) }).body()
+
     /** Номер Kaspi, на который уходит доля заведения. */
     /** Собрать договор заведению: обычно он появляется сам, это ручной случай. */
     suspend fun adminPrepareContract(id: String) {
@@ -623,6 +676,10 @@ class WebApi(
         request: ApproveApplicationRequest,
     ): ApproveApplicationResponse =
         checked(client.post(url(admin.approveApplication(id))) { jsonBody(request) }).body()
+
+    /** Заведение, заведённое руками: договорились раньше формы на сайте. */
+    suspend fun adminCreateMerchant(request: CreateMerchantRequest): CreateMerchantResponse =
+        checked(client.post(url(admin.merchants)) { jsonBody(request) }).body()
 
     /** Адрес заявки → точка на карте. Координаты руками больше не ищут. */
     suspend fun adminGeocode(city: String, address: String): GeocodeResponse =

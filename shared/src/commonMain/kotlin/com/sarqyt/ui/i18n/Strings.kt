@@ -5,6 +5,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
+import com.sarqyt.model.Listing
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.viewmodel.ThemeMode
 
@@ -96,6 +97,23 @@ fun Category.title(lang: Lang): String = when (this) {
     Category.MARKET -> t(lang, "Sarqyt App Market", "Sarqyt App Market", "Sarqyt App Market")
 }
 
+/**
+ * Название бокса для списков — то, за чем человек идёт.
+ *
+ * У конкретной позиции это её название; у сюрприз-бокса своего названия
+ * не существует, и вместо него стоит слово «Сюрприз-бокс» на языке
+ * интерфейса. Раньше в этом месте подставлялось название заведения
+ * (`Listing.headline`), и витрина отвечала на «кто продаёт» вместо
+ * «что продают» — при том, что заведение и так написано строкой ниже.
+ *
+ * Не в модели (`core`), а здесь: подстановка зависит от языка интерфейса,
+ * а он живёт в приложении, не в контракте с сервером.
+ */
+@Composable
+@ReadOnlyComposable
+fun Listing.boxTitle(): String =
+    title.ifBlank { t("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box") }
+
 @Composable
 @ReadOnlyComposable
 fun OrderStatus.title(): String = when (this) {
@@ -120,4 +138,29 @@ fun ThemeMode.title(): String = when (this) {
     ThemeMode.LIGHT -> t("Светлая", "Ашық", "Light")
     ThemeMode.DARK -> t("Тёмная", "Қараңғы", "Dark")
     ThemeMode.SYSTEM -> t("Системная", "Жүйелік", "System")
+}
+
+/** API pickup windows use Russian day labels; keep times intact in every locale. */
+@Composable
+@ReadOnlyComposable
+fun Listing.pickupLabel(): String = localizedPickup(pickupTime, LocalLang.current)
+
+internal fun localizedPickup(value: String, lang: Lang): String {
+    val labels = listOf(
+        Triple("Сегодня", "Бүгін", "Today"),
+        Triple("Завтра", "Ертең", "Tomorrow"),
+        Triple("Послезавтра", "Бүрсігүні", "Day after tomorrow"),
+    )
+    val label = labels.firstOrNull { value.startsWith(it.first, ignoreCase = true) } ?: return value
+    return t(lang, label.first, label.second, label.third) + value.drop(label.first.length)
+}
+
+@Composable
+@ReadOnlyComposable
+fun com.sarqyt.model.City.title(): String = when (id) {
+    "almaty" -> t("Алматы", "Алматы", "Almaty")
+    "astana" -> t("Астана", "Астана", "Astana")
+    "shymkent" -> t("Шымкент", "Шымкент", "Shymkent")
+    "karaganda" -> t("Караганда", "Қарағанды", "Karaganda")
+    else -> name
 }

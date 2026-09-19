@@ -266,6 +266,7 @@ class OrderService(
             it[Payments.userId] = userId
             it[Payments.listingId] = listingId
             it[Payments.amount] = amount
+            it[Payments.serviceFee] = amount - row[Listings.price]
             it[currency] = KZT
             it[Payments.provider] = providerId
             it[Payments.idempotencyKey] = idempotencyKey?.takeIf(String::isNotBlank)
@@ -353,6 +354,32 @@ class OrderService(
         paidAmount: Int? = null,
         /** Валюта из уведомления провайдера. null — провайдер её не прислал. */
         paidCurrency: String? = null,
+    ): Order = try {
+        confirmPaymentTx(paymentId, kaspiId, paidAmount, paidCurrency)
+    } catch (late: LatePaymentException) {
+        // Тревога — отдельной транзакцией: основная откатывается вместе
+        // с исключением и забрала бы запись о тревоге с собой. Повторный
+        // вебхук по тому же платежу упрётся в уникальный индекс — это
+        // и нужно, одного сообщения достаточно.
+        runCatching {
+            transaction {
+                queueTelegramAlert(config, "late-paid:${late.paymentId}", buildString {
+                    appendLine("⚠️ Оплата после отмены резерва — нужен возврат")
+                    appendLine("Платёж: ${late.paymentId}")
+                    appendLine("Сумма: ${late.amount} ₸")
+                    late.providerRef?.let { appendLine("Номер у провайдера: $it") }
+                    append("Заказ не создан: бокс уже вернулся на витрину.")
+                })
+            }
+        }.onFailure { e -> log.warn("Не удалось поставить тревогу о поздней оплате {}: {}", late.paymentId, e.message) }
+        throw ApiException(409, ErrorCode.PAYMENT_FAILED, "Платёж уже закрыт")
+    }
+
+    private fun confirmPaymentTx(
+        paymentId: String,
+        kaspiId: String?,
+        paidAmount: Int?,
+        paidCurrency: String?,
     ): Order = transaction {
         val payment = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).firstOrNull()
             ?: run {
@@ -426,7 +453,15 @@ class OrderService(
         if (payment[Payments.status] == PaymentStatus.REFUNDED ||
             payment[Payments.status] == PaymentStatus.FAILED
         ) {
-            throw ApiException(409, ErrorCode.PAYMENT_FAILED, "Платёж уже закрыт")
+            // Деньги пришли по платежу, резерв которого уже сняли: человек
+            // отменил оплату или вышел срок, а QR в Kaspi ещё жил. Заказа
+            // не будет, но и молчать нельзя — деньги надо вернуть руками.
+            audit.record(PaymentEvent.WEBHOOK_REJECTED, paymentId, "оплата пришла после снятия резерва")
+            throw LatePaymentException(
+                paymentId = paymentId,
+                amount = payment[Payments.amount],
+                providerRef = kaspiId,
+            )
         }
 
         val listingId = payment[Payments.listingId]
@@ -452,7 +487,8 @@ class OrderService(
             // Записываем посчитанную цену за сервис, а не постоянную часть
             // из карточки заведения: в выплатах и в отчётах должно стоять
             // то, что человек заплатил на самом деле.
-            it[Orders.serviceFee] = serviceFeeFor(row[Listings.price], row[Merchants.serviceFee])
+            it[Orders.serviceFee] = payment[Payments.serviceFee]
+                ?: (payment[Payments.amount] - row[Listings.price]).coerceAtLeast(0)
             // Экономия считается от того, что человек заплатил на самом
             // деле — вместе со сбором, а не от одной цены бокса.
             it[savedMoney] = (listing.oldPrice - payment[Payments.amount]).coerceAtLeast(0)
@@ -476,10 +512,22 @@ class OrderService(
             Orders.deleteWhere { Orders.id eq orderId }
             val winner = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).first()
             return@transaction winner[Payments.orderId]?.let { order(it) }
-                ?: throw ApiException(409, ErrorCode.PAYMENT_FAILED, "Платёж уже закрыт")
+                // Победила отмена: деньги пришли, а резерв сняли мгновением
+                // раньше. Тот же случай, что поздняя оплата выше.
+                ?: throw LatePaymentException(paymentId, payment[Payments.amount], kaspiId)
         }
 
         audit.record(PaymentEvent.SUCCEEDED, paymentId, "заказ $orderId, сумма ${payment[Payments.amount]}")
+        queueTelegramAlert(config, "paid:$orderId", buildString {
+            appendLine("✅ Заказ оплачен")
+            appendLine("Заведение: ${listing.name}")
+            appendLine("Заказ: $orderId")
+            appendLine("Оплачено: ${payment[Payments.amount]} ₸")
+            // Номер операции Kaspi — по нему оплата находится в Kaspi Pay:
+            // имени и телефона плательщика шлюз не отдаёт.
+            kaspiId?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }?.let { appendLine("Операция Kaspi: $it") }
+            append("Выдача: ${listing.pickupTime}")
+        })
         order(orderId)!!
     }
 
@@ -508,7 +556,7 @@ class OrderService(
                 .map { StalePayment(it[Payments.id], it[Payments.listingId], it[Payments.providerPaymentId]) }
         }
 
-        return stale.count { (paymentId, listingId, providerRef) ->
+        val released = stale.count { (paymentId, listingId, providerRef) ->
             // Прежде чем отобрать бокс — спросить провайдера, не заплатил ли
             // человек на самом деле.
             //
@@ -536,6 +584,44 @@ class OrderService(
                 }
                 if (updated > 0) releaseBag(listingId)
                 updated > 0
+            }
+        }
+        return released + releaseAbandonedQr(now, legacyDeadline)
+    }
+
+    /**
+     * Возврат боксов по живым QR, от которых уже отказались.
+     *
+     * Срок QR назначает Kaspi, и он бывает долгим. Человек нажал «Оплатить»,
+     * передумал, отменил в Kaspi — а бокс до конца срока пропадал с витрины
+     * для всех, включая его самого. Статус у провайдера финальный раньше
+     * срока, поэтому спрашиваем его, не дожидаясь таймера. Заодно ловим
+     * оплату с потерянным вебхуком.
+     *
+     * @return сколько боксов вернули
+     */
+    private fun releaseAbandonedQr(now: Instant, legacyDeadline: Instant): Int {
+        val live = transaction {
+            Payments.selectAll()
+                .where {
+                    (Payments.status eq PaymentStatus.PENDING) and
+                        Payments.providerPaymentId.isNotNull() and
+                        (
+                            (Payments.expiresAt.isNotNull() and (Payments.expiresAt greaterEq now)) or
+                                (Payments.expiresAt.isNull() and (Payments.createdAt greaterEq legacyDeadline))
+                            )
+                }
+                .map { it[Payments.id] to it[Payments.providerPaymentId]!! }
+        }
+        return live.count { (paymentId, providerRef) ->
+            when (provider.paymentStatus(providerRef)) {
+                ProviderPaymentStatus.PAID -> {
+                    runCatching { confirmPayment(paymentId, kaspiId = providerRef) }
+                        .onFailure { e -> log.warn("Не удалось закрыть платёж {} по опросу: {}", paymentId, e.message) }
+                    false
+                }
+                ProviderPaymentStatus.LOST -> failPayment(paymentId)
+                ProviderPaymentStatus.PENDING, null -> false
             }
         }
     }
@@ -568,9 +654,10 @@ class OrderService(
     }
 
     /** Платёж не прошёл — возвращаем зарезервированный бокс на витрину. */
-    fun failPayment(paymentId: String) = transaction {
+    /** @return true, если этот вызов закрыл платёж и вернул бокс */
+    fun failPayment(paymentId: String): Boolean = transaction {
         val payment = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).firstOrNull()
-            ?: return@transaction
+            ?: return@transaction false
 
         // Статус — в условии UPDATE, а не только в проверке выше: вебхук
         // и фоновая уборка приходят по одному платежу одновременно, и
@@ -580,10 +667,11 @@ class OrderService(
         }) {
             it[status] = PaymentStatus.FAILED
         }
-        if (closed == 0) return@transaction
+        if (closed == 0) return@transaction false
 
         releaseBag(payment[Payments.listingId])
         audit.record(PaymentEvent.FAILED, paymentId, "провайдер сообщил об отказе")
+        true
     }
 
     /**
@@ -600,7 +688,27 @@ class OrderService(
      *
      * @return true, если резерв действительно сняли этим вызовом
      */
-    fun cancelPayment(userId: String, paymentId: String): Boolean = transaction {
+    fun cancelPayment(userId: String, paymentId: String): Boolean {
+        // Сначала спросить провайдера. Человек мог заплатить в Kaspi и
+        // вернуться нажать «Отменить», пока вебхук ещё в пути: снятый
+        // в этот момент резерв означал бы списанные деньги без заказа.
+        val providerRef = transaction {
+            val row = Payments.selectAll()
+                .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
+                .limit(1)
+                .firstOrNull()
+                ?: throw ApiException(404, ErrorCode.PAYMENT_FAILED, "Платёж не найден")
+            row[Payments.providerPaymentId].takeIf { row[Payments.status] == PaymentStatus.PENDING }
+        }
+        if (providerRef != null && provider.paymentStatus(providerRef) == ProviderPaymentStatus.PAID) {
+            runCatching { confirmPayment(paymentId, kaspiId = providerRef) }
+                .onFailure { e -> log.warn("Не удалось закрыть оплаченный платёж {} при отмене: {}", paymentId, e.message) }
+            return false
+        }
+        return cancelPaymentTx(userId, paymentId)
+    }
+
+    private fun cancelPaymentTx(userId: String, paymentId: String): Boolean = transaction {
         val payment = Payments.selectAll()
             .where { (Payments.id eq paymentId) and (Payments.userId eq userId) }
             .limit(1)
@@ -849,6 +957,19 @@ class OrderService(
     }
 
 }
+
+/**
+ * Оплата пришла по уже закрытому платежу.
+ *
+ * Внутреннее исключение [OrderService.confirmPayment]: наружу уходит
+ * обычный 409, а это нужно, чтобы тревога о возврате денег пережила
+ * откат транзакции подтверждения.
+ */
+private class LatePaymentException(
+    val paymentId: String,
+    val amount: Int,
+    val providerRef: String?,
+) : RuntimeException("оплата после снятия резерва")
 
 internal fun ResultRow.toOrder(): Order = Order(
     id = this[Orders.id],

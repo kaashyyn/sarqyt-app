@@ -1,0 +1,33 @@
+name: SarqytAudit
+options:
+  bundleIdPrefix: com.sarqyt.audit
+  deploymentTarget:
+    iOS: '15.0'
+settings:
+  CODE_SIGNING_ALLOWED: NO
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: '5.0'
+targets:
+  AuditHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      TARGETED_DEVICE_FAMILY: '1,2'
+  AuditTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: AuditHost
+    settings:
+      TEST_TARGET_NAME: AuditHost
+      TARGETED_DEVICE_FAMILY: '1,2'
+schemes:
+  Audit:
+    build:
+      targets:
+        AuditHost: all
+        AuditTests: [test]
+    test:
+      targets: [AuditTests]

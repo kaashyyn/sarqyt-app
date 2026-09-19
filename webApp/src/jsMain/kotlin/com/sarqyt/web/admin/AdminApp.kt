@@ -18,6 +18,8 @@ import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.partner.PS
 import kotlinx.browser.document
 import kotlinx.browser.localStorage
+import kotlinx.browser.window
+import kotlinx.browser.sessionStorage
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.web.attributes.InputType
 import org.jetbrains.compose.web.dom.A
@@ -44,9 +46,10 @@ private enum class Tab {
     MERCHANTS,
     APPLICATIONS,
     REVIEWS,
+    SUPPORT,
     REFERRALS,
     SECURITY,
-    NEWS,
+    COMING_SOON,
 }
 
 /**
@@ -66,9 +69,25 @@ private fun Tab.title(): String = when (this) {
     Tab.MERCHANTS -> t("Заведения", "Мекемелер", "Venues")
     Tab.APPLICATIONS -> t("Заявки", "Өтінімдер", "Applications")
     Tab.REVIEWS -> t("Отзывы", "Пікірлер", "Reviews")
+    Tab.SUPPORT -> t("Поддержка", "Қолдау", "Support")
     Tab.REFERRALS -> t("Блогеры", "Блогерлер", "Creators")
     Tab.SECURITY -> t("Безопасность", "Қауіпсіздік", "Security")
-    Tab.NEWS -> t("Новости", "Жаңалықтар", "News")
+    Tab.COMING_SOON -> t("Скоро", "Жақында", "Coming soon")
+}
+
+private fun Tab.icon(): String = when (this) {
+    Tab.OVERVIEW -> Ic.trend(19)
+    Tab.PAYMENTS -> Ic.wallet(19)
+    Tab.PAYOUTS -> Ic.arrowRight(19)
+    Tab.ORDERS -> Ic.bag(19)
+    Tab.USERS -> Ic.users(19)
+    Tab.MERCHANTS -> Ic.store(19)
+    Tab.APPLICATIONS -> Ic.check(19)
+    Tab.REVIEWS -> Ic.starOutline(19)
+    Tab.SUPPORT -> Ic.phone(19)
+    Tab.REFERRALS -> Ic.person(19)
+    Tab.SECURITY -> Ic.shield(19)
+    Tab.COMING_SOON -> Ic.clock(19)
 }
 
 /**
@@ -88,7 +107,10 @@ private fun Tab.title(): String = when (this) {
 fun AdminApp(slug: String) {
     val scope = rememberCoroutineScope()
     val store = remember(slug) { AdminStore(WebApi(adminSlug = slug), scope) }
-    var tab by remember { mutableStateOf(Tab.OVERVIEW) }
+    var tab by remember {
+        mutableStateOf(Tab.entries.firstOrNull { it.name == sessionStorage["sq.admin.section"] } ?: Tab.OVERVIEW)
+    }
+    var menuOpen by remember { mutableStateOf(false) }
     var theme by remember { mutableStateOf(localStorage["sq.theme"] ?: "dark") }
 
     LaunchedEffect(theme) {
@@ -113,6 +135,7 @@ fun AdminApp(slug: String) {
     // Заказы и заведения тянем при первом заходе на вкладку.
     LaunchedEffect(tab, store.authorized) {
         if (!store.authorized) return@LaunchedEffect
+        sessionStorage["sq.admin.section"] = tab.name
         when (tab) {
             Tab.PAYMENTS -> store.loadPayments()
             Tab.PAYOUTS -> store.loadPayouts()
@@ -120,8 +143,9 @@ fun AdminApp(slug: String) {
             Tab.USERS -> store.loadUsers()
             Tab.MERCHANTS -> store.loadMerchants()
             Tab.APPLICATIONS -> store.loadApplications()
-            Tab.NEWS -> store.loadNews()
+            Tab.COMING_SOON -> store.loadComingSoon()
             Tab.REVIEWS -> store.loadReviews()
+            Tab.SUPPORT -> store.loadSupport()
             Tab.REFERRALS -> store.loadReferrals()
             else -> Unit
         }
@@ -130,7 +154,7 @@ fun AdminApp(slug: String) {
     Div({ classes(PS.page) }) {
 
         org.jetbrains.compose.web.dom.Header({ classes(PS.bar) }) {
-            Div({ classes(PS.barIn) }) {
+            Div({ classes(PS.barIn, AS.headerInner) }) {
                 A(WebConfig.BASE_PATH, {
                     attr(
                         "aria-label",
@@ -176,7 +200,60 @@ fun AdminApp(slug: String) {
             }
         }
 
-        Main({ classes(PS.shell) }) {
+        Div({ classes(if (store.authorized) AS.layout else PS.shell) }) {
+            if (store.authorized) {
+                Button({
+                    classes(AS.menuToggle)
+                    attr("aria-expanded", menuOpen.toString())
+                    attr("aria-controls", "admin-sections")
+                    onClick { menuOpen = !menuOpen }
+                }) {
+                    Text(t("Разделы", "Бөлімдер", "Sections") + " · " + tab.title())
+                    Icon(if (menuOpen) Ic.close() else Ic.chevronDown())
+                }
+            org.jetbrains.compose.web.dom.Nav({
+                id("admin-sections")
+                classes(AS.sidebar)
+                if (menuOpen) classes(AS.sidebarOpen)
+                attr("aria-label", t("Разделы панели", "Панель бөлімдері", "Admin sections"))
+            }) {
+                Div({ classes(AS.navHeading) }) { Text(t("Рабочее пространство", "Жұмыс кеңістігі", "Workspace")) }
+                Tab.entries.forEach { entry ->
+                    Button({
+                        if (entry == tab) classes(AS.navItem, AS.navItemActive) else classes(AS.navItem)
+                        if (entry == tab) attr("aria-current", "page")
+                        onClick {
+                            tab = entry
+                            menuOpen = false
+                            window.scrollTo(0.0, 0.0)
+                        }
+                    }) {
+                        Span({ classes(AS.navIcon); attr("aria-hidden", "true") }) { Icon(entry.icon()) }
+                        Span({ classes(AS.navLabel) }) { Text(entry.title()) }
+                        // Счётчик тревог виден с любой вкладки: ради него
+                        // панель и открывают.
+                        if (entry == Tab.OVERVIEW) {
+                            val serious = store.overview?.alerts?.count { it.level != "info" } ?: 0
+                            if (serious > 0) Span({ classes(AS.navBadge) }) { Text(serious.toString()) }
+                        }
+                        // Сколько человек ждёт счёта — видно с любой вкладки:
+                        // у каждого из них бокс снимется с витрины, если
+                        // очередь не разобрать вовремя.
+                        if (entry == Tab.PAYMENTS && store.payments.isNotEmpty()) {
+                            Span({ classes(AS.navBadge) }) { Text(store.payments.size.toString()) }
+                        }
+                        // Сколько человек ждёт ответа поддержки — по той же
+                        // причине, что и очередь оплат: каждый из них сидит
+                        // в открытом чате и смотрит на тишину.
+                        if (entry == Tab.SUPPORT && store.supportAwaiting > 0) {
+                            Span({ classes(AS.navBadge) }) { Text(store.supportAwaiting.toString()) }
+                        }
+                    }
+                }
+            }
+
+            }
+        Main({ classes(AS.content) }) {
             if (!store.authorized) {
                 LoginScreen(store)
                 return@Main
@@ -213,28 +290,6 @@ fun AdminApp(slug: String) {
                 }
             }
 
-            Div({ classes(PS.nav) }) {
-                Tab.entries.forEach { entry ->
-                    Button({
-                        if (entry == tab) classes(PS.navBtn, PS.navBtnOn) else classes(PS.navBtn)
-                        onClick { tab = entry }
-                    }) {
-                        Text(entry.title())
-                        // Счётчик тревог виден с любой вкладки: ради него
-                        // панель и открывают.
-                        if (entry == Tab.OVERVIEW) {
-                            val serious = store.overview?.alerts?.count { it.level != "info" } ?: 0
-                            if (serious > 0) Span({ classes(PS.navCount) }) { Text(serious.toString()) }
-                        }
-                        // Сколько человек ждёт счёта — видно с любой вкладки:
-                        // у каждого из них бокс снимется с витрины, если
-                        // очередь не разобрать вовремя.
-                        if (entry == Tab.PAYMENTS && store.payments.isNotEmpty()) {
-                            Span({ classes(PS.navCount) }) { Text(store.payments.size.toString()) }
-                        }
-                    }
-                }
-            }
 
             when (tab) {
                 Tab.OVERVIEW -> OverviewScreen(store)
@@ -245,10 +300,13 @@ fun AdminApp(slug: String) {
                 Tab.MERCHANTS -> MerchantsScreen(store)
                 Tab.APPLICATIONS -> ApplicationsScreen(store)
                 Tab.REVIEWS -> AdminReviewsScreen(store)
-                Tab.NEWS -> AdminNewsScreen(store)
+                Tab.SUPPORT -> AdminSupportScreen(store)
+                Tab.COMING_SOON -> AdminComingSoonScreen(store)
                 Tab.REFERRALS -> AdminReferralsScreen(store)
                 Tab.SECURITY -> SecurityScreen(store)
             }
+        }
+
         }
 
         store.toast?.let { message ->

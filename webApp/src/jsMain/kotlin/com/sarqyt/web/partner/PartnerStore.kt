@@ -657,7 +657,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      */
     fun payout(list: List<MerchantOrderDto>): Int =
         list.filter { it.status == OrderStatus.PICKED_UP || it.status == OrderStatus.NO_SHOW }
-            .sumOf { (it.pricePaid - serviceFee).coerceAtLeast(0) }
+            .sumOf { (it.pricePaid - it.serviceFee).coerceAtLeast(0) }
 }
 
 private fun Throwable.userMessage(): String = when (this) {

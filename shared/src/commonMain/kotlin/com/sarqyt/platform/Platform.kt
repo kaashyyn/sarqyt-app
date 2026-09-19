@@ -50,6 +50,13 @@ internal fun String.urlEncoded(): String = buildString {
  */
 expect fun nowEpochSeconds(): Long
 
+/**
+ * Фото профиля живёт только на устройстве: на сервере поля для него нет,
+ * а байты с камеры слишком велики для файла настроек. `null` — удалить.
+ */
+expect fun saveAvatar(bytes: ByteArray?)
+expect fun loadAvatar(): ByteArray?
+
 /** Системный выбор фотографии; возвращает сжатые/исходные байты и MIME. */
 expect fun pickPhoto(onResult: (ByteArray, String) -> Unit, onError: (String) -> Unit = {})
 

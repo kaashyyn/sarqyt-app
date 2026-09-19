@@ -7,6 +7,9 @@ import com.sarqyt.api.DEFAULT_SERVICE_FEE
 import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentProvider
 import com.sarqyt.api.PaymentStatus
+import com.sarqyt.api.PayoutStatus
+import com.sarqyt.api.SupportAuthor
+import com.sarqyt.api.SupportTicketStatus
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
 import com.sarqyt.model.ListingKind
@@ -382,11 +385,57 @@ object ReviewReports : Table("review_reports") {
     override val primaryKey = PrimaryKey(reviewId, userId)
 }
 
+/**
+ * Переписка покупателя с поддержкой — одна на аккаунт.
+ *
+ * Тред на каждый вопрос завести было бы честнее «по-тикетному», но
+ * человек пишет в поддержку, а не заводит обращение: ему нужен один
+ * разговор, а нам — одна очередь. Строка появляется от первого сообщения,
+ * а не от открытия экрана.
+ */
+object SupportTickets : Table("support_tickets") {
+    val id = varchar("id", 24)
+    val userId = varchar("user_id", 36).references(Users.id).uniqueIndex()
+    val status = enumerationByName("status", 16, SupportTicketStatus::class)
+    val createdAt = timestamp("created_at")
+    /** Момент последней реплики любой из сторон: по нему строится очередь. */
+    val lastMessageAt = timestamp("last_message_at")
+    /** Кто написал последним. Написал покупатель — ждут нас. */
+    val lastMessageFrom = enumerationByName("last_message_from", 16, SupportAuthor::class)
+    /**
+     * До какого момента человек прочитал ответы поддержки. Отметка живёт
+     * на переписке, а не на сообщении: чат открывают с двух устройств.
+     */
+    val userReadAt = timestamp("user_read_at").nullable()
+    /** То же со стороны панели — чтобы «ждут ответа» не путалось с «не открывали». */
+    val adminReadAt = timestamp("admin_read_at").nullable()
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        // Очередь поддержки — единственная выборка по этой таблице.
+        index(false, lastMessageAt)
+    }
+}
+
+/** Одна реплика в переписке. Правкам и удалению не подлежит: это разговор. */
+object SupportMessages : LongIdTable("support_messages") {
+    val ticketId = varchar("ticket_id", 24).references(SupportTickets.id)
+    val author = enumerationByName("author", 16, SupportAuthor::class)
+    val text = text("text")
+    val createdAt = timestamp("created_at")
+
+    init {
+        index(false, ticketId, createdAt)
+    }
+}
+
 object Payments : Table("payments") {
     val id = varchar("id", 36)
     val userId = varchar("user_id", 36).references(Users.id)
     val listingId = long("listing_id").references(Listings.id)
     val amount = integer("amount")
+    val serviceFee = integer("service_fee").nullable()
 
     /**
      * Валюта суммы. Хранится в платеже, а не подразумевается: вебхук
@@ -448,6 +497,29 @@ object Payments : Table("payments") {
     /** Момент подтверждения оплаты провайдером — то же, что `paid_at`. */
     val confirmedAt = timestamp("confirmed_at").nullable()
 
+    /**
+     * Когда деньги действительно вернулись покупателю.
+     *
+     * Статус [PaymentStatus.REFUNDED] ставится в момент отмены заказа, но
+     * означает он «подлежит возврату», а не «возвращено»: возврат по
+     * Kaspi QR делает человек руками в приложении, шлюз этого за нас не
+     * умеет. Пока здесь пусто — покупатель денег не получил, и платёж
+     * висит в очереди возвратов.
+     */
+    val refundedAt = timestamp("refunded_at").nullable()
+
+    /** Чем возврат подтверждается: номер операции в Kaspi, если вписан. */
+    val refundNote = varchar("refund_note", 200).default("")
+
+    /**
+     * Когда о возврате сообщили в Telegram.
+     *
+     * Отметка нужна именно в базе, а не в памяти процесса: бот опрашивает
+     * очередь каждую минуту, и после передеплоя он иначе прислал бы
+     * заново весь список вчерашних возвратов.
+     */
+    val refundNotifiedAt = timestamp("refund_notified_at").nullable()
+
     override val primaryKey = PrimaryKey(id)
 
     init {
@@ -463,6 +535,8 @@ object Payments : Table("payments") {
         // Фоновый возврат боксов ходит по незакрытым платежам с истёкшим
         // сроком; без индекса это скан всей истории платежей раз в минуту.
         index(false, status, expiresAt)
+        // Очередь возвратов: та же причина — бот ходит по ней по расписанию.
+        index(false, status, refundedAt)
     }
 }
 
@@ -496,14 +570,42 @@ object Payouts : Table("payouts") {
     val destination = varchar("destination", 34).default("")
     /** Получатель на тот же момент: по нему узнают строку в выписке. */
     val destinationName = varchar("destination_name", 200).default("")
+    /**
+     * БИК и БИН получателя — тоже копией, как и счёт: реестр уходит
+     * в банк тем, каким его собрали, и переехавшее назавтра заведение
+     * не должно менять уже подписанный файл.
+     */
+    val destinationBic = varchar("destination_bic", 11).default("")
+    val destinationBin = varchar("destination_bin", 12).default("")
     /** Пометка человека: номер операции в выписке, если он её вписал. */
     val note = varchar("note", 200).default("")
+    /**
+     * Где перевод сейчас. Значение по умолчанию — «сошёлся с выпиской»:
+     * колонка появилась позже самих переводов, и всё, что было до неё,
+     * отмечалось человеком уже после отправки денег. Новые строки пишут
+     * состояние явно, поэтому на них умолчание не действует.
+     */
+    val status = varchar("status", 16).default(PayoutStatus.SETTLED.name)
+    /**
+     * Реестр, которым перевод ушёл в банк: по нему строки собираются
+     * в один файл и одной подписью уходят. Пусто у переводов, сделанных
+     * поштучно.
+     */
+    val batchId = varchar("batch_id", 24).default("")
+    /**
+     * Момент появления строки: для реестра это вечер, когда его собрали,
+     * а не когда деньги дошли. Прежнее имя оставлено намеренно — по нему
+     * сортируется история и в панели, и в кабинете заведения.
+     */
     val paidAt = timestamp("paid_at")
+    /** Когда перевод нашёлся в выписке. Пусто — ещё не сверяли. */
+    val settledAt = timestamp("settled_at").nullable()
 
     override val primaryKey = PrimaryKey(id)
 
     init {
         index(false, merchantId)
+        index(false, batchId)
     }
 }
 
@@ -599,6 +701,24 @@ object PushTokens : Table("push_tokens") {
 }
 
 /**
+ * Какие пуши о новых боксах уже ушли человеку.
+ *
+ * Нужна для двух ограничений: не больше двух таких пушей в день и не
+ * чаще одного про одно заведение за несколько часов. Без них пекарня,
+ * выставившая пять позиций подряд, отправила бы пять уведомлений.
+ */
+object PushDeliveries : LongIdTable("push_deliveries") {
+    val userId = varchar("user_id", 36).references(Users.id)
+    val merchantId = varchar("merchant_id", 36)
+    val listingId = long("listing_id")
+    val sentAt = timestamp("sent_at")
+
+    init {
+        index(false, userId, sentAt)
+    }
+}
+
+/**
  * IP, отбитые из админки.
  *
  * Лежат в базе, а не только в памяти: перезапуск контейнера не должен
@@ -664,12 +784,24 @@ object ServerState : Table("server_state") {
     const val ADMIN_REVOKED_AT = "admin_sessions_revoked_at"
 }
 
-object NewsItems : Table("news_items") {
+/**
+ * «Скоро в Sarqyt»: заведения, с которыми договорились, но боксов
+ * у них ещё нет.
+ *
+ * Раньше список был зашит в код приложения, и это стоило релиза каждый
+ * раз, когда договорённость менялась. Здесь его правит тот, кто
+ * договаривается, и покупатели видят изменение в тот же день.
+ */
+object ComingSoonVenues : Table("coming_soon_venues") {
     val id = varchar("id", 80)
-    val badge = varchar("badge", 120)
-    val title = varchar("title", 240)
-    val body = text("body")
-    val icon = varchar("icon", 40).default("info")
+    val name = varchar("name", 200)
+    val city = varchar("city", 80)
+    val address = varchar("address", 300)
+    val lat = double("lat")
+    val lng = double("lng")
+    val category = varchar("category", 40).default("COFFEE")
+    /** Ключ логотипа в ресурсах приложения; пусто — рисуем монограмму. */
+    val logo = varchar("logo", 80).nullable()
     val published = bool("published").default(true)
     val sortOrder = integer("sort_order").default(0)
     override val primaryKey = PrimaryKey(id)
@@ -725,8 +857,20 @@ object Sessions : Table("sessions") {
     }
 }
 
+/** Durable Telegram queue; each configured chat has its own delivery state. */
+object TelegramAlerts : LongIdTable("telegram_alerts") {
+    val event = varchar("event", 100)
+    val chatId = long("chat_id")
+    val message = text("message")
+    val createdAt = timestamp("created_at")
+    val sentAt = timestamp("sent_at").nullable()
+    init { uniqueIndex(event, chatId) }
+}
+
 val ALL_TABLES = arrayOf(
+    TelegramAlerts,
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
-    PushTokens, BannedIps, PartnerApplications, ServerState, Sessions,
-    ReferralCodes, ReferralClicks, NewsItems,
+    PushTokens, PushDeliveries, BannedIps, PartnerApplications, ServerState, Sessions,
+    ReferralCodes, ReferralClicks, ComingSoonVenues,
+    SupportTickets, SupportMessages,
 )

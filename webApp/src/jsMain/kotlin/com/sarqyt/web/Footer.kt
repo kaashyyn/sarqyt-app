@@ -7,7 +7,6 @@ import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H4
 import org.jetbrains.compose.web.dom.Li
 import org.jetbrains.compose.web.dom.P
-import org.jetbrains.compose.web.dom.Small
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 import org.jetbrains.compose.web.dom.Ul
@@ -38,6 +37,8 @@ private fun footerColumns(): List<FooterColumn> = listOf(
             link(t("Как это работает", "Қалай жұмыс істейді", "How it works"), Page.HOW),
             link(t("Карьера", "Мансап", "Careers"), Page.CAREERS),
             link(t("Блог", "Блог", "Blog"), Page.BLOG),
+            FooterLink("Instagram · @sarqytapp.kz", "https://www.instagram.com/sarqytapp.kz/"),
+            FooterLink("LinkedIn", "https://www.linkedin.com/in/sarqyt-app-ba298b42b/"),
         ),
     ),
     FooterColumn(
@@ -91,10 +92,7 @@ fun Footer() {
                             ),
                         )
                     }
-                    Div({ classes(S.stores) }) {
-                        StoreBadge(t("Скачать в", "Жүктеп алу", "Get it on"), "Google Play", PLAY_URL)
-                        StoreBadge(t("Скачать в", "Жүктеп алу", "Download on the"), "App Store", APP_STORE_URL)
-                    }
+                    Div({ classes(LS.badges) }) { StoreBadges() }
                 }
 
                 footerColumns().forEach { column ->
@@ -127,40 +125,13 @@ fun Footer() {
                 Span {
                     Text(
                         t(
-                            "Спасаем еду в Алматы, Астане, Шымкенте и Қарағанды",
-                            "Алматы, Астана, Шымкент және Қарағандыда тағам құтқарамыз",
-                            "Saving food in Almaty, Astana, Shymkent and Karaganda",
+                            "Спасаем еду в Алматы",
+                            "Алматыда тағам құтқарамыз",
+                            "Saving food in Almaty",
                         ),
                     )
                 }
             }
-        }
-    }
-}
-
-/**
- * Кнопка магазина.
- *
- * Открывается в новой вкладке: у человека в корзине могут лежать боксы,
- * а уход в стор из той же вкладки означал бы возврат кнопкой «назад»
- * на перезагруженный сайт. `rel` обязателен вместе с `target`: без него
- * открытая страница получает доступ к `window.opener`.
- *
- * `aria-label` собирается целиком, потому что подпись и название лежат
- * в двух разных элементах: скринридер иначе читает «Скачать в» и
- * «App Store» как две несвязанные строки.
- */
-@Composable
-private fun StoreBadge(caption: String, store: String, href: String) {
-    A(href, {
-        classes(S.store)
-        attr("target", "_blank")
-        attr("rel", "noopener noreferrer")
-        attr("aria-label", "$caption $store")
-    }) {
-        Span {
-            Small({ classes(S.storeSmall) }) { Text(caption) }
-            Text(store)
         }
     }
 }

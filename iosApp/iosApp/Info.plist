@@ -2,8 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ApiBaseUrl</key>
+	<string>$(SARQYT_API_BASE_URL)</string>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Sarqyt App</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -12,30 +18,40 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Sarqyt App</string>
-	<key>CFBundleDisplayName</key>
-	<string>Sarqyt App</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
-	<!-- Версии берутся из настроек таргета (MARKETING_VERSION и
-	     CURRENT_PROJECT_VERSION), иначе зашитая здесь строка побеждает
-	     и в App Store уезжает не тот номер, что стоит в проекте. -->
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>LSRequiresIPhoneOS</key>
-	<true/>
-	<!-- Мы используем только HTTPS средствами системы — это изъятие из
-	     экспортных ограничений. Без ключа App Store Connect спрашивает про
-	     шифрование при КАЖДОЙ загрузке сборки и держит её до ответа. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<!-- Без этого ключа Compose Multiplatform падает на старте: на ProMotion-экранах
-	     иначе принудительно держится 60 Гц вместо 120. -->
-	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<key>KaspiPayUrl</key>
+	<string></string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>dgis</string>
+	</array>
+	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<!-- Фон системного launch screen совпадает с верхом splash-арта,
-	     чтобы переход в брендовую заставку был без вспышки белым. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Чтобы отсканировать QR заведения и подтвердить выдачу заказа.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID защищает ваши билеты и код выдачи от посторонних.</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>NearbyBoxes</key>
+		<string>Точная геопозиция нужна, чтобы показать ближайшие боксы и верное расстояние до заведения.</string>
+	</dict>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Чтобы показать боксы рядом с вами и точное расстояние до заведения.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Чтобы добавить фотографию содержимого бокса к вашему отзыву.</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
@@ -56,45 +72,5 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- Схемы, о которых приложение спрашивает систему через canOpenURL.
-	     Без записи здесь iOS отвечает «не установлено» даже на стоящий
-	     2ГИС, и адрес всегда открывался бы в Apple Maps. -->
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>dgis</string>
-	</array>
-	<!-- Адрес бэкенда подставляет сборка: Debug — localhost для симулятора,
-	     Release — https://api.sarqytapp.com (см. SARQYT_API_BASE_URL
-	     в настройках таргета; имя с префиксом, потому что настройки Xcode
-	     видны gradle-фазе как переменные окружения, и просто API_BASE_URL
-	     подменял бы адрес в сборке Android). Зашитый здесь localhost уезжал в TestFlight и делал
-	     приложение, которое не видит сервера. -->
-	<key>ApiBaseUrl</key>
-	<string>$(SARQYT_API_BASE_URL)</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID защищает ваши билеты и код выдачи от посторонних.</string>
-	<!-- Камера нужна на одном действии: отсканировать QR заведения при
-	     выдаче заказа. Разрешение спрашивается по нажатию кнопки в билете,
-	     а не на запуске приложения. -->
-	<key>NSCameraUsageDescription</key>
-	<string>Чтобы отсканировать QR заведения и подтвердить выдачу заказа.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Чтобы добавить фотографию содержимого бокса к вашему отзыву.</string>
-	<!-- Геопозиция спрашивается по нажатию «рядом со мной» на витрине,
-	     не на запуске. Без неё приложение работает целиком: расстояние
-	     тогда считается от центра выбранного города. -->
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Чтобы показать боксы рядом с вами и честное расстояние до заведения.</string>
-	<!-- Аналог KASPI_PAY_URL из BuildConfig на Android.
-	     Пусто — платёж инициирует сервер. -->
-	<key>KaspiPayUrl</key>
-	<string></string>
-	<!-- Исключение только для локальной сети: боевой адрес — https,
-	     и общего послабления ATS релизу не нужно. -->
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
 </dict>
 </plist>

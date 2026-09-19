@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.runtime.ExperimentalComposeApi::class)
+
 package com.sarqyt
 
 import androidx.compose.ui.window.ComposeUIViewController
@@ -20,7 +22,15 @@ fun MainViewController(): UIViewController {
             ?: "http://localhost:8080"
     AppConfig.kaspiPayUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("KaspiPayUrl") as? String ?: ""
+    // Версию берём из бандла, а не из константы в коде: в Xcode её задаёт
+    // MARKETING_VERSION таргета, и вторая копия номера рано или поздно
+    // разъехалась бы с той, что уехала в App Store.
+    AppConfig.appVersion =
+        NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: ""
 
+    AppConfig.osVersion = platform.UIKit.UIDevice.currentDevice.systemVersion
+    // Дерево доступности Compose с 1.8 строит сам, когда его запрашивает
+    // VoiceOver или XCTest, — отдельная настройка для UI-тестов больше не нужна.
     return ComposeUIViewController { SarqytRoot() }
 }
 

@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.composeMultiplatform)
@@ -98,5 +100,17 @@ val copyPagesFallback by tasks.registering(Copy::class) {
 }
 
 tasks.named("jsBrowserDistribution") {
+    // При изменении бандла браузер должен загрузить новую версию сразу.
+    doLast {
+        val output = layout.buildDirectory.dir("dist/js/productionExecutable").get().asFile
+        val bundle = output.resolve("sarqyt-web.js")
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(bundle.readBytes()).take(8).joinToString("") { "%02x".format(it) }
+        val index = output.resolve("index.html")
+        index.writeText(index.readText().replace(
+            Regex("sarqyt-web\\.js(?:\\?v=[a-f0-9]+)?"),
+            "sarqyt-web.js?v=$hash",
+        ))
+    }
     finalizedBy(copyPagesFallback)
 }

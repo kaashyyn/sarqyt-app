@@ -12,6 +12,9 @@ import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PartnerService
+import com.sarqyt.server.service.EmailGateway
+import com.sarqyt.server.db.TelegramAlerts
+import kotlin.test.assertFalse
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -52,6 +55,69 @@ class ApplicationApprovalTest {
         merchants = MerchantService(config)
         partner = PartnerService(AuthService(config), merchants)
         admin = AdminService(config, Monitoring(), OrderService(config))
+    }
+
+    /** Почта без сети: письма остаются здесь. */
+    private class RecordingEmail(var works: Boolean = true) : EmailGateway(apiKey = "test", from = "Sarqyt <noreply@sarqytapp.com>") {
+        val letters = mutableListOf<Triple<String, String, String>>()
+        override fun letter(to: String, subject: String, text: String): Outcome {
+            if (!works) return Outcome.Failed("NETWORK_ERROR")
+            letters += Triple(to, subject, text)
+            return Outcome.Sent
+        }
+    }
+
+    @Test
+    fun `после одобрения код кабинета уходит владельцу на почту`() {
+        val mail = RecordingEmail()
+        val approver = AdminService(config, Monitoring(), OrderService(config), email = mail)
+        val application = apply()
+
+        val approved = approver.approveApplication(application.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+
+        assertTrue(approved.codeEmailed)
+        val (to, subject, text) = mail.letters.single()
+        assertEquals("owner@example.com", to)
+        assertTrue("Пекарня у дома" in subject)
+        assertTrue(approved.loginCode in text, "в письме тот самый постоянный код")
+    }
+
+    @Test
+    fun `сбой почты не отменяет одобрение`() {
+        val approver = AdminService(config, Monitoring(), OrderService(config), email = RecordingEmail(works = false))
+        val application = apply()
+
+        val approved = approver.approveApplication(application.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+
+        assertFalse(approved.codeEmailed, "админ должен знать, что код придётся передать самому")
+        assertEquals(1, transaction { Merchants.selectAll().count() })
+    }
+
+    @Test
+    fun `о новой заявке приходит уведомление в Telegram без почты и телефона`() {
+        val withBot = Config.fromEnv { key ->
+            when (key) {
+                "DATABASE_URL" -> config.databaseUrl
+                "JWT_SECRET" -> "x".repeat(40)
+                "TELEGRAM_BOT_TOKEN" -> "test"
+                "TELEGRAM_BOT_ADMINS" -> "100"
+                else -> null
+            }
+        }
+        val applications = PartnerService(AuthService(withBot), merchants, withBot)
+
+        val application = applications.apply(
+            PartnerApplicationRequest(
+                name = "Кофейня", categories = listOf(Category.COFFEE), city = "almaty", address = "Абая, 5",
+                email = "coffee@example.com", phone = "+77001112233", contactName = "Ерлан",
+            ),
+            ip = "127.0.0.1",
+        )
+
+        val alert = transaction { TelegramAlerts.selectAll().single()[TelegramAlerts.message] }
+        assertTrue("Новая заявка" in alert && "Кофейня" in alert && application.id in alert)
+        assertFalse("coffee@example.com" in alert)
+        assertFalse("1112233" in alert)
     }
 
     @AfterTest

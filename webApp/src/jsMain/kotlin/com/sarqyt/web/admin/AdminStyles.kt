@@ -22,6 +22,94 @@ import org.jetbrains.compose.web.css.px
  */
 object AS : StyleSheet() {
 
+    val headerInner by style {
+        property("max-width", "1600px")
+        property("padding", "12px 28px")
+    }
+    val layout by style {
+        property("display", "grid")
+        property("grid-template-columns", "236px minmax(0,1fr)")
+        property("gap", "32px")
+        property("max-width", "1600px")
+        property("margin", "0 auto")
+        property("padding", "24px 28px 48px")
+        property("align-items", "start")
+    }
+    val sidebar by style {
+        property("position", "sticky")
+        property("top", "92px")
+        property("display", "flex")
+        property("flex-direction", "column")
+        property("gap", "4px")
+        property("padding", "16px 10px")
+        property("background", Tok.surface)
+        property("border", "1px solid ${Tok.line}")
+        property("border-radius", "20px")
+        property("max-height", "calc(100dvh - 116px)")
+        property("overflow-y", "auto")
+    }
+    val sidebarOpen by style { }
+    val navHeading by style {
+        property("padding", "4px 12px 16px")
+        property("font-size", "10px")
+        property("font-weight", "700")
+        property("letter-spacing", ".1em")
+        property("text-transform", "uppercase")
+        property("color", Tok.textDim)
+    }
+    val navItem by style {
+        property("display", "flex")
+        property("align-items", "center")
+        property("gap", "12px")
+        property("width", "100%")
+        property("min-height", "44px")
+        property("padding", "10px 12px")
+        property("border", "1px solid transparent")
+        property("border-radius", "11px")
+        property("background", "transparent")
+        property("color", Tok.textMuted)
+        property("font", "inherit")
+        property("font-size", "13px")
+        property("font-weight", "600")
+        property("text-align", "left")
+        property("cursor", "pointer")
+        property("transition", "background .15s, color .15s")
+    }
+    val navItemActive by style {
+        property("background", Tok.surface2)
+        property("color", Tok.accent)
+        property("border-color", Tok.lineStrong)
+        property("font-weight", "800")
+        property("box-shadow", "inset 3px 0 0 ${Tok.accent}")
+    }
+    val navIcon by style { property("display", "flex"); property("flex-shrink", "0") }
+    val navLabel by style { property("flex", "1") }
+    val navBadge by style {
+        property("padding", "2px 7px")
+        property("border-radius", "7px")
+        property("background", Tok.accent)
+        property("color", Tok.bgElev)
+        property("font-size", "11px")
+        property("font-weight", "800")
+    }
+    val content by style { property("min-width", "0") }
+    val menuToggle by style {
+        property("display", "none")
+        property("align-items", "center")
+        property("justify-content", "space-between")
+        property("gap", "12px")
+        property("min-height", "48px")
+        property("width", "100%")
+        property("padding", "12px 16px")
+        property("border", "1px solid ${Tok.lineStrong}")
+        property("border-radius", "12px")
+        property("background", Tok.surface)
+        property("color", Tok.text)
+        property("font", "inherit")
+        property("font-weight", "700")
+        property("cursor", "pointer")
+    }
+
     // ── Сетка показателей ────────────────────────────────────
 
     /**
@@ -243,6 +331,76 @@ object AS : StyleSheet() {
     }
 
     /** Индикатор автообновления в шапке. */
+    // ── Поддержка ────────────────────────────────────────────
+
+    /**
+     * Очередь и переписка рядом на широком экране, друг под другом
+     * на телефоне. Это тот же `auto-fit`, что и в сетке показателей:
+     * панель открывают и с ноутбука, и стоя в зале.
+     */
+    val supportSplit by style {
+        property("display", "grid")
+        property("grid-template-columns", "minmax(260px,340px) 1fr")
+        property("gap", "14px")
+        property("align-items", "start")
+    }
+
+    /**
+     * Лента сообщений. Высота ограничена, а прокрутка своя: иначе длинный
+     * разговор уводит поле ответа за нижний край экрана.
+     */
+    val chat by style {
+        property("display", "flex")
+        property("flex-direction", "column")
+        property("gap", "8px")
+        property("max-height", "52vh")
+        property("overflow-y", "auto")
+        property("padding", "4px 2px")
+    }
+
+    val bubble by style {
+        property("max-width", "78%")
+        property("padding", "9px 13px")
+        property("border-radius", "16px")
+        property("font-size", "13.5px")
+        property("line-height", "1.45")
+        property("white-space", "pre-wrap")
+        property("word-break", "break-word")
+    }
+
+    /** Ответ поддержки — наш, поэтому зелёный и справа. */
+    val bubbleOurs by style {
+        property("align-self", "flex-end")
+        property("background", Tok.green600)
+        property("color", "#FFFFFF")
+        property("border-bottom-right-radius", "5px")
+    }
+
+    val bubbleTheirs by style {
+        property("align-self", "flex-start")
+        property("background", Tok.surface2)
+        property("color", Tok.text)
+        property("border-bottom-left-radius", "5px")
+    }
+
+    val bubbleTime by style {
+        property("font-size", "10.5px")
+        property("color", Tok.textDim)
+        property("margin", "1px 6px 4px")
+    }
+
+    val bubbleTimeOurs by style { property("align-self", "flex-end") }
+
+    /** Строка очереди, ждущая ответа: слева зелёная полоса. */
+    val ticketWaiting by style {
+        property("border-left", "3px solid ${Tok.green500}")
+    }
+
+    val ticketOpen by style {
+        property("border-color", Tok.lineStrong)
+        property("background", Tok.surface2)
+    }
+
     val pulse by style {
         property("display", "inline-flex")
         property("align-items", "center")
@@ -262,10 +420,28 @@ object AS : StyleSheet() {
     }
 
     init {
+
+        at(".$navItem:hover") { property("background", Tok.surface2); property("color", Tok.text) }
+        at(".$navItem:focus-visible, .$menuToggle:focus-visible") {
+            property("outline", "2px solid ${Tok.accent}")
+            property("outline-offset", "2px")
+        }
+        media(mediaMaxWidth(900.px)) {
+            at(".$layout") { property("grid-template-columns", "minmax(0,1fr)"); property("gap", "14px"); property("padding", "18px 16px 36px") }
+            at(".$headerInner") { property("padding", "10px 16px"); property("flex-wrap", "wrap") }
+            at(".$menuToggle") { property("display", "flex") }
+            at(".$sidebar") { property("display", "none"); property("position", "static"); property("max-height", "none") }
+            at(".$sidebar.$sidebarOpen") { property("display", "flex") }
+            at(".$pulse") { property("display", "none") }
+        }
+
         media(mediaMaxWidth(640.px)) {
             // На телефоне подпись «обновлено» съедает ширину, которая нужна
             // названию заведения и кнопке выхода.
             at(".$pulse") { property("display", "none") }
+            // На телефоне очередь и переписка встают друг под друга:
+            // две колонки по 160 пикселей не читаются ни там, ни там.
+            at(".$supportSplit") { property("grid-template-columns", "1fr") }
             at(".$spark") { property("height", "58px") }
         }
     }

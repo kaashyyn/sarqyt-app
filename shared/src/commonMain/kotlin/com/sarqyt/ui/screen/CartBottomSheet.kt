@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.sarqyt.ui.icons.SqIcons
+import com.sarqyt.ui.i18n.pickupLabel
 import com.sarqyt.ui.i18n.t
+import com.sarqyt.ui.i18n.boxTitle
 import com.sarqyt.ui.theme.*
 import com.sarqyt.viewmodel.CartLine
 import com.sarqyt.viewmodel.CheckoutProgress
@@ -52,6 +54,7 @@ fun CartBottomSheet(
     onCheckout: () -> Unit,
     onDismiss: () -> Unit,
     sheetState: SheetState,
+    demoMode: Boolean = false,
 ) {
     val isDark = LocalDarkTheme.current
     val surface = if (isDark) DarkCard else SlateCard
@@ -134,49 +137,35 @@ fun CartBottomSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                lines.forEach { line ->
+                lines.groupBy { it.listing.venueKey }.values.forEach { venueLines ->
+                    Text(venueLines.first().listing.name, color = onSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                    venueLines.forEach { line ->
                     CartRow(
                         line = line,
                         enabled = !busy,
                         onSetQty = { qty -> onSetQty(line.listing.id, qty) },
                         onRemove = { onRemove(line.listing.id) },
                     )
+                    }
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(if (isDark) DarkSurfaceAlt else SlateBackground)
-                    .border(1.dp, border, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        t("К оплате", "Төлеуге", "Total"),
-                        color = muted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "${total.formatTenge()} ₸",
-                        color = onSurface,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
+            Column(Modifier.fillMaxWidth().border(1.dp, border, RoundedCornerShape(20.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(t("Детали оплаты", "Төлем мәліметтері", "Payment details"), color = muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(t("Боксы", "Бокстар", "Boxes"), color = muted)
+                    Text("${lines.sumOf { it.listing.price * it.qty }.formatTenge()} ₸", color = onSurface)
                 }
-                Text(
-                    // Сервисный сбор уже внутри суммы — как и на сервере,
-                    // чтобы в Kaspi не появилось неожиданных цифр.
-                    t("с сервисным сбором", "қызмет ақысымен", "service fee included"),
-                    color = muted,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(96.dp),
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(t("Сервисный сбор", "Қызмет ақысы", "Service fee"), color = muted)
+                    Text("${lines.sumOf { it.listing.serviceFee * it.qty }.formatTenge()} ₸", color = onSurface)
+                }
+                HorizontalDivider(color = border)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(t("Итого к оплате", "Төлеуге барлығы", "Total to pay"), color = onSurface, fontWeight = FontWeight.Bold)
+                    Text("${total.formatTenge()} ₸", color = sarqytAccent(), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -186,11 +175,12 @@ fun CartBottomSheet(
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isDark) SarqytGreenBright else SarqytGreen,
-                    contentColor = Color(0xFF04140F),
+                    containerColor = if (demoMode) SarqytGreenDark else KaspiRed,
+                    contentColor = Color.White,
                     disabledContainerColor = if (isDark) SarqytGreenDarker else SarqytGreen.copy(alpha = 0.4f),
                 ),
             ) {
+                if (!demoMode) { KaspiMark(); Spacer(Modifier.width(10.dp)) }
                 Text(
                     text = if (checkout != null) {
                         t(
@@ -199,10 +189,10 @@ fun CartBottomSheet(
                             "Paying ${checkout.done + 1} of ${checkout.total}…",
                         )
                     } else {
-                        t("Оформить", "Рәсімдеу", "Check out")
+                        if (demoMode) t("Демо: оформить без оплаты", "Демо: төлемсіз рәсімдеу", "Demo: reserve without payment") else t("Оформить с Kaspi.kz", "Kaspi.kz арқылы рәсімдеу", "Check out with Kaspi.kz")
                     },
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
+                    fontSize = 15.sp,
                 )
             }
             if (busy) {
@@ -251,7 +241,7 @@ private fun CartRow(
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
         ) {
             Text(
-                line.listing.headline,
+                line.listing.boxTitle(),
                 color = onSurface,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -259,7 +249,7 @@ private fun CartRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${line.listing.name} · ${line.listing.pickupTime}",
+                "${line.listing.name} · ${line.listing.pickupLabel()}",
                 color = muted,
                 fontSize = 11.sp,
                 maxLines = 1,

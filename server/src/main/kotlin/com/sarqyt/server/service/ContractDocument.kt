@@ -111,7 +111,7 @@ class ContractDocument(private val fontPath: String = "") {
         writer.heading("3. Цена за сервис и расчёты")
         writer.text(
             "Покупатель оплачивает цену бокса, установленную Партнёром, и сверх неё — цену " +
-                "за сервис Оператора: ${facts.serviceFee} тенге плюс $SERVICE_FEE_PERCENT% от цены бокса. " +
+                "за сервис Оператора: $SERVICE_FEE_PERCENT% от цены бокса. " +
                 "Из выручки Партнёра не удерживается ничего: цена бокса доходит до него целиком.",
         )
         writer.text(

@@ -1,6 +1,7 @@
 package com.sarqyt.server.routes
 
 import com.sarqyt.api.Api
+import com.sarqyt.api.PushTokenRequest
 import com.sarqyt.api.AuthResponse
 import com.sarqyt.api.CitiesResponse
 import com.sarqyt.api.CreateListingRequest
@@ -31,6 +32,7 @@ import com.sarqyt.api.PickupRequest
 import com.sarqyt.api.UpdateMerchantProfileRequest
 import com.sarqyt.api.CreateReviewRequest
 import com.sarqyt.api.ReviewsResponse
+import com.sarqyt.api.SendSupportMessageRequest
 import com.sarqyt.api.ReviewReplyRequest
 import com.sarqyt.api.RequestCodeRequest
 import com.sarqyt.api.SignContractRequest
@@ -50,13 +52,14 @@ import com.sarqyt.api.SecurityKind
 import com.sarqyt.api.SessionsResponse
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
+import com.sarqyt.server.service.ComingSoonService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.MediaService
 import com.sarqyt.server.service.MerchantService
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.PartnerService
 import com.sarqyt.server.service.ReviewService
-import com.sarqyt.server.service.NewsService
+import com.sarqyt.server.service.SupportService
 import com.sarqyt.server.service.normalizeEmail
 import com.sarqyt.server.security.RateLimiter
 import com.sarqyt.server.security.clientIp
@@ -120,16 +123,27 @@ private fun ApplicationCall.deviceInfo(): AuthService.DeviceInfo = AuthService.D
 
 // ── Auth ─────────────────────────────────────────────────────
 
-fun Route.authRoutes(auth: AuthService, orders: OrderService, reviews: ReviewService, monitor: Monitoring) {
+fun Route.authRoutes(
+    auth: AuthService,
+    orders: OrderService,
+    reviews: ReviewService,
+    support: SupportService,
+    monitor: Monitoring,
+) {
 
     // Лимиты на стороне приложения: nginx ограничивает только api.sarqytapp.com,
     // а те же эндпоинты доступны через прокси витрины.
     //
     // register() отдаёт лимитер админке: из панели его можно сбросить по IP,
     // когда в лимит упёрся не перебор, а живой человек.
-    val byIp = monitor.register(RateLimiter(20, Duration.ofMinutes(10), "Слишком много запросов, попробуйте позже"))
+    //
+    // Лимиты по IP — с запасом на мобильных операторов: за одним их адресом
+    // сотни абонентов, и двадцать входов за десять минут на весь адрес
+    // отказывали живым людям в первый же вечер с рекламой. Перебор держат
+    // лимиты на адрес почты и на код, а не эти.
+    val byIp = monitor.register(RateLimiter(60, Duration.ofMinutes(10), "Слишком много запросов, попробуйте позже"))
     val byEmail = monitor.register(RateLimiter(10, Duration.ofMinutes(10), "Слишком много запросов на этот адрес. Подождите 10 минут"))
-    val verifyByIp = monitor.register(RateLimiter(30, Duration.ofMinutes(10), "Слишком много попыток, попробуйте позже"))
+    val verifyByIp = monitor.register(RateLimiter(120, Duration.ofMinutes(10), "Слишком много попыток, попробуйте позже"))
 
     post(Api.Auth.REQUEST_CODE) {
         val body = call.receive<RequestCodeRequest>()
@@ -177,6 +191,20 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, reviews: ReviewSer
         /** Выход со всех устройств: украденный токен перестаёт работать. */
         post(Api.Auth.LOGOUT) {
             auth.revokeSessions("user", subject())
+            auth.clearPushTokens(subject())
+            call.respond(OkResponse())
+        }
+
+        /** Push-токен устройства: приложение шлёт его после входа и при смене. */
+        post(Api.Push.TOKEN) {
+            val body = call.receive<PushTokenRequest>()
+            auth.registerPushToken(subject(), body.token, body.platform)
+            call.respond(OkResponse())
+        }
+
+        delete(Api.Push.TOKEN) {
+            val body = call.receive<PushTokenRequest>()
+            auth.unregisterPushToken(subject(), body.token)
             call.respond(OkResponse())
         }
 
@@ -210,6 +238,9 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, reviews: ReviewSer
             // затирания адреса всё ещё можно, а вот сделать это в обратном
             // порядке значит потерять список фотографий человека.
             reviews.eraseUserContent(userId)
+            // Переписка с поддержкой — то же самое: личные данные человека,
+            // которым после удаления аккаунта негде и незачем оставаться.
+            support.eraseUserContent(userId)
             auth.deleteAccount(userId)
             call.respond(OkResponse())
         }
@@ -242,6 +273,15 @@ fun Route.authRoutes(auth: AuthService, orders: OrderService, reviews: ReviewSer
 
 fun Route.catalogRoutes(catalog: CatalogService) {
 
+    get(Api.Catalog.VENUES) {
+        val q = call.request.queryParameters
+        call.respond(catalog.venues(
+            city = q["city"]?.takeIf { it.isNotBlank() },
+            lat = q["lat"]?.toDoubleOrNull(), lng = q["lng"]?.toDoubleOrNull(),
+        ))
+    }
+
+
     get(Api.Catalog.LISTINGS) {
         val q = call.request.queryParameters
         call.respond(
@@ -268,8 +308,17 @@ fun Route.catalogRoutes(catalog: CatalogService) {
     get(Api.Catalog.CITIES) { call.respond(CitiesResponse(catalog.cities())) }
 }
 
-fun Route.newsRoutes(news: NewsService) {
-    get(Api.News.ROOT) { call.respond(news.published()) }
+/**
+ * «Скоро в Sarqyt» для одного города.
+ *
+ * Без города отвечаем пустым списком, а не всеми обещаниями страны:
+ * блок показывается под витриной выбранного города, и чужие вывески
+ * в нём — не витринное обещание, а шум.
+ */
+fun Route.comingSoonRoutes(comingSoon: ComingSoonService) {
+    get(Api.ComingSoon.ROOT) {
+        call.respond(comingSoon.published(call.request.queryParameters["city"]))
+    }
 }
 
 // ── Отзывы ───────────────────────────────────────────────────
@@ -329,6 +378,45 @@ fun Route.reviewRoutes(reviews: ReviewService, media: MediaService, monitor: Mon
 
         post(Api.Reviews.report("{id}")) {
             reviews.report(subject(), call.parameters["id"].orEmpty())
+            call.respond(OkResponse())
+        }
+    }
+}
+
+// ── Поддержка ────────────────────────────────────────────────
+
+/**
+ * Чат с поддержкой.
+ *
+ * Весь раздел под авторизацией: переписка принадлежит аккаунту, и
+ * отвечать гостю, которого между запусками не опознать, некому.
+ *
+ * Лимит — по автору, а не по IP: за одним мобильным NAT сидит полгорода,
+ * а поток сообщений от одного человека это как раз то, от чего защищаемся.
+ * Потолок высокий: в разговоре нормально написать десять коротких реплик
+ * подряд, ненормально — сто.
+ */
+fun Route.supportRoutes(support: SupportService, monitor: Monitoring) {
+
+    val writeByUser = monitor.register(
+        RateLimiter(30, Duration.ofMinutes(10), "Слишком много сообщений подряд, подождите немного"),
+    )
+
+    authenticate("user") {
+
+        get(Api.Support.ROOT) {
+            call.respond(support.thread(subject()))
+        }
+
+        post(Api.Support.ROOT) {
+            val userId = subject()
+            writeByUser.check(userId)
+            val body = call.receive<SendSupportMessageRequest>()
+            call.respond(support.send(userId, body.text))
+        }
+
+        post(Api.Support.READ) {
+            support.markUserRead(subject())
             call.respond(OkResponse())
         }
     }
@@ -396,9 +484,18 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
             }
         }
 
+        /**
+         * Сам покупатель заказ не отменяет — только поддержка (оферта, п. 4).
+         *
+         * Закрыто здесь, а не только в приложении: старые версии в сторах
+         * ещё показывают кнопку. Отмена с возвратом идёт через админку и бот.
+         */
         patch(Api.Orders.ROOT + "/{id}/cancel") {
-            val id = call.parameters["id"].orEmpty()
-            call.respond(orders.cancel(subject(), id))
+            throw ApiException(
+                403,
+                ErrorCode.FORBIDDEN,
+                "Отменить заказ можно через поддержку — не позднее чем за 1 час до конца выдачи. Раздел «Поддержка» в приложении.",
+            )
         }
 
         /**
@@ -821,6 +918,12 @@ fun Route.merchantRoutes(
             call.respond(OkResponse())
         }
 
+        /** Удаление кабинета владельцем — см. [MerchantService.closeAccount]. */
+        delete(Api.Merchant.ME) {
+            merchants.closeAccount(subject())
+            call.respond(OkResponse())
+        }
+
         get(Api.Merchant.ME) {
             val id = subject()
             val merchant = merchants.merchant(id)
@@ -836,8 +939,7 @@ fun Route.merchantRoutes(
 
         post(Api.Merchant.LISTINGS) {
             val body = call.receive<CreateListingRequest>()
-            call.respond(
-                merchants.createListing(
+            val created = merchants.createListing(
                     merchantId = subject(),
                     description = body.description,
                     price = body.price,
@@ -849,8 +951,10 @@ fun Route.merchantRoutes(
                     kind = body.kind,
                     title = body.title,
                     photoUrl = body.photoUrl,
-                ),
-            )
+                )
+            // Рассылка в фоне и ответ не задерживает: FCM может отвечать секундами.
+            merchants.onListingPublished(created.id.toLong())
+            call.respond(created)
         }
 
         /**

@@ -21,6 +21,17 @@ object AppConfig {
      */
     var kaspiPayUrl: String = ""
 
+    /**
+     * Версия сборки: `versionName` на Android, `CFBundleShortVersionString` на iOS.
+     *
+     * Задаётся хостом, а не зашивается в общий код: номер живёт в настройках
+     * таргета, и продублировать его здесь значит однажды выложить сборку,
+     * которая считает себя другой версией. Пустая строка — версии нет,
+     * и проверка обновления молчит, вместо того чтобы гадать.
+     */
+    var appVersion: String = ""
+    var osVersion: String = ""
+
     /** Есть ли у приложения сервер. Без него показываем понятную ошибку. */
     val hasBackend: Boolean get() = apiBaseUrl.isNotBlank()
 }

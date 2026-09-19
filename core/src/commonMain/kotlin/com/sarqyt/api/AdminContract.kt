@@ -60,7 +60,25 @@ class AdminPaths(slug: String) {
     val merchants: String = "$root/merchants"
     val listings: String = "$root/listings"
     val reviews: String = "$root/reviews"
-    val news: String = "$root/news"
+
+    /**
+     * Переписки с покупателями. Ждущие ответа идут первыми — очередь
+     * поддержки и есть весь этот экран.
+     */
+    val support: String = "$root/support"
+
+    fun supportTicket(id: String) = "$support/$id"
+    fun supportReply(id: String) = "$support/$id/reply"
+    fun supportStatus(id: String) = "$support/$id/status"
+
+    /**
+     * «Скоро в Sarqyt»: заведения, с которыми договорились, но боксов
+     * у них ещё нет. Правится здесь, а не в коде, — договорённость
+     * отменяется чаще, чем выходит релиз в App Store.
+     */
+    val comingSoon: String = "$root/coming-soon"
+
+    fun comingSoonItem(id: String) = "$comingSoon/$id"
     fun reviewVisibility(id: String) = "$reviews/$id/visibility"
     /** Заявки заведений на подключение: их рассматривает человек. */
     val applications: String = "$root/applications"
@@ -79,6 +97,32 @@ class AdminPaths(slug: String) {
     val payouts: String = "$root/payouts"
 
     fun payMerchant(merchantId: String) = "$payouts/$merchantId/pay"
+
+    /**
+     * Собрать перевод сразу всем, кому должны, — один реестр вместо
+     * десятка платежей руками.
+     */
+    val payoutBatch: String = "$payouts/batch"
+
+    /**
+     * Реестр платежей для банка: файл, который загружают в кабинет и
+     * подписывают одной ЭЦП.
+     */
+    fun payoutRegistry(batchId: String) = "$payouts/batch/$batchId/registry.csv"
+
+    /** Куда переехал перевод: отдан банку, сошёлся с выпиской, вернулся. */
+    fun payoutStatus(payoutId: String) = "$payouts/$payoutId/status"
+
+    /**
+     * Возвраты покупателям: заказ отменён, деньги ещё у нас.
+     *
+     * Отдельно от [payments] — те про оплату, которая не дошла, а эти про
+     * деньги, которые уже пришли и должны уйти обратно.
+     */
+    val refunds: String = "$root/refunds"
+
+    /** «Вернул»: отметка, что деньги ушли покупателю. */
+    fun refundDone(paymentId: String) = "$refunds/$paymentId/done"
 
     fun approveApplication(id: String) = "$applications/$id/approve"
     fun rejectApplication(id: String) = "$applications/$id/reject"
@@ -140,15 +184,45 @@ fun isValidAdminSlug(value: String): Boolean =
 @Serializable
 data class AdminLoginRequest(val password: String)
 
+
+/**
+ * Строка «Скоро в Sarqyt» из админки.
+ *
+ * Координаты обязательны: по ним обещание снимается само, когда
+ * заведение появляется в каталоге, и по ним же карточка открывает точку
+ * на карте. Панель берёт их тем же геокодером, что и при заведении
+ * заведения, — руками широту и долготу никто не набирает.
+ */
 @Serializable
-data class NewsUpsertRequest(
+data class ComingSoonUpsertRequest(
     val id: String,
-    val badge: String,
-    val title: String,
-    val body: String,
-    val icon: String = "info",
+    val name: String,
+    val city: String,
+    val address: String,
+    val lat: Double,
+    val lng: Double,
+    val category: Category = Category.COFFEE,
+    val logo: String? = null,
+    /** Снятая галочка прячет строку от покупателей, но не удаляет её. */
     val published: Boolean = true,
     val sortOrder: Int = 0,
+)
+
+/** Все строки «Скоро», включая скрытые: админке нужно видеть и их. */
+@Serializable
+data class AdminComingSoonResponse(val items: List<AdminComingSoonItem> = emptyList())
+
+@Serializable
+data class AdminComingSoonItem(
+    val venue: com.sarqyt.model.ComingSoonVenue,
+    val published: Boolean,
+    val sortOrder: Int,
+    /**
+     * Заведение уже в каталоге, и покупателям обещание не показывается,
+     * даже пока строка здесь. Панель помечает такие, чтобы было понятно,
+     * почему строка есть, а в приложении её нет.
+     */
+    val liveInCatalog: Boolean = false,
 )
 
 @Serializable
@@ -401,12 +475,69 @@ data class AdminOrderDto(
     val pickupCode: String,
     val paymentStatus: PaymentStatus? = null,
     val kaspiPaymentId: String? = null,
+    /**
+     * Контакты покупателя целиком — для сверки с Kaspi Pay.
+     *
+     * Kaspi через I-Pay не отдаёт ни имени, ни телефона плательщика: только
+     * номер операции, сумму и время. Платёж в истории Kaspi Pay ищут по ним,
+     * а кто платил — видно по аккаунту Sarqyt. Маска в [customer] сделала бы
+     * это бесполезным, как и в очереди ручных счетов.
+     */
+    val customerPhone: String = "",
+    val customerEmail: String = "",
+    /** Когда пришла оплата: по этому времени операция находится в Kaspi Pay. */
+    val paidAt: String? = null,
 )
 
 // ── Заведения ────────────────────────────────────────────────
 
 @Serializable
 data class AdminMerchantsResponse(val merchants: List<AdminMerchantDto>)
+
+/**
+ * Завести заведение руками, без заявки.
+ *
+ * Штатный путь — заявка с сайта: заведение само оставляет контакты,
+ * и одобрение превращает её в кабинет. Но договариваться начинают
+ * не с формы, а с людьми: витрина в новом районе должна быть не
+ * пустой к тому дню, когда кофейня придёт подключаться, а телефон
+ * владельца до подписания договора нередко ещё не тот, который
+ * останется в базе.
+ *
+ * Поэтому заведение можно создать и с этой стороны. Кабинет ему
+ * заводится тот же самый: код входа выдаётся сразу, почту и телефон
+ * владельца можно оставить пустыми и вписать позже.
+ */
+@Serializable
+data class CreateMerchantRequest(
+    val name: String,
+    /** Идентификатор города из `City.ALL`. */
+    val city: String,
+    val address: String,
+    val category: Category,
+    val lat: Double,
+    val lng: Double,
+    val imageUrl: String = "",
+    val serviceFee: Int = DEFAULT_SERVICE_FEE,
+    /** Телефон владельца; пусто — вход только по коду заведения. */
+    val ownerPhone: String = "",
+    /** Почта владельца; пусто — вход только по коду заведения. */
+    val ownerEmail: String = "",
+    /**
+     * Показывать ли заведение покупателям сразу.
+     *
+     * false — заведение заведено, но витрина его не видит: так можно
+     * подготовить карточку заранее и включить в день запуска.
+     */
+    val active: Boolean = true,
+)
+
+@Serializable
+data class CreateMerchantResponse(
+    val merchantId: String,
+    /** Код входа в кабинет: показывается один раз, в базе только хеш. */
+    val loginCode: String,
+)
 
 @Serializable
 data class AdminMerchantDto(
@@ -555,6 +686,88 @@ data class MerchantPayoutDto(
 @Serializable
 data class PayMerchantRequest(val note: String = "")
 
+/**
+ * Реестр: один перевод каждому, кому сегодня должны.
+ *
+ * Сумма не передаётся и здесь — её считает сервер. Передаётся только
+ * пометка, общая на весь вечер: номер реестра в банке или дата, по
+ * которой потом ищут строки в выписке.
+ */
+@Serializable
+data class PayoutBatchRequest(val note: String = "")
+
+/**
+ * Что получилось собрать.
+ *
+ * Пропущенные в ответе не молчат: заведение без реквизитов не попадает
+ * в реестр, но остаётся должником, и узнать об этом надо в тот же вечер,
+ * а не через неделю от самого заведения.
+ */
+@Serializable
+data class PayoutBatchResponse(
+    val batchId: String,
+    /** Переводы реестра — в том же порядке, в каком они в файле. */
+    val payouts: List<PayoutDto>,
+    /** Сколько денег в реестре. */
+    val total: Int,
+    /** Кому переводить не стали и почему. */
+    val skipped: List<PayoutSkipDto> = emptyList()
+)
+
+@Serializable
+data class PayoutSkipDto(
+    val merchantId: String,
+    val name: String,
+    /** Сколько остаётся за этим заведением до следующего реестра. */
+    val pending: Int,
+    val reason: String
+)
+
+/**
+ * Возврат, который ещё должен сделать человек.
+ *
+ * Заказ отменён, платёж помечен к возврату — но деньги по QR-оплате
+ * Kaspi возвращает человек руками, шлюз этого не умеет. Пока он этого
+ * не сделал, покупатель заплатил за еду, которую не получит, и знает
+ * об этом лучше нас.
+ */
+@Serializable
+data class RefundDto(
+    val paymentId: String,
+    val orderId: String,
+    /** Сколько вернуть — вся сумма платежа, вместе с ценой за сервис. */
+    val amount: Int,
+    val provider: PaymentProvider,
+    /** Номер платежа у провайдера: по нему возврат и делают. */
+    val providerPaymentId: String = "",
+    val guestName: String = "",
+    val guestPhone: String = "",
+    val guestEmail: String = "",
+    val merchant: String = "",
+    /** Когда заказ отменили. По нему видно, сколько человек уже ждёт. */
+    val cancelledAt: String = "",
+    val note: String = ""
+)
+
+@Serializable
+data class AdminRefundsResponse(
+    val refunds: List<RefundDto>,
+    /** Сколько денег мы держим у себя сверх положенного. */
+    val total: Int
+)
+
+/** Отметка о возврате: номер операции, если он вписан. */
+@Serializable
+data class MarkRefundedRequest(val note: String = "")
+
+/** Новое состояние перевода: отдан банку, сошёлся с выпиской, вернулся. */
+@Serializable
+data class PayoutStatusRequest(
+    val status: PayoutStatus,
+    /** Номер операции в выписке — по нему перевод и узнают. */
+    val note: String = ""
+)
+
 /** Счёт заведения для переводов. Пустые поля стирают реквизиты. */
 @Serializable
 data class MerchantPayoutAccountRequest(val account: PayoutAccountDto)
@@ -679,4 +892,6 @@ data class ApproveApplicationResponse(
      * и код входа придётся продиктовать самим.
      */
     val ownerCanSignInHimself: Boolean,
+    /** Письмо с кодом кабинета ушло владельцу само — диктовать код не нужно. */
+    val codeEmailed: Boolean = false,
 )

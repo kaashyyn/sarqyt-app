@@ -17,6 +17,17 @@
          будильник ставится на телефоне по окну выдачи своего же заказа. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Вход по отпечатку и лицу — необязательная защита билетов,
+         включается человеком в профиле.
+
+         Разрешения не было, а код зовёт системный BiometricManager
+         напрямую: `canAuthenticate` кидал SecurityException, и открытие
+         профиля роняло приложение на любом устройстве. Разрешение
+         обычное, спрашивать его в рантайме не нужно — оно выдаётся
+         при установке. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-feature android:name="android.hardware.biometrics" android:required="false" />
+
     <application
         android:name=".SarqytApp"
         android:allowBackup="false"

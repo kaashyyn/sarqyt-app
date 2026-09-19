@@ -1,0 +1,34 @@
+# ─────────────────────────────────────────────────────────────
+# Рантайм сервера из готовой сборки.
+#
+# Сервер собирается на ноутбуке (`deploy/push.sh`), а сюда приезжает
+# уже готовый `installDist`. Сборка Kotlin на проде занимала 10–15 минут
+# и отбирала память у работающего API; копирование — секунды.
+#
+# Рантайм обязан совпадать с server/Dockerfile: тот остаётся для сборки
+# на самом сервере (`deploy.sh` без готовых файлов, CI).
+# ─────────────────────────────────────────────────────────────
+FROM eclipse-temurin:17-jre
+
+# Шрифт с кириллицей: из него собирается PDF договора, который партнёр
+# подписывает ЭЦП. Без него PDFBox рисует пустые прямоугольники вместо
+# текста — стандартные шрифты PDF кириллицы не содержат вовсе.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# Пользователь и каталог фото — до копирования сборки: эти слои не
+# меняются между деплоями и берутся из кэша Docker.
+RUN useradd --system --uid 10001 sarqyt && mkdir -p /data/media && chown -R sarqyt /data
+
+WORKDIR /app
+COPY --chown=sarqyt deploy/prebuilt/api/ ./
+
+USER sarqyt
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=20s \
+    CMD ["/bin/sh", "-c", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+
+ENTRYPOINT ["./bin/server"]

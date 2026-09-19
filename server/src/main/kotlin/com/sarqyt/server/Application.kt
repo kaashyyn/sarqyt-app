@@ -1,4 +1,5 @@
 package com.sarqyt.server
+import kotlinx.coroutines.Dispatchers
 
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
@@ -18,13 +19,18 @@ import com.sarqyt.server.routes.orderRoutes
 import com.sarqyt.server.routes.partnerRoutes
 import com.sarqyt.server.routes.referralRoutes
 import com.sarqyt.server.routes.reviewRoutes
-import com.sarqyt.server.routes.newsRoutes
+import com.sarqyt.server.routes.supportRoutes
+import com.sarqyt.server.routes.comingSoonRoutes
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.CmsVerifier
 import com.sarqyt.server.security.loadTrustAnchors
+import com.sarqyt.server.service.FcmSender
+import com.sarqyt.server.service.PushService
+import com.sarqyt.server.service.TelegramBot
 import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
+import com.sarqyt.server.service.ComingSoonService
 import com.sarqyt.server.service.ContractDocument
 import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.EmailGateway
@@ -38,7 +44,7 @@ import com.sarqyt.server.service.PaymentAudit
 import com.sarqyt.server.service.PartnerService
 import com.sarqyt.server.service.ReferralService
 import com.sarqyt.server.service.ReviewService
-import com.sarqyt.server.service.NewsService
+import com.sarqyt.server.service.SupportService
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.http.HttpHeaders
@@ -72,8 +78,16 @@ import org.slf4j.event.Level
 
 private val log = LoggerFactory.getLogger("Application")
 
-/** Как часто проверять, не протух ли резерв бокса под неоплаченным платежом. */
-private const val RELEASE_INTERVAL_MS = 60_000L
+/**
+ * Как часто проверять, не протух ли резерв бокса под неоплаченным платежом.
+ *
+ * Та же проверка спрашивает Kaspi о живых QR: отменённый в Kaspi бокс
+ * возвращается на витрину не позже чем через этот срок. Полминуты —
+ * человек, передумавший платить, успевает вернуться к витрине и увидеть
+ * бокс на месте, а шлюз получает по запросу на неоплаченный QR дважды
+ * в минуту.
+ */
+private const val RELEASE_INTERVAL_MS = 30_000L
 
 /**
  * Как часто снимать с публикации боксы с закрывшимся окном выдачи.
@@ -92,6 +106,14 @@ private const val EXPIRE_INTERVAL_MS = 5 * 60_000L
  * подтверждении, а резерв бокса живёт полтора часа, так что чаще незачем.
  */
 private const val KASPI_SHOP_INTERVAL_MS = 30_000L
+
+/**
+ * Как часто бот проверяет новые возвраты.
+ *
+ * Минута: покупатель, отменивший оплаченный заказ, ждёт денег и через
+ * пять минут уже пишет в поддержку. Запрос дешёвый — индекс по статусу.
+ */
+private const val REFUND_ALERT_INTERVAL_MS = 60_000L
 
 /** Ошибка, которую можно показать клиенту как есть. */
 class ApiException(
@@ -143,14 +165,17 @@ fun Application.module(config: Config) {
     // адрес самой панели.
     val monitor = Monitoring(secretSegment = config.adminPath)
     val authService = AuthService(config)
-    val catalogService = CatalogService()
+    val catalogService = CatalogService(cacheTtlMillis = 5_000)
     // Журнал платежей идёт в тот же кольцевой буфер, что и события
     // безопасности: спор «деньги ушли, заказа нет» разбирают там же,
     // где смотрят отказы лимитера.
     val orderService = OrderService(config, PaymentAudit(monitor.security))
     val merchantService = MerchantService(config)
+    // Пуши о новых боксах. Без ключа Firebase сервер работает как раньше.
+    val pushService = PushService(FcmSender.fromFile(System.getenv("FIREBASE_CREDENTIALS_FILE")))
+    merchantService.onListingPublished = pushService::listingPublished
     val mediaService = MediaService(config)
-    val partnerService = PartnerService(authService, merchantService)
+    val partnerService = PartnerService(authService, merchantService, config)
     val reviewService = ReviewService(config, mediaService)
     // Ссылки блогеров: `/go/<код>` и отчёт в панели.
     val referralService = ReferralService(config)
@@ -164,7 +189,10 @@ fun Application.module(config: Config) {
     )
     val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
-    val newsService = NewsService()
+    val comingSoonService = ComingSoonService(catalogService)
+    // Поддержка: переписка покупателя с нами. Состояния у сервиса нет —
+    // всё живёт в базе, и второй его экземпляр ничего бы не сломал.
+    val supportService = SupportService(config)
 
     monitor.blocklist.load()
     installMonitoring(monitor)
@@ -211,6 +239,30 @@ fun Application.module(config: Config) {
                     .onFailure { log.error("Сверка с Магазином Kaspi не прошла", it) }
             }
         }
+    }
+
+    // Telegram-бот: сверка, выплаты и возвраты с телефона. Пульт к тем же
+    // сервисам, что и панель, — своих данных у него нет.
+    if (config.telegramBotEnabled) {
+        val bot = TelegramBot(config.telegramBotToken, config.telegramBotAdmins, adminService, supportService)
+        launch { bot.poll() }
+        launch(Dispatchers.IO) {
+            while (true) {
+                runCatching { bot.pushBusinessAlerts() }
+                    .onFailure { log.error("Рассылка событий в Telegram не прошла", it) }
+                delay(10_000L)
+            }
+        }
+        launch {
+            while (true) {
+                delay(REFUND_ALERT_INTERVAL_MS)
+                runCatching { bot.pushRefundAlerts() }
+                    .onSuccess { if (it > 0) log.info("Отправлено в Telegram возвратов: {}", it) }
+                    .onFailure { log.error("Рассылка возвратов в Telegram не прошла", it) }
+            }
+        }
+    } else if (config.telegramBotToken.isNotBlank()) {
+        log.warn("TELEGRAM_BOT_TOKEN задан, но TELEGRAM_BOT_ADMINS пуст: бот не запущен, иначе он слушался бы кого угодно.")
     }
 
     install(ContentNegotiation) {
@@ -402,14 +454,26 @@ fun Application.module(config: Config) {
                 com.sarqyt.api.ServerInfo(
                     paymentsSimulated = config.paymentsSimulated,
                     smsSimulated = config.codeDeliverySimulated,
+                    latestAppVersion = config.latestAppVersion,
+                    latestIosAppVersion = config.latestIosAppVersion,
+                    minIosAppVersion = config.minIosAppVersion,
+                    latestAndroidAppVersion = config.latestAndroidAppVersion,
+                    minAndroidAppVersion = config.minAndroidAppVersion,
+                    minAppVersion = config.minAppVersion,
+                    appStoreUrl = config.appStoreUrl,
+                    playStoreUrl = config.playStoreUrl,
+                    appUpdateNotesRu = config.appUpdateNotesRu,
+                    appUpdateNotesKz = config.appUpdateNotesKz,
+                    appUpdateNotesEn = config.appUpdateNotesEn,
                 ),
             )
         }
 
-        authRoutes(authService, orderService, reviewService, monitor)
+        authRoutes(authService, orderService, reviewService, supportService, monitor)
         catalogRoutes(catalogService)
-        newsRoutes(newsService)
+        comingSoonRoutes(comingSoonService)
         reviewRoutes(reviewService, mediaService, monitor)
+        supportRoutes(supportService, monitor)
         orderRoutes(orderService, config, monitor)
         merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService, reviewService)
         mediaRoutes(config)
@@ -419,7 +483,7 @@ fun Application.module(config: Config) {
         adminRoutes(
             adminService, authService, monitor, config, orderService, geocoder,
             contractService, reviewService, referralService,
-            newsService,
+            comingSoonService, supportService,
         )
     }
 }

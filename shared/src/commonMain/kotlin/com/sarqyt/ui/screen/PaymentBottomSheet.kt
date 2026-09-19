@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.icons.SqIcons
+import com.sarqyt.ui.i18n.pickupLabel
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
@@ -47,6 +48,8 @@ fun PaymentBottomSheet(
      */
     pendingInvoice: PendingInvoice?,
     onPay: () -> Unit,
+    /** Отказ от уже начатой оплаты: бокс сразу возвращается на витрину. */
+    onCancelPayment: () -> Unit,
     onDismiss: () -> Unit,
     sheetState: SheetState
 ) {
@@ -61,7 +64,7 @@ fun PaymentBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = surface
     ) {
         Column(
@@ -152,7 +155,7 @@ fun PaymentBottomSheet(
                 // сервером от его цены. Раньше здесь стоял «Эко-сбор 0 ₸»,
                 // а итог равнялся цене бокса — человек видел одну сумму,
                 // а списывалась другая, больше.
-                PriceRow(t("Цена за сервис", "Сервис бағасы", "Service price"), "${listing.serviceFee.formatTenge()} ₸", sarqytAccent(), muted)
+                PriceRow(t("Сервисный сбор", "Қызмет ақысы", "Service fee"), "${listing.serviceFee.formatTenge()} ₸", sarqytAccent(), muted)
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = border)
                 PriceRow(
                     label = if (demoMode) {
@@ -178,7 +181,9 @@ fun PaymentBottomSheet(
                     subtle = subtle,
                     border = border,
                     inputBg = inputBg,
+                    cancelling = isLoading,
                     onDismiss = onDismiss,
+                    onCancelPayment = onCancelPayment,
                 )
                 return@Column
             }
@@ -200,7 +205,7 @@ fun PaymentBottomSheet(
                     disabledContainerColor = KaspiRed.copy(alpha = 0.55f),
                     disabledContentColor = Color.White.copy(alpha = 0.8f),
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
             ) {
                 val contentColor = if (demoMode) Color(0xFF04140F) else Color.White
                 if (isLoading) {
@@ -246,7 +251,9 @@ private fun AwaitingInvoice(
     subtle: Color,
     border: Color,
     inputBg: Color,
-    onDismiss: () -> Unit
+    cancelling: Boolean,
+    onDismiss: () -> Unit,
+    onCancelPayment: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -312,6 +319,9 @@ private fun AwaitingInvoice(
     TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
         Text(t("Свернуть", "Жию", "Collapse"), color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
+    TextButton(onClick = onCancelPayment, enabled = !cancelling, modifier = Modifier.fillMaxWidth()) {
+        Text(t("Отменить оплату", "Төлемнен бас тарту", "Cancel payment"), color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
     TextButton(onClick = { openUrl(PAYMENT_SUPPORT_EMAIL_URL) }, modifier = Modifier.fillMaxWidth()) {
         Icon(SqIcons.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
@@ -321,7 +331,7 @@ private fun AwaitingInvoice(
 
 /** Официальный значок приложения Kaspi.kz из карточки Kaspi Bank в App Store. */
 @Composable
-private fun KaspiMark() {
+internal fun KaspiMark() {
     Image(
         painter = painterResource(Res.drawable.kaspi_official),
         contentDescription = "Kaspi.kz",

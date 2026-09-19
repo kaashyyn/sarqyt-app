@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminApplicationDto
+import com.sarqyt.api.CreateMerchantRequest
+import com.sarqyt.api.AdminComingSoonItem
+import com.sarqyt.api.ComingSoonUpsertRequest
 import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminUserDto
@@ -13,19 +16,22 @@ import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PayoutAccountDto
+import com.sarqyt.api.PayoutStatus
 import com.sarqyt.api.CreateReferralRequest
 import com.sarqyt.api.PendingPaymentDto
 import com.sarqyt.api.ReferralDto
-import com.sarqyt.api.NewsItemDto
-import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.web.tenge
+import com.sarqyt.api.AdminSupportTicketDto
 import com.sarqyt.api.SecuritySnapshot
+import com.sarqyt.api.SupportThreadResponse
+import com.sarqyt.api.SupportTicketStatus
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.model.Review
 import com.sarqyt.web.i18n.apiErrorText
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.net.WebApi
 import com.sarqyt.web.net.WebApiException
+import com.sarqyt.web.partner.downloadBytes
 import kotlinx.browser.sessionStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -82,7 +88,26 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var applications by mutableStateOf<List<AdminApplicationDto>>(emptyList())
         private set
-    var news by mutableStateOf<List<NewsItemDto>>(emptyList())
+    /** «Скоро в Sarqyt»: обещания, включая скрытые от покупателей. */
+    var comingSoon by mutableStateOf<List<AdminComingSoonItem>>(emptyList())
+        private set
+
+    /**
+     * Очередь поддержки. Обновляется вместе с обзором: человек держит
+     * панель открытой, и новое сообщение должно появляться само —
+     * ждать ответа в чате тяжелее, чем в почте.
+     */
+    var supportTickets by mutableStateOf<List<AdminSupportTicketDto>>(emptyList())
+        private set
+    var supportAwaiting by mutableStateOf(0)
+        private set
+
+    /** Открытая переписка. null — список ещё ни разу не открывали. */
+    var supportThread by mutableStateOf<SupportThreadResponse?>(null)
+        private set
+    var supportTicketId by mutableStateOf<String?>(null)
+        private set
+    var supportSending by mutableStateOf(false)
         private set
 
     /**
@@ -179,6 +204,9 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         reviews = emptyList()
         payments = emptyList()
         applications = emptyList()
+        supportTickets = emptyList()
+        supportThread = null
+        supportTicketId = null
     }
 
     // ── Данные ───────────────────────────────────────────────
@@ -201,6 +229,15 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 // страницы, и человек не должен узнавать о новом заказе,
                 // случайно заглянув в раздел.
                 runCatching { api.adminPendingPayments() }.onSuccess { payments = it.payments }
+                // Очередь поддержки — по той же причине, что и оплаты:
+                // счётчик ждущих ответа виден с любой вкладки.
+                runCatching { api.adminSupportQueue() }
+                    .onSuccess { supportTickets = it.tickets; supportAwaiting = it.awaiting }
+                // Открытая переписка — тоже: ответ покупателя должен
+                // появиться на экране сам, пока разговор идёт.
+                supportTicketId?.let { id ->
+                    runCatching { api.adminSupportTicket(id) }.onSuccess { supportThread = it }
+                }
             }
             loading = false
         }
@@ -217,9 +254,37 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
-    fun loadNews() { scope.launch { runCatching { api.adminNews() }.onSuccess { news = it.items }.onFailure { failed(it) } } }
-    fun saveNews(item: NewsUpsertRequest) { scope.launch { runCatching { api.adminSaveNews(item) }.onSuccess { loadNews(); toast = "Сохранено" }.onFailure { failed(it) } } }
-    fun deleteNews(id: String) { scope.launch { runCatching { api.adminDeleteNews(id) }.onSuccess { loadNews() }.onFailure { failed(it) } } }
+    // ── «Скоро в Sarqyt» ─────────────────────────────────────
+
+    fun loadComingSoon() {
+        scope.launch {
+            runCatching { api.adminComingSoon() }.onSuccess { comingSoon = it.items }.onFailure { failed(it) }
+        }
+    }
+
+    var comingSoonSaving by mutableStateOf(false)
+        private set
+
+    fun saveComingSoon(request: ComingSoonUpsertRequest, onDone: () -> Unit = {}) {
+        if (comingSoonSaving) return
+        comingSoonSaving = true
+        scope.launch {
+            runCatching { api.adminSaveComingSoon(request) }
+                .onSuccess {
+                    loadComingSoon()
+                    toast = t("Сохранено", "Сақталды", "Saved")
+                    onDone()
+                }
+                .onFailure { failed(it) }
+            comingSoonSaving = false
+        }
+    }
+
+    fun deleteComingSoon(id: String) {
+        scope.launch {
+            runCatching { api.adminDeleteComingSoon(id) }.onSuccess { loadComingSoon() }.onFailure { failed(it) }
+        }
+    }
 
     fun loadPayments() {
         scope.launch {
@@ -274,6 +339,85 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                         "Белгіленді: ${payout.orders} тапсырыс үшін ${payout.amount.tenge()}",
                         "Recorded: ${payout.amount.tenge()} for ${payout.orders} orders",
                     )
+                    loadPayouts()
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /**
+     * Собрать реестр на всех сразу и сразу же отдать файл.
+     *
+     * Два шага у сервера, один у человека: сборка и скачивание идут
+     * подряд, потому что реестр, который собрали и не загрузили в банк,
+     * держит чужие заказы закрытыми и никому не помогает. Если файл не
+     * скачался — номер реестра остаётся в тосте, и его забирают кнопкой
+     * у строки истории.
+     */
+    fun payAll(note: String = "") {
+        scope.launch {
+            runCatching { api.adminPayBatch(note) }
+                .onSuccess { batch ->
+                    codeToast = false
+                    downloadRegistry(batch.batchId)
+                    val skipped = batch.skipped
+                    toast = buildString {
+                        append(
+                            t(
+                                "Реестр ${batch.batchId}: ${batch.total.tenge()} на ${batch.payouts.size} заведений",
+                                "${batch.batchId} тізілімі: ${batch.payouts.size} мекемеге ${batch.total.tenge()}",
+                                "Registry ${batch.batchId}: ${batch.total.tenge()} to ${batch.payouts.size} venues",
+                            ),
+                        )
+                        // Пропущенных называем поимённо: это не сводка,
+                        // а список тех, кому сегодня не придёт.
+                        if (skipped.isNotEmpty()) {
+                            append(
+                                t(
+                                    ". Без реквизитов: ",
+                                    ". Деректемелерсіз: ",
+                                    ". No details: ",
+                                ),
+                            )
+                            append(skipped.joinToString(", ") { it.name })
+                        }
+                    }
+                    loadPayouts()
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /** Забрать файл реестра ещё раз: банк его не принял, браузер потерял. */
+    fun downloadRegistry(batchId: String) {
+        scope.launch {
+            runCatching { api.adminPayoutRegistry(batchId) }
+                .onSuccess { downloadBytes(it, "sarqyt-$batchId.csv", "text/csv") }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
+    /**
+     * Перевод переехал: отдан банку, сошёлся с выпиской, вернулся.
+     *
+     * Возврат — единственная кнопка здесь, которая двигает деньги
+     * обратно: заказы возвращаются в очередь и уедут следующим реестром.
+     */
+    fun setPayoutStatus(payoutId: String, status: PayoutStatus, note: String = "") {
+        scope.launch {
+            runCatching { api.adminSetPayoutStatus(payoutId, status, note) }
+                .onSuccess {
+                    codeToast = false
+                    toast = when (status) {
+                        PayoutStatus.SENT -> t("Реестр отдан банку", "Тізілім банкке берілді", "Registry handed to the bank")
+                        PayoutStatus.SETTLED -> t("Сошлось с выпиской", "Үзіндімен сәйкес келді", "Matched the statement")
+                        PayoutStatus.RETURNED -> t(
+                            "Возврат: заказы вернулись в очередь",
+                            "Қайтарым: тапсырыстар кезекке оралды",
+                            "Returned: the orders are back in the queue",
+                        )
+                        PayoutStatus.PENDING -> t("Перевод в реестре", "Аударым тізілімде", "Payout is in the registry")
+                    }
                     loadPayouts()
                 }
                 .onFailure { toast = it.userMessage() }
@@ -514,6 +658,29 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Завести заведение руками.
+     *
+     * Код кабинета показывается один раз — в базе только хеш, — поэтому
+     * тост держится до закрытия, как и при одобрении заявки.
+     */
+    fun createMerchant(request: CreateMerchantRequest, onDone: () -> Unit) {
+        scope.launch {
+            runCatching { api.adminCreateMerchant(request) }
+                .onSuccess {
+                    codeToast = true
+                    toast = t(
+                        "«${request.name}» заведено. Код кабинета: ${it.loginCode} — запишите, он показывается один раз.",
+                        "«${request.name}» қосылды. Кабинет коды: ${it.loginCode} — жазып алыңыз, ол бір рет көрсетіледі.",
+                        "“${request.name}” is created. Dashboard code: ${it.loginCode} — write it down, it is shown once.",
+                    )
+                    onDone()
+                    loadMerchants()
+                }
+                .onFailure { codeToast = false; toast = it.userMessage() }
+        }
+    }
+
     fun approveApplication(
         app: AdminApplicationDto,
         lat: Double,
@@ -530,7 +697,13 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
             }
                 .onSuccess {
                     codeToast = true
-                    toast = if (it.ownerCanSignInHimself) {
+                    toast = if (it.codeEmailed) {
+                        t(
+                            "«${app.name}» подключено. Код кабинета ${it.loginCode} отправлен владельцу на почту.",
+                            "«${app.name}» қосылды. Кабинет коды ${it.loginCode} иесінің поштасына жіберілді.",
+                            "“${app.name}” is connected. Dashboard code ${it.loginCode} was emailed to the owner.",
+                        )
+                    } else if (it.ownerCanSignInHimself) {
                         t(
                             "«${app.name}» подключено. Код кабинета: ${it.loginCode} — запишите. Владелец ${it.ownerPhone} войдёт по своему номеру.",
                             "«${app.name}» қосылды. Кабинет коды: ${it.loginCode} — жазып алыңыз. Иесі ${it.ownerPhone} өз нөмірімен кіреді.",
@@ -589,6 +762,68 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         t("Сессии сброшены", "Сеанстар тоқтатылды", "Sessions revoked"),
     ) {
         api.adminRevoke(type, id)
+    }
+
+    // ── Поддержка ────────────────────────────────────────────
+
+    fun loadSupport() {
+        scope.launch {
+            runCatching { api.adminSupportQueue() }
+                .onSuccess { supportTickets = it.tickets; supportAwaiting = it.awaiting }
+                .onFailure { failed(it) }
+        }
+    }
+
+    /** Открыть переписку. Сервер помечает её прочитанной самим фактом открытия. */
+    fun openSupportTicket(id: String) {
+        supportTicketId = id
+        supportThread = null
+        scope.launch {
+            runCatching { api.adminSupportTicket(id) }
+                .onSuccess { supportThread = it }
+                .onFailure { failed(it) }
+        }
+    }
+
+    fun closeSupportTicket() {
+        supportTicketId = null
+        supportThread = null
+    }
+
+    /**
+     * Ответить.
+     *
+     * Очередь перечитывается сразу: отвеченная переписка должна уйти
+     * из ждущих, иначе на неё ответят второй раз.
+     */
+    fun replySupport(text: String, onSent: () -> Unit = {}) {
+        val id = supportTicketId ?: return
+        val message = text.trim()
+        if (message.isEmpty() || supportSending) return
+        supportSending = true
+        scope.launch {
+            runCatching { api.adminSupportReply(id, message) }
+                .onSuccess {
+                    if (supportTicketId == id) { supportThread = it; onSent() }
+                    loadSupport()
+                }
+                .onFailure { toast = it.userMessage() }
+            supportSending = false
+        }
+    }
+
+    fun setSupportStatus(status: SupportTicketStatus) {
+        val id = supportTicketId ?: return
+        act(
+            if (status == SupportTicketStatus.CLOSED) {
+                t("Переписка закрыта", "Жазысу жабылды", "Ticket closed")
+            } else {
+                t("Переписка открыта заново", "Жазысу қайта ашылды", "Ticket reopened")
+            },
+        ) {
+            supportThread = api.adminSupportStatus(id, status)
+            loadSupport()
+        }
     }
 
     private fun act(success: String, block: suspend () -> Unit) {

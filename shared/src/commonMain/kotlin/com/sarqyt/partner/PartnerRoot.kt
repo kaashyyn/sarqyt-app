@@ -62,7 +62,6 @@ import com.sarqyt.network.SarqytApi
 import com.sarqyt.network.SarqytApiException
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.platform.PartnerTokenStore
-import com.sarqyt.platform.SecureTokenStore
 import com.sarqyt.platform.QrCodeImage
 import com.sarqyt.platform.openUrl
 import com.sarqyt.platform.pickPhoto
@@ -131,13 +130,13 @@ private const val PARTNER_SITE = "https://partner.sarqytapp.com"
 private fun partnerDemoState(): PartnerUiState {
     val merchant = MerchantDto(
         id = "demo-cafe",
-        name = "Кафе Sarqyt",
+        name = "Демо-кафе Sarqyt",
         category = Category.CAFE,
         city = "almaty",
         address = "проспект Абая, 44",
         imageUrl = "https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=900&q=80",
-        payoutAccount = PayoutAccountDto("KZ123456789012345678", "CASPKZKA", "900101300123", "ИП Sarqyt Cafe"),
-        ownerEmail = "partner@sarqytapp.com",
+        payoutAccount = PayoutAccountDto("DEMO-NO-BANK-ACCOUNT", "DEMO", "000000000000", "DEMO — sample only"),
+        ownerEmail = "demo@example.invalid",
     )
     val listings = listOf(
         Listing(101, merchant.id, merchant.name, Category.CAFE, title = "Вечерний сюрприз-бокс", lat = 43.24, lng = 76.92, bagsLeft = 4, bagsTotal = 8, price = 1200, oldPrice = 2400, pickupTime = "21:00 – 22:30", address = merchant.address, description = "Свежая выпечка и блюда дня", imageUrl = merchant.imageUrl, reviewCount = 28),
@@ -167,6 +166,7 @@ private fun partnerDemoState(): PartnerUiState {
         dashboard = MerchantStateResponse(merchant, listings, orders),
         payouts = payouts,
         reviews = reviews,
+        contract = ContractDto("DEMO-001", com.sarqyt.api.ContractStatus.PREPARED, "Demo", "", "Demo"),
         demo = true,
     )
 }
@@ -205,16 +205,16 @@ data class PartnerUiState(
      *
      * App Store Review Guideline 5.1.1(v): приложение должно открываться
      * самим приложением, а не формой входа. Поэтому до аккаунта человек
-     * видит рабочий кабинет с примерными данными и может ходить по всем
-     * вкладкам; вход спрашивается на первом же действии, которое меняет
-     * что-то в настоящем заведении.
+     * видит кабинет с локальными примерами и может проверять действия.
+     * Демо не отправляет изменения на сервер и сбрасывается при перезапуске.
+     * Вход открывается только по явному нажатию кнопки «Войти».
      */
     val demo: Boolean = false,
     val language: PartnerLanguage = runCatching { PartnerLanguage.valueOf(loadPartnerLanguage()) }.getOrDefault(PartnerLanguage.RU),
 )
 
-class PartnerViewModel : ViewModel() {
-    private var token: String? = PartnerTokenStore.load() ?: SecureTokenStore.load()
+class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewModel() {
+    private var token: String? = initialToken
     private val api = SarqytApi(
         baseUrl = AppConfig.apiBaseUrl.ifBlank { "https://api.sarqytapp.com" },
         tokenProvider = { token },
@@ -262,27 +262,62 @@ class PartnerViewModel : ViewModel() {
             val auth = api.verifyPartner(email.trim(), code)
             token = auth.token
             PartnerTokenStore.save(auth.token)
-            mutable.update { it.copy(dashboard = api.partnerState(), hasSavedSession = true, loginOpen = false, demo = false) }
+            val dashboard = api.partnerState()
+            mutable.value = PartnerUiState(dashboard = dashboard, hasSavedSession = true, language = state.value.language)
         }
     }
 
-    fun refresh() = launchRequest {
+    fun loginByVenueCode(value: String) {
+        val code = value.trim().uppercase()
+        if (code.isBlank()) return
+        launchRequest(needsAccount = false) {
+            val auth = api.loginPartnerByVenueCode(code)
+            token = auth.token
+            PartnerTokenStore.save(auth.token)
+            val dashboard = api.partnerState()
+            mutable.value = PartnerUiState(dashboard = dashboard, hasSavedSession = true, language = state.value.language)
+        }
+    }
+
+    fun refresh() = launchRequest(demoAction = { it }) {
         val dashboard = api.partnerState()
         token?.let(PartnerTokenStore::save)
         mutable.update { it.copy(dashboard = dashboard, payouts = api.partnerPayouts(), hasSavedSession = true) }
     }
 
-    fun publishListing(title: String, description: String, photoUrl: String, price: Int, oldPrice: Int, bags: Int, date: String, from: String, to: String, kind: ListingKind) = launchRequest {
+    fun publishListing(title: String, description: String, photoUrl: String, price: Int, oldPrice: Int, bags: Int, date: String, from: String, to: String, kind: ListingKind) = launchRequest(demoAction = { state ->
+        val dashboard = requireNotNull(state.dashboard)
+        require(price > 0 && oldPrice >= price && bags in 1..99) { "Проверьте цену и количество" }
+        val sample = Listing(
+            id = (dashboard.listings.maxOfOrNull { it.id } ?: 100) + 1,
+            merchantId = dashboard.merchant.id, name = dashboard.merchant.name,
+            category = dashboard.merchant.category, kind = kind, title = title,
+            lat = 43.24, lng = 76.92, bagsLeft = bags, bagsTotal = bags,
+            price = price, oldPrice = oldPrice, pickupTime = "$from – $to",
+            address = dashboard.merchant.address, description = description,
+            imageUrl = photoUrl.ifBlank { dashboard.merchant.imageUrl },
+        )
+        state.copy(dashboard = dashboard.copy(listings = dashboard.listings + sample), notice = demoNotice(state))
+    }) {
         api.createPartnerListing(CreateListingRequest(description, price, oldPrice, bags, date, from, to, kind, title, photoUrl.trim()))
         mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Позиция опубликована", "Позиция жарияланды", "Item published")) }
     }
 
-    fun withdrawListing(id: Int) = launchRequest {
+    fun withdrawListing(id: Int) = launchRequest(demoAction = { state ->
+        state.copy(dashboard = state.dashboard?.let { it.copy(listings = it.listings.filterNot { listing -> listing.id == id }) }, notice = demoNotice(state))
+    }) {
         api.withdrawPartnerListing(id)
         mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Позиция снята", "Позиция алынып тасталды", "Item withdrawn")) }
     }
 
-    fun updateListing(listing: Listing, title: String, description: String, photoUrl: String, price: Int, oldPrice: Int, bags: Int, from: String, to: String) = launchRequest {
+    fun updateListing(listing: Listing, title: String, description: String, photoUrl: String, price: Int, oldPrice: Int, bags: Int, from: String, to: String) = launchRequest(demoAction = { state ->
+        require(price > 0 && oldPrice >= price && bags in 1..99) { "Проверьте цену и количество" }
+        state.copy(dashboard = state.dashboard?.let { dashboard -> dashboard.copy(listings = dashboard.listings.map {
+            if (it.id == listing.id) it.copy(title = title, description = description,
+                imageUrl = photoUrl.ifBlank { dashboard.merchant.imageUrl }, price = price, oldPrice = oldPrice,
+                bagsLeft = bags, bagsTotal = bags, pickupTime = "$from – $to") else it
+        }) }, notice = demoNotice(state))
+    }) {
         api.updatePartnerListing(
             listing.id,
             UpdateListingRequest(
@@ -299,28 +334,53 @@ class PartnerViewModel : ViewModel() {
         mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Изменения сохранены", "Өзгерістер сақталды", "Changes saved")) }
     }
 
-    fun pickup(code: String) = launchRequest {
+    fun pickup(code: String) = launchRequest(demoAction = { state ->
+        val dashboard = requireNotNull(state.dashboard)
+        require(dashboard.orders.any { it.pickupCode == code && it.status == OrderStatus.ACTIVE }) { "Активный демо-заказ не найден. Код: 482731 или 613205" }
+        state.copy(dashboard = dashboard.copy(orders = dashboard.orders.map {
+            if (it.pickupCode == code && it.status == OrderStatus.ACTIVE) it.copy(status = OrderStatus.PICKED_UP) else it
+        }), pickupRevision = state.pickupRevision + 1, notice = demoNotice(state))
+    }) {
         api.confirmPartnerPickup(code)
         mutable.update { it.copy(dashboard = api.partnerState(), pickupRevision = it.pickupRevision + 1, notice = tr(it.language, "Заказ выдан", "Тапсырыс берілді", "Order handed over")) }
     }
 
-    fun noShow(id: String) = launchRequest {
+    fun noShow(id: String) = launchRequest(demoAction = { state ->
+        state.copy(dashboard = state.dashboard?.let { dashboard -> dashboard.copy(orders = dashboard.orders.map {
+            if (it.id == id && it.status == OrderStatus.ACTIVE) it.copy(status = OrderStatus.NO_SHOW) else it
+        }) }, notice = demoNotice(state))
+    }) {
         api.markPartnerNoShow(id)
         mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Отмечено: гость не пришёл", "Белгіленді: қонақ келмеді", "Marked as no-show")) }
     }
 
-    fun loadPayouts() = launchRequest(demoOpensLogin = false) { mutable.update { it.copy(payouts = api.partnerPayouts()) } }
-    fun loadReviews() = launchRequest(demoOpensLogin = false) { mutable.update { it.copy(reviews = api.partnerReviews()) } }
-    fun replyToReview(reviewId: String, text: String) = launchRequest {
+    fun loadPayouts() = launchRequest(demoAction = { it }) { mutable.update { it.copy(payouts = api.partnerPayouts()) } }
+    fun loadReviews() = launchRequest(demoAction = { it }) { mutable.update { it.copy(reviews = api.partnerReviews()) } }
+    fun replyToReview(reviewId: String, text: String) = launchRequest(demoAction = { state ->
+        require(text.isNotBlank()) { "Введите ответ" }
+        state.copy(reviews = state.reviews?.let { reviews -> reviews.copy(reviews = reviews.reviews.map {
+            if (it.id == reviewId) it.copy(merchantReply = text.trim()) else it
+        }) }, notice = demoNotice(state))
+    }) {
         api.replyToReview(reviewId, text)
         mutable.update { it.copy(reviews = api.partnerReviews(), notice = tr(it.language, "Ответ опубликован", "Жауап жарияланды", "Reply published")) }
     }
-    fun loadContract() = launchRequest(demoOpensLogin = false) { mutable.update { it.copy(contract = api.partnerContract()) } }
-    fun loadQr() = launchRequest { mutable.update { it.copy(pickupQr = api.partnerPickupQr()) } }
+    fun loadContract() = launchRequest(demoAction = { it }) { mutable.update { it.copy(contract = api.partnerContract()) } }
+    fun loadQr() = launchRequest(demoAction = { state ->
+        state.copy(pickupQr = MerchantPickupQrResponse("DEMO", "sarqyt-demo://pickup/DEMO-ONLY", ""))
+    }) { mutable.update { it.copy(pickupQr = api.partnerPickupQr()) } }
     fun dismissQr() = mutable.update { it.copy(pickupQr = null) }
 
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
     fun pickAndUploadPhoto(onUploaded: (String) -> Unit) {
-        if (state.value.demo) return openLogin()
+        if (state.value.demo) {
+            pickPhoto(onResult = { bytes, mime ->
+                val url = "data:$mime;base64," + kotlin.io.encoding.Base64.encode(bytes)
+                onUploaded(url)
+                mutable.update { it.copy(notice = demoNotice(it)) }
+            }, onError = { message -> mutable.update { it.copy(error = message) } })
+            return
+        }
         pickPhoto(onResult = { bytes, mime ->
             viewModelScope.launch {
                 mutable.update { it.copy(photoUploading = true, error = "") }
@@ -332,17 +392,25 @@ class PartnerViewModel : ViewModel() {
         }, onError = { message -> mutable.update { it.copy(error = message) } })
     }
 
-    fun downloadContract() = launchRequest {
+    fun downloadContract() = launchRequest(demoAction = { state ->
+        shareFile("SARQYT PARTNER — DEMO DOCUMENT\nSample only. No legal effect, no real signature or bank transfer.\nVenue: Demo Cafe. Contract: DEMO-001.".encodeToByteArray(), "demo-contract.txt", "text/plain")
+        state
+    }) {
         val number = state.value.contract?.number ?: "sarqyt"
         shareFile(api.partnerContractDocument(), "contract-$number.pdf", "application/pdf")
     }
 
-    fun downloadSignature() = launchRequest {
+    fun downloadSignature() = launchRequest(demoAction = { state ->
+        state.copy(notice = tr(state.language, "Демо: настоящая ЭЦП не создаётся", "Демо: нақты ЭЦҚ жасалмайды", "Demo: no real digital signature is created"))
+    }) {
         val number = state.value.contract?.number ?: "sarqyt"
         shareFile(api.partnerContractSignature(), "signature-$number.p7s", "application/pkcs7-signature")
     }
 
-    fun startMobileSign() = launchRequest {
+    fun startMobileSign() = launchRequest(demoAction = { state ->
+        state.copy(contract = state.contract?.copy(status = com.sarqyt.api.ContractStatus.SIGNED, signerName = "DEMO — sample only"),
+            notice = tr(state.language, "Демо-подписание завершено. Юридической силы нет.", "Демо қол қою аяқталды. Заңды күші жоқ.", "Demo signing completed. No legal effect."))
+    }) {
         val session = api.startPartnerMobileSign()
         mutable.update { it.copy(mobileSign = session) }
         openUrl(session.deeplink)
@@ -369,9 +437,27 @@ class PartnerViewModel : ViewModel() {
         }
     }
 
-    fun saveProfile(name: String, address: String, imageUrl: String, iban: String, bic: String, bin: String, recipient: String) = launchRequest {
+    fun saveProfile(name: String, address: String, imageUrl: String, iban: String, bic: String, bin: String, recipient: String) = launchRequest(demoAction = { state ->
+        require(name.isNotBlank() && address.isNotBlank()) { "Укажите название и адрес" }
+        state.copy(dashboard = state.dashboard?.let { it.copy(merchant = it.merchant.copy(name = name, address = address,
+            imageUrl = imageUrl, payoutAccount = PayoutAccountDto(iban, bic, bin, recipient))) }, notice = demoNotice(state))
+    }) {
         api.updatePartnerProfile(UpdateMerchantProfileRequest(name, address, imageUrl, PayoutAccountDto(iban, bic, bin, recipient)))
         mutable.update { it.copy(dashboard = api.partnerState(), payouts = api.partnerPayouts(), notice = tr(it.language, "Профиль сохранён", "Профиль сақталды", "Profile saved")) }
+    }
+
+    override fun onCleared() {
+        api.close()
+        super.onCleared()
+    }
+
+    private fun demoNotice(state: PartnerUiState) = tr(state.language,
+        "Сохранено только в демо. Покупатели этого не увидят.",
+        "Тек демода сақталды. Сатып алушыларға көрінбейді.",
+        "Saved in demo only. Not visible to customers.")
+
+    fun resetDemo() {
+        if (state.value.demo) mutable.value = partnerDemoState().copy(language = state.value.language)
     }
 
     fun logout() {
@@ -386,31 +472,39 @@ class PartnerViewModel : ViewModel() {
     }
 
     /**
-     * @param demoOpensLogin действие затеял человек, и в демо ему нужен вход.
-     *   Экраны, которые подгружают себя сами при открытии вкладки, ставят
-     *   `false`: иначе переход на «Договор» открывал форму входа так, будто
-     *   её попросили, — человек её не звал.
-     * @param needsAccount запросу нужен уже вошедший партнёр. Сам вход ставит
-     *   `false`: он и выполняется как раз из демо-кабинета, а с проверкой
-     *   «Получить код» молча ничего не делала — форма входа была мёртвой
-     *   у каждого, кто ещё не вошёл, то есть у всех новых партнёров.
+     * Удаление кабинета (App Store 5.1.1(v)). Сервер может отказать, пока
+     * есть оплаченные заказы, — тогда кабинет остаётся и видна причина.
      */
+    fun deleteAccount() = launchRequest {
+        api.deletePartnerAccount()
+        token = null
+        PartnerTokenStore.clear()
+        val language = state.value.language
+        mutable.value = partnerDemoState().copy(
+            language = language,
+            notice = tr(language, "Аккаунт заведения удалён", "Мекеме аккаунты жойылды", "Venue account deleted"),
+        )
+    }
+
+    /** All account actions stop at this boundary in demo mode; only local state is changed.
+     * Authentication is the explicit exception (`needsAccount = false`). */
     private fun launchRequest(
-        demoOpensLogin: Boolean = true,
+        demoAction: (PartnerUiState) -> PartnerUiState = { it },
         needsAccount: Boolean = true,
         block: suspend () -> Unit,
     ) {
-        // Единственная точка, через которую кабинет ходит на сервер. Поэтому
-        // и проверка здесь одна: в демо запрос без токена всё равно вернёт 401.
+        // Never execute the network block for a demo account.
         if (needsAccount && state.value.demo) {
-            if (demoOpensLogin) openLogin()
+            runCatching { demoAction(state.value).copy(error = "") }
+                .onSuccess { mutable.value = it }
+                .onFailure { error -> mutable.update { it.copy(error = error.message ?: "Demo error") } }
             return
         }
         viewModelScope.launch {
             mutable.update { it.copy(loading = true, error = "") }
             runCatching { block() }
                 .onFailure { failure ->
-                    if (failure is SarqytApiException && failure.code == ErrorCode.UNAUTHORIZED) {
+                    if (needsAccount && failure is SarqytApiException && failure.code == ErrorCode.UNAUTHORIZED) {
                         // Сессия протухла. Возвращаем демо-кабинет, а не пустой
                         // экран «Возвращаем вас в кабинет»: без dashboard человек
                         // оставался на нём навсегда, и выйти можно было только
@@ -542,6 +636,32 @@ private fun PartnerSessionRestore(state: PartnerUiState, vm: PartnerViewModel) {
  */
 @Composable
 private fun PartnerLogin(state: PartnerUiState, vm: PartnerViewModel) {
+    var emailLogin by remember { mutableStateOf(false) }
+    var venueCode by remember { mutableStateOf("") }
+    if (!emailLogin) {
+        Column(
+            Modifier.fillMaxSize().sarqytBackground().safeDrawingPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            TextButton(onClick = vm::closeLogin, enabled = !state.loading) { Text(pt("Назад", "Артқа", "Back")) }
+            SectionTitle(pt("Вход в кабинет", "Кабинетке кіру", "Dashboard sign in"),
+                pt("Введите уникальный код вашего заведения, который вы получили от Sarqyt.",
+                    "Sarqyt берген мекемеңіздің бірегей кодын енгізіңіз.",
+                    "Enter the unique venue code provided by Sarqyt."))
+            PartnerField(venueCode, { venueCode = it.trim().uppercase().take(64) },
+                pt("Код заведения", "Мекеме коды", "Venue code"))
+            if (state.error.isNotBlank()) Text(state.error, color = danger())
+            Button(onClick = { vm.loginByVenueCode(venueCode) }, enabled = !state.loading && venueCode.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Text(if (state.loading) pt("Входим…", "Кіру…", "Signing in…") else pt("Войти", "Кіру", "Sign in"))
+            }
+            TextButton(onClick = { vm.changeEmail(); emailLogin = true }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) {
+                Text(pt("Войти по рабочей почте", "Жұмыс поштасымен кіру", "Sign in with work email"))
+            }
+        }
+        return
+    }
     AuthScreen(
         isLoading = state.loading,
         codeSent = state.codeRequested,
@@ -550,7 +670,7 @@ private fun PartnerLogin(state: PartnerUiState, vm: PartnerViewModel) {
         onRequestCode = vm::requestCode,
         onVerify = vm::verify,
         onChangePhone = vm::changeEmail,
-        onDismiss = vm::closeLogin,
+        onDismiss = { vm.changeEmail(); emailLogin = false },
         title = pt("Вход в кабинет", "Кабинетке кіру", "Dashboard sign in"),
         subtitle = pt(
             "Код придёт на рабочую почту заведения — пароль не нужен.",
@@ -669,7 +789,12 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
                 Column(Modifier.padding(padding).fillMaxSize()) {
                     if (state.demo) DemoStrip(vm)
                     if (tab <= 6) DashboardContent(tab, data, state, vm, Modifier.fillMaxSize())
-                    else MoreScreen(data, state, vm, Modifier.fillMaxSize(), onOpen = { tab = it })
+                    // Сообщения рисует DashboardContent, а «Ещё» живёт вне его:
+                    // здесь терялись и «Аккаунт заведения удалён», и отказ удаления.
+                    else Box(Modifier.fillMaxSize()) {
+                        MoreScreen(data, state, vm, Modifier.fillMaxSize(), onOpen = { tab = it })
+                        StatusToast(state)
+                    }
                 }
             }
         }
@@ -736,7 +861,7 @@ private fun DemoStrip(vm: PartnerViewModel) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                pt("Так выглядит кабинет. Войдите, чтобы вести своё.", "Кабинет осылай көрінеді. Өзіңіздікін жүргізу үшін кіріңіз.", "This is how the dashboard looks. Sign in to run your own."),
+                pt("Можно пробовать: изменения только на этом устройстве. Реальных заказов и платежей нет.", "Өзгерістер тек осы құрылғыда. Нақты тапсырыстар мен төлемдер жоқ.", "Try it: changes stay on this device. No real orders or payments."),
                 color = inkSoft(),
                 fontSize = 12.5.sp,
                 lineHeight = 17.sp,
@@ -785,6 +910,10 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
             }
         }
         if (state.demo) {
+            item { AccountDeletionEntry(state, vm) }
+            item { OutlinedButton(onClick = vm::resetDemo, modifier = Modifier.fillMaxWidth()) {
+                Text(pt("Сбросить демо", "Демоны қалпына келтіру", "Reset demo"))
+            } }
             // Заведения, которого ещё нет в Sarqyt, тут и заявка: до анкеты
             // на сайте из приложения иначе не дойти.
             item {
@@ -803,7 +932,18 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
                     Text(pt("Выйти из кабинета", "Кабинеттен шығу", "Sign out"), color = danger(), fontWeight = FontWeight.SemiBold)
                 }
             }
+            item { DeleteAccountButton(state, vm) }
         }
+    }
+}
+
+/** Ошибка или сообщение внизу экрана — над вкладками кабинета и над «Ещё». */
+@Composable
+private fun BoxScope.StatusToast(state: PartnerUiState) {
+    if (state.error.isNotBlank()) {
+        Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.error, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer) }
+    } else if (state.notice.isNotBlank()) {
+        Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = SarqytGreenDarker, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.notice, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = Color.White) }
     }
 }
 
@@ -871,11 +1011,7 @@ private fun DashboardContent(tab: Int, data: MerchantStateResponse, state: Partn
             5 -> ContractScreen(state, contentModifier, vm)
             else -> ProfileScreen(state, contentModifier, vm)
         }
-        if (state.error.isNotBlank()) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.error, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer) }
-        } else if (state.notice.isNotBlank()) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = SarqytGreenDarker, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.notice, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = Color.White) }
-        }
+        StatusToast(state)
     }
 }
 
@@ -897,7 +1033,7 @@ private fun PickupQrDialog(url: String, onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    pt(
+                    if (url.startsWith("sarqyt-demo:")) pt("Демо-QR: не подтверждает настоящие заказы. Выдачу можно проверить кодом 482731 на вкладке «Сегодня».", "Демо-QR нақты тапсырысты растамайды. «Бүгін» бөлімінде 482731 кодын қолданыңыз.", "Demo QR: cannot confirm real orders. Try pickup code 482731 on Today.") else pt(
                         "Гость сканирует код камерой телефона и подтверждает получение заказа.",
                         "Қонақ кодты телефон камерасымен сканерлеп, тапсырысты алғанын растайды.",
                         "The guest scans the code and confirms collection.",
@@ -1104,7 +1240,7 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
                 }
             }
         }
-        item { SectionTitle(pt("Опубликованные", "Жарияланған", "Published"), pt("Гости видят их в приложении прямо сейчас", "Қонақтар оларды қазір қолданбада көреді", "Guests can see them in the app now")) }
+        item { SectionTitle(pt("Опубликованные", "Жарияланған", "Published"), if (state.demo) pt("Локальные примеры — покупателям не видны", "Жергілікті үлгілер — сатып алушыларға көрінбейді", "Local samples — not visible to customers") else pt("Гости видят их в приложении прямо сейчас", "Қонақтар оларды қазір қолданбада көреді", "Guests can see them in the app now")) }
         if (listings.isEmpty()) item { EmptyCard(pt("Сейчас нет опубликованных боксов", "Қазір жарияланған бокстар жоқ", "No published boxes")) }
         items(listings, key = { it.id }) { listing ->
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -1496,7 +1632,7 @@ private fun ContractScreen(state: PartnerUiState, modifier: Modifier, vm: Partne
                         Text(pt("Заполните банковские реквизиты в профиле. После этого договор появится автоматически.", "Профильде банк деректерін толтырыңыз. Содан кейін шарт автоматты түрде пайда болады.", "Complete the bank details in your profile; the contract will then appear automatically."), color = inkSoft())
                     } else {
                         Text("Договор ${contract.number}", color = ink(), fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                        Text(if (contract.status.name == "SIGNED") pt("Подписан", "Қол қойылған", "Signed") else pt("Ожидает подписи", "Қол қоюды күтуде", "Waiting for signature"), color = accent(), fontWeight = FontWeight.Bold)
+                        Text(if (state.demo && contract.status.name == "SIGNED") pt("Демо: подпись смоделирована", "Демо: қол қою үлгісі", "Demo: simulated signature") else if (contract.status.name == "SIGNED") pt("Подписан", "Қол қойылған", "Signed") else pt("Ожидает подписи", "Қол қоюды күтуде", "Waiting for signature"), color = accent(), fontWeight = FontWeight.Bold)
                         Text("Редакция ${contract.templateVersion}\nСоздан: ${contract.createdAt}", color = inkSoft())
                         if (contract.signerName.isNotBlank()) Text("Подписал: ${contract.signerName}", color = ink())
                         Spacer(Modifier.height(14.dp))
@@ -1505,7 +1641,7 @@ private fun ContractScreen(state: PartnerUiState, modifier: Modifier, vm: Partne
                             OutlinedButton(onClick = vm::downloadSignature, modifier = Modifier.fillMaxWidth()) { Text(pt("Скачать подпись (.p7s)", "Қолтаңбаны жүктеу (.p7s)", "Download signature (.p7s)")) }
                         } else {
                             Button(onClick = vm::startMobileSign, enabled = state.mobileSign == null, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (state.mobileSign == null) pt("Подписать через eGov Mobile", "eGov Mobile арқылы қол қою", "Sign with eGov Mobile") else pt("Ожидаем подпись…", "Қолтаңба күтілуде…", "Waiting for signature…"))
+                                Text(if (state.demo) pt("Проверить демо-подписание", "Демо қол қоюды тексеру", "Try demo signing") else if (state.mobileSign == null) pt("Подписать через eGov Mobile", "eGov Mobile арқылы қол қою", "Sign with eGov Mobile") else pt("Ожидаем подпись…", "Қолтаңба күтілуде…", "Waiting for signature…"))
                             }
                             state.mobileSign?.let { session ->
                                 Text("eGov Mobile открыт. Подтвердите подписание — статус обновится автоматически. Ссылка действует до ${session.expiresAt}.", color = inkSoft())
@@ -1532,6 +1668,7 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
     var recipient by remember(merchant.id) { mutableStateOf(merchant.payoutAccount.name) }
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 36.dp)) {
         item { SectionTitle(pt("Профиль", "Профиль", "Profile"), pt("Так заведение выглядит для покупателя и получает выплаты", "Мекеме сатып алушыға осылай көрінеді және төлем алады", "How guests see the venue and where payouts are sent")) }
+        item { AccountDeletionEntry(state, vm) }
         item {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, line())) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1552,7 +1689,81 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
                 }
             }
         }
-        item { Text("Город: ${merchant.city}\nКатегория: ${merchant.category.name}\nЦена за сервис: ${merchant.serviceFee} ₸ + 3%\nПочта входа: ${merchant.ownerEmail}", color = inkSoft(), lineHeight = 23.sp) }
+        item { Text("Город: ${merchant.city}\nКатегория: ${merchant.category.name}\nЦена за сервис: 25% от цены бокса\nПочта входа: ${merchant.ownerEmail}", color = inkSoft(), lineHeight = 23.sp) }
+    }
+}
+
+@Composable
+private fun AccountDeletionAction(onClick: () -> Unit, enabled: Boolean) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, danger().copy(alpha = if (enabled) .65f else .25f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = danger()),
+    ) {
+        Icon(SqIcons.DeleteForever, null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(pt("Удалить аккаунт", "Аккаунтты жою", "Delete account"), fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun AccountDeletionEntry(state: PartnerUiState, vm: PartnerViewModel) {
+    if (state.demo) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccountDeletionAction(onClick = vm::openLogin, enabled = !state.loading)
+            Text(pt("Для удаления своего аккаунта войдите в кабинет. Демо не создаёт аккаунт.",
+                "Аккаунтыңызды жою үшін кабинетке кіріңіз. Демо аккаунт жасамайды.",
+                "Sign in to delete your account. Demo mode does not create an account."), color = inkSoft())
+        }
+    } else DeleteAccountButton(state, vm)
+}
+
+/**
+ * Удаление аккаунта заведения с подтверждением — App Store 5.1.1(v).
+ * Стоит и в «Ещё» (телефон), и в «Профиле» (планшет с боковой навигацией).
+ */
+@Composable
+private fun DeleteAccountButton(state: PartnerUiState, vm: PartnerViewModel) {
+    var confirm by remember { mutableStateOf(false) }
+    AccountDeletionAction(onClick = { confirm = true }, enabled = !state.loading)
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = card(),
+            title = { Text(pt("Удалить аккаунт заведения?", "Мекеме аккаунтын жоясыз ба?", "Delete venue account?"), color = ink(), fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    pt(
+                        "Заведение исчезнет с витрины, боксы снимутся, а почта и телефон владельца, код входа и QR выдачи будут удалены. " +
+                            "Войти в кабинет снова будет нельзя. Договор и история выплат хранятся столько, сколько требует закон; " +
+                            "деньги по выданным заказам придут как обычно. Действие необратимо.",
+                        "Мекеме витринадан жоғалады, бокстар алынады, ал иесінің поштасы мен телефоны, кіру коды және беру QR-коды өшіріледі. " +
+                            "Кабинетке қайта кіру мүмкін болмайды. Шарт пен төлемдер тарихы заң талап ететін мерзімге сақталады; " +
+                            "берілген тапсырыстар бойынша ақша әдеттегідей түседі. Әрекет қайтарылмайды.",
+                        "The venue disappears from the storefront, its boxes are withdrawn, and the owner email, phone, sign-in code and pickup QR are deleted. " +
+                            "You will not be able to sign in again. The contract and payout history are kept only as long as the law requires; " +
+                            "money for handed-over orders arrives as usual. This cannot be undone.",
+                    ),
+                    color = inkSoft(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    vm.deleteAccount()
+                }) {
+                    Text(pt("Удалить", "Жою", "Delete"), color = danger(), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) {
+                    Text(pt("Отмена", "Болдырмау", "Cancel"), color = inkSoft())
+                }
+            },
+        )
     }
 }
 

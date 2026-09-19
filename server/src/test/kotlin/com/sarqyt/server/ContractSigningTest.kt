@@ -179,7 +179,7 @@ class ContractSigningTest {
         assertTrue("Пекарня «Тандыр»" in text, "название заведения")
         assertTrue(partnerBin in text, "БИН — по нему сверяется подпись")
         assertTrue("KZ86125KZT5004100100" in text, "счёт, на который уходят деньги")
-        assertTrue("350 тенге" in text, "цена за сервис — существенное условие")
+        assertTrue("25%" in text, "цена за сервис — существенное условие")
         assertTrue(Regex("Wectas").containsMatchIn(text), "вторая сторона договора")
 
         // Хеш считается по тем же байтам, что уходят в подпись.

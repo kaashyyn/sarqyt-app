@@ -111,7 +111,31 @@ fun AdminOrdersScreen(store: AdminStore) {
                     )
                 }
             } else {
-                store.orders.forEach { OrderCard(store, it) }
+                // По дням, от свежих к старым: сервер уже отдаёт заказы
+                // по убыванию времени, здесь они только делятся заголовками.
+                // Сверку с Kaspi Pay ведут за день, и граница дня должна
+                // быть видна, а не вычитываться из каждой строки.
+                val today = orderDayKey(currentIso())
+                val yesterday = orderDayKey(currentIso(daysAgo = 1))
+                store.orders.groupBy { orderDayKey(it.createdAt) }.forEach { (day, orders) ->
+                    Div({
+                        style {
+                            property("margin", "18px 0 6px")
+                            property("font-weight", "800")
+                            property("font-size", "15px")
+                        }
+                    }) {
+                        val label = orderDayLabel(orders.first().createdAt, L.current.code)
+                        Text(
+                            when (day) {
+                                today -> t("Сегодня, $label", "Бүгін, $label", "Today, $label")
+                                yesterday -> t("Вчера, $label", "Кеше, $label", "Yesterday, $label")
+                                else -> label
+                            } + " · " + t("заказов: ${orders.size}", "тапсырыс: ${orders.size}", "orders: ${orders.size}"),
+                        )
+                    }
+                    orders.forEach { OrderCard(store, it) }
+                }
             }
         }
     }
@@ -132,8 +156,24 @@ private fun OrderCard(store: AdminStore, order: AdminOrderDto) {
             Div({ classes(PS.rowSub) }) {
                 Text("${order.merchant} · ${order.city} · ${order.window}")
             }
+            // Строка для сверки с Kaspi Pay: имени и телефона плательщика
+            // Kaspi не отдаёт, поэтому платёж ищут по номеру операции, сумме
+            // и времени, а кто платил — видно по аккаунту Sarqyt.
+            val kaspiOperation = order.kaspiPaymentId?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+            if (kaspiOperation != null || order.customerPhone.isNotBlank()) {
+                Div({ classes(PS.rowSub, AS.mono) }) {
+                    Text(
+                        listOfNotNull(
+                            kaspiOperation?.let { t("операция Kaspi $it", "Kaspi операциясы $it", "Kaspi operation $it") },
+                            order.paidAt?.let { t("оплачено ${humanTime(it)}", "төленді ${humanTime(it)}", "paid ${humanTime(it)}") },
+                            order.customerPhone.takeIf { it.isNotBlank() },
+                            order.customerEmail.takeIf { it.isNotBlank() },
+                        ).joinToString(" · "),
+                    )
+                }
+            }
             Div({ classes(PS.rowSub) }) {
-                Text("${order.customer} · ${humanTime(order.createdAt)}")
+                Text("${order.customer} · ${orderTime(order.createdAt, L.current.code)}")
                 // Статус платежа появляется, только когда он расходится
                 // с ожиданием: у нормального заказа это всегда SUCCESS,
                 // и повторять это в каждой строке — только шум.
@@ -192,6 +232,35 @@ private fun statusClass(status: OrderStatus): String = when (status) {
  * в часовой пояс браузера делает сам движок, ему виднее.
  */
 internal fun humanTime(iso: String): String = formatTime(iso, L.current.code)
+
+/**
+ * День заказа по Астане: «2026-09-17». Ключ группировки, а не подпись —
+ * по часовому поясу браузера заказ в 23:30 по Алматы у админа в другом
+ * поясе уезжал бы в соседний день.
+ */
+private fun orderDayKey(iso: String): String = runCatching {
+    js("new Date(iso).toLocaleDateString('en-CA',{timeZone:'Asia/Almaty'})") as String
+}.getOrDefault(iso.take(10))
+
+/** Подпись дня: «17 сентября». */
+private fun orderDayLabel(iso: String, locale: String): String = runCatching {
+    js("new Date(iso).toLocaleDateString(locale,{day:'numeric',month:'long',timeZone:'Asia/Almaty'})") as String
+}.getOrDefault(iso.take(10))
+
+/** Время заказа внутри дня: «18:23». Дата уже стоит в заголовке группы. */
+private fun orderTime(iso: String, locale: String): String = runCatching {
+    js("new Date(iso).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Almaty'})") as String
+}.getOrDefault(iso)
+
+/** Текущий момент (или [daysAgo] суток назад) в ISO — для «Сегодня» и «Вчера». */
+private fun currentIso(daysAgo: Int = 0): String = isoMsAgo(daysAgo * 86_400_000.0)
+
+/**
+ * Отдельная функция ради `js(...)`: вставка видит только имена аргументов,
+ * у локальных значений компилятор их не сохраняет — `ms` из тела
+ * [currentIso] в собранном бандле превратилась бы в ReferenceError.
+ */
+private fun isoMsAgo(ms: Double): String = js("new Date(Date.now() - ms).toISOString()") as String
 
 /**
  * Локаль приходит параметром, а не берётся внутри из [L]: вставка `js(...)`

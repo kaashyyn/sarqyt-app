@@ -12,6 +12,7 @@ import platform.Foundation.writeToFile
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIActivityViewController
+import platform.UIKit.popoverPresentationController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
@@ -70,7 +71,21 @@ actual fun dataStoreFilePath(): String {
 
 actual fun nowEpochSeconds(): Long = NSDate().timeIntervalSince1970.toLong()
 
-private fun topController() = UIApplication.sharedApplication.keyWindow?.rootViewController
+private fun avatarPath() = (dataStoreFilePath().substringBeforeLast('/') + "/avatar.img").toPath()
+
+actual fun saveAvatar(bytes: ByteArray?) {
+    if (bytes == null) FileSystem.SYSTEM.delete(avatarPath(), mustExist = false)
+    else FileSystem.SYSTEM.write(avatarPath()) { write(bytes) }
+}
+
+actual fun loadAvatar(): ByteArray? =
+    avatarPath().takeIf { FileSystem.SYSTEM.exists(it) }?.let { path -> FileSystem.SYSTEM.read(path) { readByteArray() } }
+
+private fun topController(): platform.UIKit.UIViewController? {
+    var controller = UIApplication.sharedApplication.keyWindow?.rootViewController
+    while (controller?.presentedViewController != null) controller = controller.presentedViewController
+    return controller
+}
 
 @OptIn(ExperimentalForeignApi::class)
 private fun NSData.toByteArray(): ByteArray = ByteArray(length.toInt()).also { out ->
@@ -112,6 +127,12 @@ actual fun shareFile(bytes: ByteArray, fileName: String, mimeType: String) {
     runCatching { FileSystem.SYSTEM.write(path.toPath()) { write(bytes) } }.getOrElse { return }
     val controller = topController() ?: return
     val share = UIActivityViewController(listOf(NSURL.fileURLWithPath(path)), null)
+    // iPad requires an anchor for its share popover; without it presentation throws an exception.
+    share.popoverPresentationController?.let { popover ->
+        popover.sourceView = controller.view
+        popover.sourceRect = controller.view.bounds
+        popover.permittedArrowDirections = 0uL
+    }
     controller.presentViewController(share, animated = true, completion = null)
 }
 

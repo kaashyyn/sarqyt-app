@@ -137,7 +137,7 @@ class PaymentWebhookRouteTest {
         val paymentId = newPaymentId()
 
         val response = client.sendWebhook(
-            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":1586,"currency":"$KZT"}""",
+            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":1500,"currency":"$KZT"}""",
         )
 
         assertEquals(HttpStatusCode.OK, response.status)
@@ -150,7 +150,7 @@ class PaymentWebhookRouteTest {
         application { server() }
         val paymentId = newPaymentId()
         val body =
-            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":1586,"currency":"$KZT"}"""
+            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":1500,"currency":"$KZT"}"""
 
         repeat(3) {
             assertEquals(HttpStatusCode.OK, client.sendWebhook(body).status, "повтор обязан отвечать 200")
@@ -165,7 +165,7 @@ class PaymentWebhookRouteTest {
         val paymentId = newPaymentId()
 
         val response = client.sendWebhook(
-            """{"paymentId":"$paymentId","status":"SUCCESS","amount":1586}""",
+            """{"paymentId":"$paymentId","status":"SUCCESS","amount":1500}""",
             signature = "0".repeat(64),
         )
 
@@ -181,7 +181,7 @@ class PaymentWebhookRouteTest {
         val old = Instant.now().minus(30, ChronoUnit.MINUTES).epochSecond
 
         val response = client.sendWebhook(
-            """{"paymentId":"$paymentId","status":"SUCCESS","amount":1586}""",
+            """{"paymentId":"$paymentId","status":"SUCCESS","amount":1500}""",
             timestamp = old,
         )
 

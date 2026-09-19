@@ -2,18 +2,22 @@ package com.sarqyt.ui.theme
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -48,7 +52,7 @@ fun SarqytBackground(
  * Тот же фон модификатором — для экранов со своим корнем: профиль
  * рисует себя сам и в [SarqytBackground] не заворачивается.
  *
- * Рисуется через [drawBehind], а не двумя `background(...)`: положение
+ * Статичный рисунок кэшируется до смены размера, плотности или темы; положение
  * пятен задано в долях от размера экрана, а размер здесь уже известен.
  * С долями внутри `Brush.radialGradient` пятно считается от меньшей
  * стороны и на планшете сжимается в кружок посреди экрана.
@@ -57,36 +61,11 @@ fun SarqytBackground(
 fun Modifier.sarqytBackground(): Modifier {
     val isDark = LocalDarkTheme.current
     val base = if (isDark) DarkBackground else SlateBackground
-    // Ночью свет добавляем, днём — подкрашиваем: на белом фоне то же
-    // свечение мятой читается как грязь, а мягкая заливка — как воздух.
-    val topGlow = if (isDark) SarqytMint.copy(alpha = 0.16f) else SarqytGreenExtraLight
-    val bottomGlow = if (isDark) SarqytGreen.copy(alpha = 0.13f) else SarqytGreenLight.copy(alpha = 0.55f)
+    // Обычная заливка, а не растровый кэш: фон теперь однотонный, а
+    // полноэкранная картинка под лентой перерисовывалась на каждом кадре
+    // прокрутки и заметно тормозила её на iPhone.
+    return this.background(base)
 
-    // Орнамент тот же, что на сайте: пары бараньих рогов (қошқар мүйіз)
-    // по углам и в центре плитки, ромбы-тұмарша на серединах сторон.
-    // Контуры строятся один раз — дальше плитка просто повторяется.
-    val horns = remember { hornsTile() }
-    val diamonds = remember { diamondsTile() }
-    val ornamentColor = if (isDark) Color.White else SarqytGreenDarker
-
-    return drawBehind {
-        drawRect(base)
-        drawRect(
-            Brush.radialGradient(
-                colors = listOf(topGlow, Color.Transparent),
-                center = Offset(size.width * 0.12f, size.height * 0.02f),
-                radius = size.minDimension * 1.15f,
-            ),
-        )
-        drawRect(
-            Brush.radialGradient(
-                colors = listOf(bottomGlow, Color.Transparent),
-                center = Offset(size.width * 0.95f, size.height * 0.88f),
-                radius = size.minDimension * 0.95f,
-            ),
-        )
-        drawOrnament(horns, diamonds, ornamentColor, isDark)
-    }
 }
 
 /** Тёмно-зелёное бренд-полотно для входа: глубина и ою, но без листьев. */
@@ -94,7 +73,7 @@ fun Modifier.sarqytBackground(): Modifier {
 fun Modifier.sarqytBrandBackground(): Modifier {
     val horns = remember { hornsTile() }
     val diamonds = remember { diamondsTile() }
-    return drawBehind {
+    return cachedBackground {
         drawRect(
             Brush.linearGradient(
                 listOf(Color(0xFF119D70), Color(0xFF075036)),
@@ -117,6 +96,29 @@ fun Modifier.sarqytBrandBackground(): Modifier {
             )
         )
         drawOrnament(horns, diamonds, Color.White, true)
+    }
+}
+
+/**
+ * Rasterize only the static background, never the scrolling content.
+ * drawWithCache invalidates this image on size/density/theme changes.
+ * A viewport-sized image replaces repeated gradient and path rendering on iOS.
+ */
+private fun Modifier.cachedBackground(draw: DrawScope.() -> Unit): Modifier = drawWithCache {
+    val width = kotlin.math.ceil(size.width).toInt()
+    val height = kotlin.math.ceil(size.height).toInt()
+    if (width <= 0 || height <= 0) {
+        onDrawBehind { }
+    } else {
+        val bitmap = ImageBitmap(width, height)
+        CanvasDrawScope().draw(
+            density = this,
+            layoutDirection = layoutDirection,
+            canvas = Canvas(bitmap),
+            size = size,
+            block = draw,
+        )
+        onDrawBehind { drawImage(bitmap) }
     }
 }
 

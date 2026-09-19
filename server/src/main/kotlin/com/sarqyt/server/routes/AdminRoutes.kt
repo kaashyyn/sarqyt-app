@@ -4,8 +4,11 @@ import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminLoginRequest
 import com.sarqyt.api.AdminReviewsResponse
+import com.sarqyt.api.SupportReplyRequest
+import com.sarqyt.api.SupportStatusRequest
 import com.sarqyt.api.ReviewVisibilityRequest
 import com.sarqyt.api.AdminMerchantsResponse
+import com.sarqyt.api.CreateMerchantRequest
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ErrorCode
@@ -17,6 +20,9 @@ import com.sarqyt.api.MerchantOwnerEmailRequest
 import com.sarqyt.api.MerchantOwnerPhoneRequest
 import com.sarqyt.api.MerchantPayoutAccountRequest
 import com.sarqyt.api.PayMerchantRequest
+import com.sarqyt.api.PayoutBatchRequest
+import com.sarqyt.api.PayoutStatusRequest
+import com.sarqyt.api.MarkRefundedRequest
 import com.sarqyt.api.OkResponse
 import com.sarqyt.api.CreateReferralRequest
 import com.sarqyt.api.ReferralActiveRequest
@@ -34,13 +40,19 @@ import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.Geocoder
 import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.ReferralService
-import com.sarqyt.server.service.NewsService
-import com.sarqyt.api.NewsUpsertRequest
+import com.sarqyt.server.service.ComingSoonService
+import com.sarqyt.api.ComingSoonUpsertRequest
 import com.sarqyt.server.service.ReviewService
+import com.sarqyt.server.service.SupportService
+import io.ktor.http.ContentDisposition
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -73,7 +85,8 @@ fun Route.adminRoutes(
     contracts: ContractService,
     reviews: ReviewService,
     referrals: ReferralService,
-    news: NewsService,
+    comingSoon: ComingSoonService,
+    support: SupportService,
 ) {
     if (!config.adminEnabled) return
 
@@ -117,12 +130,38 @@ fun Route.adminRoutes(
         get(paths.overview) { call.respond(admin.overview()) }
 
         get(paths.reviews) { call.respond(AdminReviewsResponse(reviews.forModeration())) }
-        get(paths.news) { call.respond(news.all()) }
-        post(paths.news) { call.respond(news.upsert(call.receive<NewsUpsertRequest>())) }
-        delete("${paths.news}/{id}") { news.delete(call.parameters["id"].orEmpty()); call.respond(OkResponse()) }
+        // «Скоро в Sarqyt»: список правит тот, кто договаривается с заведением.
+        get(paths.comingSoon) { call.respond(comingSoon.all()) }
+        post(paths.comingSoon) { call.respond(comingSoon.upsert(call.receive<ComingSoonUpsertRequest>())) }
+        delete("${paths.comingSoon}/{id}") {
+            comingSoon.delete(call.parameters["id"].orEmpty()); call.respond(OkResponse())
+        }
         patch(paths.reviewVisibility("{id}")) {
             val body = call.receive<ReviewVisibilityRequest>()
             call.respond(reviews.setHidden(call.parameters["id"].orEmpty(), body.hidden))
+        }
+
+        // ── Поддержка ────────────────────────────────────────
+
+        // Очередь: ждущие ответа сверху. Открытая переписка сразу же
+        // считается прочитанной — отдельной кнопки «прочитано» нет,
+        // отвечает один человек и помечать что-то для себя ему незачем.
+        get(paths.support) { call.respond(support.queue()) }
+
+        get(paths.supportTicket("{id}")) {
+            call.respond(support.ticket(call.parameters["id"].orEmpty()))
+        }
+
+        post(paths.supportReply("{id}")) {
+            val body = call.receive<SupportReplyRequest>()
+            call.respond(support.reply(call.parameters["id"].orEmpty(), body.text))
+        }
+
+        // Закрытие не запрещает человеку писать: следующим сообщением
+        // переписка открывается снова. Это отметка для очереди, не дверь.
+        patch(paths.supportStatus("{id}")) {
+            val body = call.receive<SupportStatusRequest>()
+            call.respond(support.setStatus(call.parameters["id"].orEmpty(), body.status))
         }
 
         // ── Безопасность ─────────────────────────────────────
@@ -278,9 +317,58 @@ fun Route.adminRoutes(
             call.respond(admin.payMerchant(id, body.note))
         }
 
+        // Реестр на всех сразу: переводы собираются здесь, а уходят
+        // файлом ниже — двумя запросами, потому что между «посчитали»
+        // и «загрузили в банк» человек может передумать, а суммы
+        // передумать уже не должны.
+        post(paths.payoutBatch) {
+            val body = runCatching { call.receive<PayoutBatchRequest>() }.getOrElse { PayoutBatchRequest() }
+            call.respond(admin.payBatch(body.note))
+        }
+
+        get("${paths.payouts}/batch/{batchId}/registry.csv") {
+            val batchId = call.parameters["batchId"].orEmpty()
+            val csv = admin.payoutRegistry(batchId)
+            // Имя файла с номером реестра: в загрузках банка их за месяц
+            // накапливается три десятка, и выбирать среди «registry.csv»
+            // приходится наугад.
+            call.response.header(
+                HttpHeaders.ContentDisposition,
+                ContentDisposition.Attachment
+                    .withParameter(ContentDisposition.Parameters.FileName, "sarqyt-$batchId.csv")
+                    .toString(),
+            )
+            call.respondText(csv, ContentType.Text.CSV)
+        }
+
+        patch("${paths.payouts}/{id}/status") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<PayoutStatusRequest>()
+            call.respond(admin.setPayoutStatus(id, body.status, body.note))
+        }
+
+        // ── Возвраты покупателям ─────────────────────────────
+        //
+        // Те же данные, что и в Telegram-боте: бот — пульт с телефона,
+        // а не отдельный источник правды.
+
+        get(paths.refunds) { call.respond(admin.refundQueue()) }
+
+        post("${paths.refunds}/{id}/done") {
+            val id = call.parameters["id"].orEmpty()
+            val body = runCatching { call.receive<MarkRefundedRequest>() }.getOrElse { MarkRefundedRequest() }
+            call.respond(admin.markRefunded(id, body.note))
+        }
+
         // ── Заведения ────────────────────────────────────────
 
         get(paths.merchants) { call.respond(AdminMerchantsResponse(admin.merchants())) }
+
+        // Заведение, заведённое руками: договорились раньше, чем оно
+        // дошло до формы на сайте.
+        post(paths.merchants) {
+            call.respond(admin.createMerchant(call.receive<CreateMerchantRequest>()))
+        }
 
         patch("${paths.merchants}/{id}/active") {
             val id = call.parameters["id"].orEmpty()

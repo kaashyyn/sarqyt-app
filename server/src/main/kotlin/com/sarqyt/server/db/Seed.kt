@@ -1,6 +1,7 @@
 package com.sarqyt.server.db
 
 import com.sarqyt.model.Category
+import com.sarqyt.model.ListingKind
 import com.sarqyt.server.Config
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.randomToken
@@ -35,6 +36,26 @@ private data class SeedMerchant(
     val bags: Int,
     val from: String,
     val to: String,
+    /**
+     * Конкретные позиции этого заведения — «Пицца Маргарита», «Круассан».
+     *
+     * У бокса состав неизвестен, у позиции человек знает, за чем идёт,
+     * и берёт её даже тогда, когда бокс бы не взял. Заведения выставляют
+     * и то, и другое одним вечером, поэтому демо-каталог без позиций
+     * показывал только половину продукта: витрина из одинаковых
+     * «Сюрприз-боксов» не отвечает на вопрос «что взять».
+     */
+    val items: List<SeedItem> = emptyList(),
+)
+
+/** Конкретная позиция: у неё есть название, своя цена и своё фото. */
+private data class SeedItem(
+    val title: String,
+    val description: String,
+    val price: Int,
+    val oldPrice: Int,
+    val bags: Int,
+    val image: String = "",
 )
 
 private const val U = "https://images.unsplash.com/photo-"
@@ -47,12 +68,22 @@ private val SEED = listOf(
         "${U}1568901346375-23c9450c58cd$Q", "ALM-1001",
         "Сочные бургеры, хрустящий фри и соусы. Идеально для плотного вечернего перекуса.",
         1200, 3800, 4, "21:00", "22:30",
+        items = listOf(
+            SeedItem("Чизбургер двойной", "Две говяжьи котлеты, чеддер, солёный огурец. Собран сегодня.", 890, 2400, 3,
+                "${U}1550547660-d9450f859349$Q"),
+            SeedItem("Картофель фри большой", "Хрустящий, солится при выдаче.", 450, 1200, 5),
+        ),
     ),
     SeedMerchant(
         "Six Coffee & Wine", Category.COFFEE, "almaty", 43.2524, 76.9397, "Желтоксан, 115", 4.9f,
         "${U}1509440159596-0249088772ff$Q", "ALM-1002",
         "Премиальная выпечка: миндальные круассаны, краффины, тарты и панини.",
         1500, 4500, 2, "20:00", "21:00",
+        items = listOf(
+            SeedItem("Круассан с миндалём", "Слоёный, с миндальным кремом и лепестками. Выпечен утром.", 690, 1900, 4,
+                "${U}1555507036-ab1f4038808a$Q"),
+            SeedItem("Тарт лимонный", "Песочная основа, лимонный курд, итальянская меренга.", 850, 2300, 2),
+        ),
     ),
     SeedMerchant(
         "Кафе «Неделька»", Category.CAFE, "almaty", 43.2435, 76.9546, "Абая, 19", 4.6f,
@@ -65,6 +96,11 @@ private val SEED = listOf(
         "${U}1488477181946-6428a0291777$Q", "ALM-1004",
         "Пирожные, эклеры и кусочки фирменных тортов кондитерского дома.",
         1800, 5500, 8, "20:30", "21:30",
+        items = listOf(
+            SeedItem("Эклер шоколадный", "Заварное тесто, шоколадный крем, глазурь.", 520, 1500, 6,
+                "${U}1509365465985-25d11c17e812$Q"),
+            SeedItem("Кусок «Медовика»", "Фирменный торт кондитерского дома, порционно.", 780, 2100, 4),
+        ),
     ),
     SeedMerchant(
         "Zheka's Doner House", Category.FASTFOOD, "almaty", 43.2588, 76.9421, "Панфилова, 102", 4.4f,
@@ -77,12 +113,21 @@ private val SEED = listOf(
         "${U}1579871494447-9811cf80d66c$Q", "ALM-1006",
         "Роллы и сеты, собранные сегодня. Забрать в конце вечера.",
         2400, 7200, 2, "21:30", "22:30",
+        items = listOf(
+            SeedItem("Филадельфия, 8 шт", "Лосось, сливочный сыр, огурец. Собран сегодня вечером.", 2100, 5600, 2,
+                "${U}1579871494447-9811cf80d66c$Q"),
+        ),
     ),
     SeedMerchant(
         "Green Bowl", Category.HEALTHY, "almaty", 43.2200, 76.8900, "Розыбакиева, 247", 4.5f,
         "${U}1512621776951-a57141f2eefd$Q", "ALM-1007",
         "Салаты, боулы и смузи. Всё приготовлено сегодня утром.",
         1100, 3400, 6, "19:30", "20:30",
+        items = listOf(
+            SeedItem("Боул с киноа и лососем", "Киноа, лосось, авокадо, шпинат, кунжутная заправка.", 1600, 4200, 3,
+                "${U}1512621776951-a57141f2eefd$Q"),
+            SeedItem("Смузи манго-маракуйя", "Без сахара, на кокосовом молоке.", 590, 1500, 5),
+        ),
     ),
     SeedMerchant(
         "Магнум Экспресс", Category.MARKET, "almaty", 43.2700, 76.9300, "Сейфуллина, 458", 4.3f,
@@ -234,6 +279,27 @@ fun seedIfEmpty(config: Config) = transaction {
                 it[createdAt] = now
             }
             seeded++
+
+            // Конкретные позиции — в то же окно выдачи, что и бокс:
+            // заведение отдаёт всё одним заходом, и разводить их по
+            // времени значило бы звать человека дважды за вечер.
+            m.items.forEach { item ->
+                Listings.insert {
+                    it[Listings.merchantId] = merchantId
+                    it[kind] = ListingKind.ITEM
+                    it[title] = item.title
+                    it[photoUrl] = item.image
+                    it[description] = item.description
+                    it[price] = item.price
+                    it[oldPrice] = item.oldPrice
+                    it[bagsTotal] = item.bags
+                    it[bagsLeft] = item.bags
+                    it[pickupFrom] = from
+                    it[pickupTo] = to
+                    it[createdAt] = now
+                }
+                seeded++
+            }
         }
     }
 

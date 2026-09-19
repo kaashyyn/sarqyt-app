@@ -71,7 +71,7 @@ fun InfoPage(page: Page, onHome: () -> Unit) {
             onClick { onHome() }
         }) {
             Icon(Ic.chevronLeft(16))
-            Text(t("К витрине", "Витринаға", "Back to storefront"))
+            Text(t("На главную", "Басты бетке", "Back to home"))
         }
     }
 
@@ -107,8 +107,11 @@ private fun PageHead(eyebrow: String, title: String, lead: String) {
 }
 
 @Composable
-private fun Block(title: String, lead: String? = null, content: @Composable () -> Unit) {
-    Section({ classes(PSS.section) }) {
+internal fun Block(title: String, lead: String? = null, anchor: String? = null, content: @Composable () -> Unit) {
+    Section({
+        classes(PSS.section)
+        if (anchor != null) id(anchor)
+    }) {
         Div({ classes(PSS.sectionHead) }) {
             H2({ classes(PSS.h2) }) { Text(title) }
             if (lead != null) P({ classes(PSS.sectionLead) }) { Text(lead) }
@@ -118,7 +121,7 @@ private fun Block(title: String, lead: String? = null, content: @Composable () -
 }
 
 @Composable
-private fun Feature(icon: String, title: String, text: String) {
+internal fun Feature(icon: String, title: String, text: String) {
     Div({ classes(PSS.featureCard) }) {
         Div({ classes(PSS.featureIcon) }) { Icon(icon) }
         H3({ classes(PSS.featureTitle) }) { Text(title) }
@@ -127,7 +130,7 @@ private fun Feature(icon: String, title: String, text: String) {
 }
 
 @Composable
-private fun Step(n: Int, title: String, text: String) {
+internal fun Step(n: Int, title: String, text: String) {
     Div({ classes(PSS.featureCard) }) {
         Span({ classes(PSS.stepNum) }) { Text(n.toString()) }
         H3({ classes(PSS.featureTitle) }) { Text(title) }
@@ -136,7 +139,7 @@ private fun Step(n: Int, title: String, text: String) {
 }
 
 @Composable
-private fun Figure(num: String, caption: String) {
+internal fun Figure(num: String, caption: String) {
     Div({ classes(PSS.figure) }) {
         Div({ classes(PSS.figureNum) }) { Text(num) }
         Div({ classes(PSS.figureCap) }) { Text(caption) }
@@ -151,7 +154,7 @@ private fun Figure(num: String, caption: String) {
  * края смотрелись бы обрезком чужого макета.
  */
 @Composable
-private fun Figures(content: @Composable () -> Unit) {
+internal fun Figures(content: @Composable () -> Unit) {
     Section({ classes(PSS.section); style { property("padding-top", "clamp(26px,3vw,44px)") } }) {
         Div({ classes(PSS.figures); style { property("max-width", "880px"); property("margin-top", "0") } }) { content() }
     }
@@ -159,7 +162,7 @@ private fun Figures(content: @Composable () -> Unit) {
 
 /** Складные вопросы. Открыт первый: закрытый список читают реже. */
 @Composable
-private fun Faq(items: List<Pair<String, String>>) {
+internal fun Faq(items: List<Pair<String, String>>) {
     var open by remember { mutableStateOf(0) }
 
     Div({ classes(PSS.faq) }) {
@@ -260,11 +263,11 @@ private fun AboutPage() {
             ),
         )
         Figure(
-            t("4 города", "4 қала", "4 cities"),
+            t("Алматы", "Алматы", "Almaty"),
             t(
-                "Алматы, Астана, Шымкент и Қарағанды — и дальше по стране",
-                "Алматы, Астана, Шымкент және Қарағанды — әрі қарай ел бойынша",
-                "Almaty, Astana, Shymkent and Karaganda — more to come",
+                "начинаем здесь — дальше другие города страны",
+                "осыдан бастаймыз — әрі қарай елдің басқа қалалары",
+                "we start here — more cities to come",
             ),
         )
     }
@@ -335,9 +338,9 @@ private fun AboutPage() {
             Feature(
                 Ic.shield(22),
                 t(
-                    "Цена за сервис $SERVICE_FEE ₸ + $SERVICE_PERCENT%",
-                    "Сервис бағасы $SERVICE_FEE ₸ + $SERVICE_PERCENT%",
-                    "Service price: $SERVICE_FEE ₸ + $SERVICE_PERCENT%",
+                    "Цена за сервис $SERVICE_PERCENT%",
+                    "Сервис бағасы $SERVICE_PERCENT%",
+                    "Service price: $SERVICE_PERCENT%",
                 ),
                 t(
                     "Его платит покупатель сверх цены бокса — это и есть наш доход. Заведению уходит вся " +
@@ -395,7 +398,7 @@ private fun AboutPage() {
     }
 
     Cta(
-        t("Посмотреть боксы рядом", "Жақындағы бокстарды көру", "See boxes near you") to WebConfig.BASE_PATH,
+        t("Скачать приложение", "Қосымшаны жүктеу", "Get the app") to WebConfig.BASE_PATH + "#" + Anchor.DOWNLOAD,
         t("Подключить заведение", "Мекемені қосу", "Add your venue") to partnerUrl(),
     )
 }
@@ -411,13 +414,13 @@ private fun HowPage() {
         t("Как это работает", "Қалай жұмыс істейді", "How it works"),
         t(
             "Заведение собирает то, что осталось к концу дня, в сюрприз-бокс и ставит на него цену примерно " +
-                "втрое ниже обычной. Вы бронируете бокс в приложении или на сайте, оплачиваете в Kaspi и забираете " +
+                "втрое ниже обычной. Вы бронируете бокс в приложении Sarqyt App, оплачиваете в Kaspi и забираете " +
                 "его сами в окно выдачи — курьера здесь нет.",
             "Мекеме күн соңында қалғанын сюрприз-бокске жинап, оған әдеттегіден шамамен үш есе арзан баға қояды. " +
-                "Сіз боксты қосымшада немесе сайтта брондап, Kaspi арқылы төлейсіз және беру уақытында өзіңіз " +
+                "Сіз боксты Sarqyt App қосымшасында брондап, Kaspi арқылы төлейсіз және беру уақытында өзіңіз " +
                 "алып кетесіз — курьер жоқ.",
             "The venue packs what is left at the end of the day into a surprise box and prices it at roughly a " +
-                "third of the usual. You reserve the box in the app or on the site, pay with Kaspi and collect it " +
+                "third of the usual. You reserve the box in the Sarqyt App, pay with Kaspi and collect it " +
                 "yourself during the pickup window — there is no courier.",
         ),
     )
@@ -435,11 +438,11 @@ private fun HowPage() {
                 1,
                 t("Выбираете город и бокс", "Қала мен боксты таңдайсыз", "Pick your city and a box"),
                 t(
-                    "На витрине видно, что осталось прямо сейчас: заведение, категория, окно выдачи, старая и " +
+                    "В приложении видно, что осталось прямо сейчас: заведение, категория, окно выдачи, старая и " +
                         "новая цена. Есть карта — по ней удобно искать то, что по дороге домой.",
-                    "Витринада дәл қазір не қалғаны көрінеді: мекеме, санат, беру уақыты, ескі және жаңа баға. " +
+                    "Қосымшада дәл қазір не қалғаны көрінеді: мекеме, санат, беру уақыты, ескі және жаңа баға. " +
                         "Карта бар — үйге қайтар жолдағыны іздеуге ыңғайлы.",
-                    "The storefront shows what is left right now: the venue, the category, the pickup window, the " +
+                    "The app shows what is left right now: the venue, the category, the pickup window, the " +
                         "old and the new price. There is a map, handy for finding something on your way home.",
                 ),
             )
@@ -447,11 +450,11 @@ private fun HowPage() {
                 2,
                 t("Бронируете и платите", "Брондап, төлейсіз", "Reserve and pay"),
                 t(
-                    "Оплата проходит в Kaspi. Сверх цены бокса добавляется цена за сервис — $SERVICE_FEE ₸ плюс $SERVICE_PERCENT% от цены бокса — " +
+                    "Оплата проходит в Kaspi. Сверх цены бокса добавляется цена за сервис — $SERVICE_PERCENT% от цены бокса — " +
                         "это наша работа, заведению уходит полная цена бокса.",
-                    "Төлем Kaspi арқылы өтеді. Бокс бағасының үстіне сервис бағасы қосылады — $SERVICE_FEE ₸ плюс бокс бағасының $SERVICE_PERCENT%-ы — " +
+                    "Төлем Kaspi арқылы өтеді. Бокс бағасының үстіне сервис бағасы қосылады — бокс бағасының $SERVICE_PERCENT%-ы — " +
                         "бұл біздің жұмысымыз, мекемеге бокстың толық бағасы түседі.",
-                    "Payment goes through Kaspi. A service price of $SERVICE_FEE ₸ plus $SERVICE_PERCENT% of the box price is added on top — " +
+                    "Payment goes through Kaspi. A service price of $SERVICE_PERCENT% of the box price is added on top — " +
                         "that is our work; the venue receives the full box price.",
                 ),
             )
@@ -522,12 +525,12 @@ private fun HowPage() {
                     ),
                 t("Нужно ли приложение?", "Қосымша керек пе?", "Do I need the app?") to
                     t(
-                        "Нет, сайт умеет то же самое: посмотреть, забронировать и оплатить можно прямо здесь. " +
-                            "Приложение удобнее тем, что показывает боксы рядом и напоминает об окне выдачи.",
-                        "Жоқ, сайт та солай істейді: қарау, брондау және төлеу осында мүмкін. Қосымша жақындағы " +
-                            "бокстарды көрсетіп, беру уақытын еске салатынымен ыңғайлы.",
-                        "No, the site does the same: browse, reserve and pay right here. The app is handier because it " +
-                            "shows boxes near you and reminds you about the pickup window.",
+                        "Да, бронирование и оплата работают только в приложении. Для iPhone оно уже в App Store, " +
+                            "версия для Android скоро появится в Google Play.",
+                        "Иә, брондау мен төлем тек қосымшада істейді. iPhone үшін ол App Store-да бар, " +
+                            "Android нұсқасы жақында Google Play-де шығады.",
+                        "Yes, reserving and paying work only in the app. The iPhone version is on the App Store, " +
+                            "and the Android version is coming soon to Google Play.",
                     ),
                 t("Можно вернуть деньги?", "Ақшаны қайтаруға бола ма?", "Can I get a refund?") to
                     t(
@@ -546,7 +549,7 @@ private fun HowPage() {
     }
 
     Cta(
-        t("Посмотреть боксы рядом", "Жақындағы бокстарды көру", "See boxes near you") to WebConfig.BASE_PATH,
+        t("Скачать приложение", "Қосымшаны жүктеу", "Get the app") to WebConfig.BASE_PATH + "#" + Anchor.DOWNLOAD,
         t("Написать в поддержку", "Қолдауға жазу", "Contact support") to WebConfig.BASE_PATH + "support",
     )
 }
@@ -562,13 +565,13 @@ private fun PricingPage() {
         t("Тарифы", "Тарифтер", "Pricing"),
         t(
             "Тариф один, и он бесплатный. С заведения мы не берём ни абонплаты, ни процента с его выручки: " +
-                "Sarqyt App живёт на цене за сервис — $SERVICE_FEE ₸ плюс $SERVICE_PERCENT% от цены бокса, — " +
+                "Sarqyt App живёт на цене за сервис — $SERVICE_PERCENT% от цены бокса, — " +
                 "и платит её покупатель сверх вашей цены.",
             "Тариф біреу, әрі тегін. Мекемеден абоненттік төлем де, табысынан пайыз да алмаймыз: " +
-                "Sarqyt App сервис бағасымен жұмыс істейді — $SERVICE_FEE ₸ плюс бокс бағасының " +
+                "Sarqyt App сервис бағасымен жұмыс істейді — бокс бағасының " +
                 "$SERVICE_PERCENT%-ы, — оны сатып алушы сіздің бағаңыздың үстіне төлейді.",
             "There is one plan, and it is free. We take no subscription and no cut of venue revenue: " +
-                "Sarqyt App lives on the service price — $SERVICE_FEE ₸ plus $SERVICE_PERCENT% of the box " +
+                "Sarqyt App lives on the service price — $SERVICE_PERCENT% of the box " +
                 "price — and the buyer pays it on top of yours.",
         ),
     )
@@ -591,7 +594,7 @@ private fun PricingPage() {
             ),
         )
         Figure(
-            "$SERVICE_FEE ₸ + $SERVICE_PERCENT%",
+            "$SERVICE_PERCENT%",
             t(
                 "цена за сервис, её платит покупатель сверх цены бокса",
                 "сервис бағасы, оны сатып алушы бокс бағасының үстіне төлейді",
@@ -661,21 +664,9 @@ private fun PricingPage() {
         P({ classes(PSS.sectionLead); style { property("max-width", "760px"); property("margin-top", "0") } }) {
             Text(
                 t(
-                    "Бесплатно не значит «пока не вырастем». С вашей выручки мы не берём ничего и брать не " +
-                        "собираемся: наш доход — цена за сервис, и платит её покупатель. Она складывается из " +
-                        "$SERVICE_FEE ₸ и $SERVICE_PERCENT% от цены бокса: постоянная часть покрывает работу вокруг " +
-                        "заказа, процент — то, что растёт вместе с суммой платежа, вроде комиссии банка. Цену бокса " +
-                        "вы получаете целиком в любом случае.",
-                    "Тегін дегеніміз «өскенше ғана» деген сөз емес. Табысыңыздан ештеңе алмаймыз және алмақ емеспіз: " +
-                        "біздің табысымыз — сервис бағасы, оны сатып алушы төлейді. Ол $SERVICE_FEE ₸ мен бокс " +
-                        "бағасының $SERVICE_PERCENT%-ынан құралады: тұрақты бөлігі тапсырыс айналасындағы жұмысты " +
-                        "өтейді, пайызы — банк комиссиясы сияқты төлем сомасымен бірге өсетінін. Бокс бағасы кез " +
-                        "келген жағдайда сізге толық түседі.",
-                    "Free does not mean “until we grow”. We take nothing from your revenue and do not intend to: our " +
-                        "income is the service price, and the buyer pays it. It is $SERVICE_FEE ₸ plus " +
-                        "$SERVICE_PERCENT% of the box price — the flat part covers the work around an order, the " +
-                        "percentage covers what grows with the payment itself, like the bank’s cut. You keep the full " +
-                        "box price either way.",
+                    "Сервисный сбор составляет $SERVICE_PERCENT% от цены бокса и оплачивается покупателем сверх неё. Партнёр получает полную цену бокса.",
+                    "Қызмет ақысы бокс бағасының $SERVICE_PERCENT%-ын құрайды және сатып алушы оны үстіне төлейді. Серіктес бокс бағасын толық алады.",
+                    "The buyer pays a service fee of $SERVICE_PERCENT% on top of the box price. The partner receives the full box price.",
                 ),
             )
         }

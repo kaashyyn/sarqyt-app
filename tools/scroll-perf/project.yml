@@ -1,0 +1,31 @@
+name: SarqytScrollPerf
+options:
+  bundleIdPrefix: com.sarqytapp.perf
+  deploymentTarget:
+    iOS: '15.0'
+settings:
+  DEVELOPMENT_TEAM: XJKVN53Y82
+  CODE_SIGN_STYLE: Automatic
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: '5.0'
+targets:
+  PerfHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+  PerfTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: PerfHost
+    settings:
+      TEST_TARGET_NAME: PerfHost
+schemes:
+  Perf:
+    build:
+      targets:
+        PerfHost: all
+        PerfTests: [test]
+    test:
+      targets: [PerfTests]

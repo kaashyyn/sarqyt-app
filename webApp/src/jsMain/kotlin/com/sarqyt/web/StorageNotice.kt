@@ -44,9 +44,9 @@ fun StorageNotice() {
     }) {
         Div {
             Text(t(
-                "Сайт сохраняет в браузере только технические данные: язык, город, тему и корзину. Рекламных cookie и сторонних трекеров нет. ",
-                "Сайт браузерде тек техникалық деректерді сақтайды: тіл, қала, тақырып және себет. Жарнамалық cookie мен бөгде трекерлер жоқ. ",
-                "This site stores only technical data in your browser: language, city, theme and cart. There are no advertising cookies or third-party trackers. ",
+                "Сайт сохраняет в браузере только технические данные: язык и тему оформления. Рекламных cookie и сторонних трекеров нет. ",
+                "Сайт браузерде тек техникалық деректерді сақтайды: тіл және безендіру тақырыбы. Жарнамалық cookie мен бөгде трекерлер жоқ. ",
+                "This site stores only technical data in your browser: language and theme. There are no advertising cookies or third-party trackers. ",
             ))
             A(legalPage("privacy"), { style { property("color", "#34d399") } }) {
                 Text(t("Подробнее", "Толығырақ", "Learn more"))

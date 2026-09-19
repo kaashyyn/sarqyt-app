@@ -17,7 +17,26 @@ data class Order(
     val pricePaid: Int = listing.price,
     val savedMoney: Int = listing.oldPrice - listing.price,
     val savedCo2Kg: Float = 2.5f
-)
+) {
+    /**
+     * Можно ли ещё отменить заказ с возвратом денег в момент [nowEpochSeconds].
+     *
+     * Отменяет поддержка, а не сам покупатель (оферта, п. 4), но срок один
+     * для всех: не позже чем за [ORDER_CANCEL_CUTOFF_SECONDS] до конца окна
+     * выдачи. В последний час заведение уже собрало бокс, продать его заново
+     * некому, и возврат означал бы списанную еду за его счёт. Исключения —
+     * вина заведения или недостатки товара — решает человек в поддержке.
+     */
+    fun cancellableAt(nowEpochSeconds: Long): Boolean =
+        status == OrderStatus.ACTIVE &&
+            // Срок неизвестен — заказ из старой сохранённой сессии, до поля
+            // expiresAt. Кнопку не прячем: сервер знает окно и откажет сам,
+            // а надпись «меньше часа» здесь была бы неправдой.
+            (listing.expiresAt <= 0 || nowEpochSeconds < listing.expiresAt - ORDER_CANCEL_CUTOFF_SECONDS)
+}
+
+/** За сколько до конца окна выдачи покупатель теряет право отменить заказ сам. */
+const val ORDER_CANCEL_CUTOFF_SECONDS: Long = 60 * 60
 
 @Serializable
 enum class OrderStatus(val label: String) {

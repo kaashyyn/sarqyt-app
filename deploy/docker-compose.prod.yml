@@ -33,6 +33,8 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       DATABASE_PASSWORD: ${DB_PASSWORD:?нужен DB_PASSWORD в .env}
+      LATEST_IOS_APP_VERSION: ${LATEST_IOS_APP_VERSION:-}
+      MIN_IOS_APP_VERSION: ${MIN_IOS_APP_VERSION:-}
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       # Боевая интеграция Kaspi. Со включённым KASPI_ENABLED сервер
@@ -62,6 +64,8 @@ services:
       # Наследие: Telegram Gateway требует предоплаты через Fragment,
       # недоступный из Казахстана. Код его больше не использует.
       TELEGRAM_GATEWAY_TOKEN: ${TELEGRAM_GATEWAY_TOKEN:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_ADMINS: ${TELEGRAM_BOT_ADMINS:-}
       TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
       # Не наследуем локальный дефолт: на сервере код входа наружу не отдаём.
       SMS_CODE_IN_RESPONSE: "false"
@@ -83,9 +87,15 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_PATH: ${ADMIN_PATH:-}
       CORS_HOSTS: ${CORS_HOSTS:-https://sarqytapp.com}
+      # Ключ сервисного аккаунта Firebase для пушей о новых боксах.
+      # Файл лежит на сервере в deploy/secrets/ и в git/rsync не попадает.
+      # Нет файла — сервер работает без пушей.
+      FIREBASE_CREDENTIALS_FILE: /run/secrets/firebase-adminsdk.json
       # Heap ограничиваем явно: по умолчанию JVM берёт четверть памяти
       # хоста и не считается с Postgres рядом.
       JAVA_OPTS: "-Xmx1024m -XX:MaxMetaspaceSize=256m"
+    volumes:
+      - ./deploy/secrets/firebase-adminsdk.json:/run/secrets/firebase-adminsdk.json:ro
     mem_limit: 1600m
 
   web:

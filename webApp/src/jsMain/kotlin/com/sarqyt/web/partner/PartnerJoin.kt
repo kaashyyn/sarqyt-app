@@ -59,7 +59,7 @@ import org.jetbrains.compose.web.dom.Text
  */
 
 /**
- * Сервисный сбор Sarqyt App: 350 ₸ за бокс, и платит их покупатель.
+ * Сервисный сбор Sarqyt App: 25% от цены бокса, и платит их покупатель.
  *
  * Сбор добавляется к цене сверху, а не удерживается из выручки: заведение
  * получает ровно ту цену, которую само поставило. Это и есть главный
@@ -751,13 +751,13 @@ private fun CalculatorSection() {
                 P({ classes(PSS.featureText); style { property("margin-top", "22px") } }) {
                     Text(
                         t(
-                            "Из этой суммы мы не удерживаем ничего: цену за сервис — $SERVICE_FEE ₸ плюс " +
+                            "Из этой суммы мы не удерживаем ничего: цену за сервис — " +
                                 "$SERVICE_PERCENT% от цены бокса — платит покупатель сверх неё. Дни без публикаций " +
                                 "вам тоже ничего не стоят.",
-                            "Бұл сомадан біз ештеңе ұстамаймыз: сервис бағасын — $SERVICE_FEE ₸ плюс бокс " +
+                            "Бұл сомадан біз ештеңе ұстамаймыз: сервис бағасын — бокс " +
                                 "бағасының $SERVICE_PERCENT%-ы — сатып алушы үстіне төлейді. Жарияланымсыз күндер де " +
                                 "сізге ештеңеге түспейді.",
-                            "We take nothing out of this: the service price — $SERVICE_FEE ₸ plus $SERVICE_PERCENT% " +
+                            "We take nothing out of this: the service price — $SERVICE_PERCENT% " +
                                 "of the box price — is paid by the buyer on top. Days without publications cost you " +
                                 "nothing either.",
                         ),
@@ -835,15 +835,15 @@ private fun faq(): List<Pair<String, String>> = listOf(
     t("Сколько стоит подключение?", "Қосылу қанша тұрады?", "How much does joining cost?") to
         t(
             "Для заведения — бесплатно, и это не рекламная формулировка: мы не берём ни абонплату, ни процент " +
-                "с вашей выручки. Sarqyt App зарабатывает на цене за сервис — $SERVICE_FEE ₸ плюс " +
+                "с вашей выручки. Sarqyt App зарабатывает на цене за сервис — " +
                 "$SERVICE_PERCENT% от цены бокса, — и платит её покупатель сверх вашей цены. Вам приходит та " +
                 "цена, которую вы поставили.",
             "Мекеме үшін тегін, және бұл жарнамалық сөз емес: біз абоненттік төлемді де, табысыңыздан пайызды да " +
-                "алмаймыз. Sarqyt App сервис бағасынан табыс табады — $SERVICE_FEE ₸ плюс бокс бағасының " +
+                "алмаймыз. Sarqyt App сервис бағасынан табыс табады — бокс бағасының " +
                 "$SERVICE_PERCENT%-ы, — оны сатып алушы сіздің бағаңыздың үстіне төлейді. Сізге өзіңіз қойған " +
                 "баға түседі.",
             "For the venue it is free, and that is not marketing: we take no subscription and no cut of your " +
-                "revenue. Sarqyt App earns from the service price — $SERVICE_FEE ₸ plus $SERVICE_PERCENT% of the " +
+                "revenue. Sarqyt App earns from the service price — $SERVICE_PERCENT% of the " +
                 "box price — and the buyer pays it on top of yours. You receive exactly the price you set.",
         ),
     t("Что класть в бокс?", "Бокске не салу керек?", "What goes into a box?") to

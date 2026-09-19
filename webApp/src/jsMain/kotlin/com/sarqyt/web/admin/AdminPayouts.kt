@@ -8,7 +8,11 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.api.MerchantPayoutDto
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
+import com.sarqyt.api.PayoutStatus
 import com.sarqyt.web.i18n.t
+import com.sarqyt.api.PAYOUT_KNP
+import com.sarqyt.api.payoutKbe
+import com.sarqyt.api.payoutPurpose
 import com.sarqyt.web.partner.PS
 import com.sarqyt.web.tenge
 import org.jetbrains.compose.web.attributes.InputType
@@ -38,18 +42,19 @@ import org.jetbrains.compose.web.dom.Text
 @Composable
 fun AdminPayoutsScreen(store: AdminStore) {
     val queue = store.payoutQueue
+    var batching by remember { mutableStateOf(false) }
 
     Section {
         H1({ classes(PS.h1) }) { Text(t("Выплаты", "Төлемдер", "Payouts")) }
         P({ classes(PS.sub) }) {
             Text(
                 t(
-                    "Деньги гостей приходят нам целиком. Вечером переведите заведению его долю в Kaspi " +
-                        "и отметьте перевод здесь — заказы закроются, а цена за сервис останется у нас.",
-                    "Қонақтардың ақшасы бізге толық түседі. Кешке мекемеге оның үлесін Kaspi арқылы аударып, " +
-                        "мұнда белгілеңіз — тапсырыстар жабылады, сервис бағасы бізде қалады.",
-                    "Guests pay us in full. In the evening transfer the venue’s share in Kaspi and record it " +
-                        "here — the orders close and the service price stays with us.",
+                    "Деньги гостей приходят нам целиком. «Выплатить всем» соберёт реестр на всех сразу — " +
+                        "загрузите файл в банк и подпишите одной ЭЦП. Одно заведение можно перевести и вручную.",
+                    "Қонақтардың ақшасы бізге толық түседі. «Барлығына төлеу» бәріне бірден тізілім жинайды — " +
+                        "файлды банкке жүктеп, бір ЭЦҚ-мен қол қойыңыз. Бір мекемені қолмен де аударуға болады.",
+                    "Guests pay us in full. “Pay everyone” builds one registry — upload the file to the bank and " +
+                        "sign it with a single digital signature. A single venue can still be paid by hand.",
                 ),
             )
         }
@@ -70,6 +75,53 @@ fun AdminPayoutsScreen(store: AdminStore) {
         }
 
         Div({ classes(AS.toolbar) }) {
+            val payable = queue?.merchants.orEmpty().filter { it.payoutAccount.filled }
+            val total = payable.sumOf { it.pending }
+
+            // Кнопка в два касания, как и поштучная: реестр закрепляет за
+            // собой заказы всех заведений разом, и промахнуться по ней
+            // дороже, чем по одной строке.
+            when {
+                payable.isEmpty() -> Span({ classes(PS.sub) }) {
+                    Text(t("Переводить некому", "Аударатын ешкім жоқ", "No one to pay"))
+                }
+
+                batching -> {
+                    Button({
+                        classes(PS.btn)
+                        onClick {
+                            batching = false
+                            store.payAll()
+                        }
+                    }) {
+                        Text(
+                            t(
+                                "Да, собрать реестр на ${total.tenge()}",
+                                "Иә, ${total.tenge()} тізілімін жинау",
+                                "Yes, build a registry for ${total.tenge()}",
+                            ),
+                        )
+                    }
+                    Button({
+                        classes(PS.btn, PS.btnGhost)
+                        onClick { batching = false }
+                    }) { Text(t("Нет", "Жоқ", "No")) }
+                }
+
+                else -> Button({
+                    classes(PS.btn)
+                    onClick { batching = true }
+                }) {
+                    Text(
+                        t(
+                            "Выплатить всем · ${payable.size} · ${total.tenge()}",
+                            "Барлығына төлеу · ${payable.size} · ${total.tenge()}",
+                            "Pay everyone · ${payable.size} · ${total.tenge()}",
+                        ),
+                    )
+                }
+            }
+
             Button({
                 classes(PS.btn, PS.btnGhost)
                 onClick { store.loadPayouts() }
@@ -112,7 +164,7 @@ fun AdminPayoutsScreen(store: AdminStore) {
                         Text(t("Переводов ещё не было.", "Әзірге аударым болған жоқ.", "No transfers yet."))
                     }
                 } else {
-                    recent.forEach { PayoutRow(it) }
+                    recent.forEach { PayoutRow(store, it) }
                 }
             }
         }
@@ -195,6 +247,14 @@ private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
                     Span({ classes(AS.mono) }) {
                         Text("${row.payoutAccount.iban} · ${row.payoutAccount.bic} · ${row.payoutAccount.bin} · ${row.payoutAccount.name}")
                     }
+                    // КНП, КБе и назначение — то, что банк спросит при ручном
+                    // переводе. Те же значения уходят в файл реестра.
+                    Div({ classes(AS.mono) }) {
+                        Text("КНП $PAYOUT_KNP · КБе ${payoutKbe(row.payoutAccount.bin)}")
+                    }
+                    Div({ classes(AS.mono) }) {
+                        Text(t("Назначение: ", "Төлем мақсаты: ", "Purpose: ") + payoutPurpose(row.orders))
+                    }
                     Text(" ")
                     Button({
                         classes(PS.btn, PS.btnGhost)
@@ -246,11 +306,25 @@ private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
     }
 }
 
+/**
+ * Один перевод в истории — и то, что с ним можно сделать дальше.
+ *
+ * Кнопки здесь идут по пути денег: реестр собран → отдан банку → нашёлся
+ * в выписке. Возврат стоит рядом на каждом шаге, потому что банк может
+ * вернуть платёж на любом из них, и это единственное действие, которое
+ * возвращает заказы в очередь.
+ */
 @Composable
-private fun PayoutRow(payout: PayoutDto) {
+private fun PayoutRow(store: AdminStore, payout: PayoutDto) {
     Div({ classes(AS.rowCard) }) {
         Div({ classes(PS.grow) }) {
-            Div({ classes(PS.rowTitle) }) { Text(payout.merchant) }
+            Div({ classes(PS.rowTitle) }) {
+                Text(payout.merchant)
+                Text(" ")
+                Span({ classes(if (payout.status == PayoutStatus.RETURNED) AS.warn else PS.rowSub) }) {
+                    Text(statusLabel(payout.status))
+                }
+            }
             Div({ classes(PS.rowSub) }) {
                 Text(
                     t(
@@ -265,7 +339,82 @@ private fun PayoutRow(payout: PayoutDto) {
             }
         }
         Span({ style { property("font-weight", "800") } }) { Text(payout.amount.tenge()) }
+
+        // Файл забирают повторно чаще, чем кажется: банк не принял с
+        // первого раза, браузер потерял загрузку, реестр собрали с
+        // телефона, а грузят с компьютера.
+        if (payout.batchId.isNotBlank()) {
+            Button({
+                classes(PS.btn, PS.btnGhost)
+                onClick { store.downloadRegistry(payout.batchId) }
+            }) { Text(t("Реестр", "Тізілім", "Registry")) }
+        }
+
+        when (payout.status) {
+            PayoutStatus.PENDING -> {
+                Button({
+                    classes(PS.btn)
+                    onClick { store.setPayoutStatus(payout.id, PayoutStatus.SENT) }
+                }) { Text(t("Отдал банку", "Банкке бердім", "Handed to bank")) }
+                ReturnButton(store, payout)
+            }
+
+            PayoutStatus.SENT -> {
+                Button({
+                    classes(PS.btn)
+                    onClick { store.setPayoutStatus(payout.id, PayoutStatus.SETTLED) }
+                }) { Text(t("Есть в выписке", "Үзіндіде бар", "In the statement")) }
+                ReturnButton(store, payout)
+            }
+
+            // Сошедшийся перевод можно только вернуть — и то лишь потому,
+            // что банк иногда возвращает деньги после того, как строка
+            // уже нашлась в выписке.
+            PayoutStatus.SETTLED -> ReturnButton(store, payout)
+
+            PayoutStatus.RETURNED -> Span({ classes(PS.rowSub) }) {
+                Text(
+                    t(
+                        "заказы вернулись в очередь",
+                        "тапсырыстар кезекке оралды",
+                        "orders are back in the queue",
+                    ),
+                )
+            }
+        }
     }
+}
+
+/** Возврат — в два касания: он отменяет чужую выплату, а не свою пометку. */
+@Composable
+private fun ReturnButton(store: AdminStore, payout: PayoutDto) {
+    var confirming by remember(payout.id) { mutableStateOf(false) }
+
+    if (confirming) {
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            onClick {
+                confirming = false
+                store.setPayoutStatus(payout.id, PayoutStatus.RETURNED)
+            }
+        }) { Text(t("Да, вернулся", "Иә, қайтты", "Yes, returned")) }
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            onClick { confirming = false }
+        }) { Text(t("Нет", "Жоқ", "No")) }
+    } else {
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            onClick { confirming = true }
+        }) { Text(t("Вернулся", "Қайтты", "Returned")) }
+    }
+}
+
+private fun statusLabel(status: PayoutStatus): String = when (status) {
+    PayoutStatus.PENDING -> t("в реестре", "тізілімде", "in registry")
+    PayoutStatus.SENT -> t("в банке", "банкте", "at the bank")
+    PayoutStatus.SETTLED -> t("в выписке", "үзіндіде", "settled")
+    PayoutStatus.RETURNED -> t("вернулся", "қайтты", "returned")
 }
 
 /** Одно поле реквизитов: подпись живёт в placeholder — строка и так тесная. */

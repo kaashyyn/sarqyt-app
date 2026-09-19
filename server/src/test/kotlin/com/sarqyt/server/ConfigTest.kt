@@ -14,6 +14,20 @@ import kotlin.test.assertTrue
 class ConfigTest {
 
     @Test
+    fun `пункты обновления делятся вертикальной чертой`() {
+        assertEquals(
+            listOf("Страницы заведений", "Брони, уведомления"),
+            Config.parseUpdateNotes("Страницы заведений | Брони, уведомления"),
+        )
+    }
+
+    @Test
+    fun `пустой список обновления допустим`() {
+        assertEquals(emptyList(), Config.parseUpdateNotes(""))
+        assertEquals(emptyList(), Config.parseUpdateNotes(" | | "))
+    }
+
+    @Test
     fun `схема отбрасывается`() {
         assertEquals(
             listOf("sarqytapp.com", "www.sarqytapp.com"),
@@ -41,6 +55,16 @@ class ConfigTest {
     fun `пустое значение даёт пустой список`() {
         assertEquals(emptyList(), Config.parseCorsHosts(""))
         assertEquals(emptyList(), Config.parseCorsHosts(" , , "))
+    }
+
+    @Test
+    fun `platform update settings distinguish missing and disabled`() {
+        val config = kaspiConfig("LATEST_APP_VERSION" to "2.0", "LATEST_IOS_APP_VERSION" to " 1.2.1 ",
+            "LATEST_ANDROID_APP_VERSION" to "", "MIN_IOS_APP_VERSION" to "1.1.0")
+        assertEquals("1.2.1", config.latestIosAppVersion)
+        assertEquals("", config.latestAndroidAppVersion)
+        assertEquals("1.1.0", config.minIosAppVersion)
+        assertEquals(null, config.minAndroidAppVersion)
     }
 
     // ── Kaspi ────────────────────────────────────────────────

@@ -34,6 +34,8 @@ private val log = LoggerFactory.getLogger("Partner")
 class PartnerService(
     private val auth: AuthService,
     private val merchants: MerchantService,
+    /** Для уведомления в Telegram о новой заявке. null — без уведомлений (тесты). */
+    private val config: com.sarqyt.server.Config? = null,
 ) {
 
     /**
@@ -131,6 +133,27 @@ class PartnerService(
         }
 
         log.info("Заявка {} от «{}», {}, почта {}", id, name, city, maskEmail(ownerEmail))
+
+        // Заявка ждёт человека: без уведомления её находили, только открыв
+        // админку, а заведение тем временем решало, что его не заметили.
+        // Почту и телефон, как и в остальных уведомлениях, не шлём — они
+        // в админке, где заявку и одобряют.
+        config?.let { cfg ->
+            runCatching {
+                transaction {
+                    queueTelegramAlert(cfg, "application:$id", buildString {
+                        appendLine("🏪 Новая заявка на подключение")
+                        appendLine("Заведение: ${name.take(150)}")
+                        appendLine("Город: ${city.take(50)}")
+                        if (request.address.isNotBlank()) appendLine("Адрес: ${request.address.trim().take(200)}")
+                        appendLine("Категории: ${request.categories.joinToString(", ") { c -> c.name.lowercase() }}")
+                        if (request.contactName.isNotBlank()) appendLine("Контакт: ${request.contactName.trim().take(100)}")
+                        appendLine("Заявка: $id")
+                        append("Одобрить: админка → Заявки. Код кабинета уйдёт владельцу на почту сам.")
+                    })
+                }
+            }.onFailure { e -> log.warn("Не удалось поставить уведомление о заявке {}: {}", id, e.message) }
+        }
         return PartnerApplicationResponse(id = id, status = ApplicationStatus.PENDING)
     }
 

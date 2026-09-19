@@ -58,6 +58,23 @@ data class Config(
     val telegramToken: String,
     /** Имя отправителя, если у аккаунта Gateway подтверждён свой канал. */
     val telegramSender: String,
+    /**
+     * Токен бота (Bot API), через которого ведётся вечерняя работа с
+     * телефона: очередь выплат, реестр и возвраты.
+     *
+     * Это другой токен и другой API, чем [telegramToken]: тот — Gateway
+     * для кодов входа. Пусто — бот не поднимается вовсе, и сервер об
+     * этом говорит в логе, а не делает вид, что всё работает.
+     */
+    val telegramBotToken: String,
+    /**
+     * Чаты, которым бот подчиняется. Все остальные для него не существуют.
+     *
+     * Список, а не один чат: телефон теряют, а выплаты ждать не умеют.
+     * Пустой список при заданном токене — ошибка конфигурации: бот, у
+     * которого нет хозяина, отвечает первому написавшему.
+     */
+    val telegramBotAdmins: Set<Long>,
     /** Ключ Resend. Пустой — почта не подключена, код останется в логе. */
     val emailApiKey: String,
     /**
@@ -222,6 +239,32 @@ data class Config(
      * если приложение вдруг снимут с публикации.
      */
     val appStoreUrl: String = "",
+    /**
+     * Последняя версия клиента, выложенная в магазины.
+     *
+     * Задаётся руками при релизе, а не берётся из сборки сервера: сервер
+     * выкатывается чаще приложения, и его собственный номер к версии
+     * в App Store отношения не имеет. Пусто — приложение об обновлении молчит.
+     */
+    val latestAppVersion: String = "",
+    /** null — старый общий параметр; пусто — проверка платформы выключена. */
+    val latestIosAppVersion: String? = null,
+    val minIosAppVersion: String? = null,
+    val latestAndroidAppVersion: String? = null,
+    val minAndroidAppVersion: String? = null,
+    /**
+     * Версия, ниже которой клиента не пускают дальше экрана обновления.
+     *
+     * Пусто по умолчанию, и менять это стоит только когда старая сборка
+     * действительно перестала работать: обязательное обновление выключает
+     * приложение у человека, который, может быть, стоит в этот момент
+     * у кассы с боксом.
+     */
+    val minAppVersion: String = "",
+    /** «Что нового» на трёх языках; в переменной окружения пункты разделены `|`. */
+    val appUpdateNotesRu: List<String> = emptyList(),
+    val appUpdateNotesKz: List<String> = emptyList(),
+    val appUpdateNotesEn: List<String> = emptyList(),
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -251,6 +294,13 @@ data class Config(
 
     /** Подключён Telegram Gateway — коды входа уходят через него. */
     val telegramEnabled: Boolean get() = telegramToken.isNotBlank()
+
+    /**
+     * Бот поднимается: есть и токен, и хотя бы один чат, которому он
+     * подчиняется. Токен без списка чатов — не полработы, а открытый
+     * доступ к выплатам, поэтому бот в этом случае не стартует.
+     */
+    val telegramBotEnabled: Boolean get() = telegramBotToken.isNotBlank() && telegramBotAdmins.isNotEmpty()
 
     /** Подключена почта — основной канал доставки кода после Telegram. */
     val emailEnabled: Boolean get() = emailApiKey.isNotBlank() && emailFrom.isNotBlank()
@@ -292,6 +342,11 @@ data class Config(
                 smsSimulated = bool("SMS_SIMULATED", true),
                 telegramToken = str("TELEGRAM_GATEWAY_TOKEN", ""),
                 telegramSender = str("TELEGRAM_SENDER_USERNAME", ""),
+                telegramBotToken = str("TELEGRAM_BOT_TOKEN", ""),
+                telegramBotAdmins = str("TELEGRAM_BOT_ADMINS", "")
+                    .split(',', ' ', ';')
+                    .mapNotNull { it.trim().toLongOrNull() }
+                    .toSet(),
                 emailApiKey = str("EMAIL_API_KEY", ""),
                 emailFrom = str("EMAIL_FROM", ""),
                 smsCodeInResponse = bool("SMS_CODE_IN_RESPONSE", false),
@@ -326,6 +381,15 @@ data class Config(
                 appReviewCode = str("APP_REVIEW_CODE", "").trim(),
                 playStoreUrl = str("PLAY_STORE_URL", DEFAULT_PLAY_STORE_URL).trim(),
                 appStoreUrl = str("APP_STORE_URL", DEFAULT_APP_STORE_URL).trim(),
+                latestAppVersion = str("LATEST_APP_VERSION", "").trim(),
+                latestIosAppVersion = env("LATEST_IOS_APP_VERSION")?.trim(),
+                minIosAppVersion = env("MIN_IOS_APP_VERSION")?.trim(),
+                latestAndroidAppVersion = env("LATEST_ANDROID_APP_VERSION")?.trim(),
+                minAndroidAppVersion = env("MIN_ANDROID_APP_VERSION")?.trim(),
+                minAppVersion = str("MIN_APP_VERSION", "").trim(),
+                appUpdateNotesRu = parseUpdateNotes(str("APP_UPDATE_NOTES_RU", "")),
+                appUpdateNotesKz = parseUpdateNotes(str("APP_UPDATE_NOTES_KZ", "")),
+                appUpdateNotesEn = parseUpdateNotes(str("APP_UPDATE_NOTES_EN", "")),
             )
         }
 
@@ -377,6 +441,16 @@ data class Config(
          */
         const val DEFAULT_APP_STORE_URL =
             "https://apps.apple.com/kz/app/sarqyt-app/id6803882511"
+
+        /**
+         * «Что нового» из переменной окружения: пункты через `|`.
+         *
+         * Разделитель именно вертикальная черта, а не запятая: в пункте
+         * вроде «Брони, страницы заведений» запятая — часть текста, и по
+         * ней список развалился бы на середине фразы.
+         */
+        internal fun parseUpdateNotes(raw: String): List<String> =
+            raw.split('|').map { it.trim() }.filter { it.isNotBlank() }
     }
 
     /** Панель работает, только если заданы и пароль, и секретный адрес. */

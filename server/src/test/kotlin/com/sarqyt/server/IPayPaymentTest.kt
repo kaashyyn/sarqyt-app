@@ -9,6 +9,7 @@ import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.Payments
+import com.sarqyt.server.db.TelegramAlerts
 import com.sarqyt.server.db.Users
 import com.sarqyt.server.monitor.Monitoring
 import com.sarqyt.server.service.AdminService
@@ -32,6 +33,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -54,6 +56,9 @@ class IPayPaymentTest {
             "IPAY_ENABLED" -> "true"
             "IPAY_API_KEY" -> "kpa_live_test"
             "IPAY_WEBHOOK_SECRET" -> "hook-secret"
+            // Тревоги пишутся в очередь только при настроенном боте.
+            "TELEGRAM_BOT_TOKEN" -> "test-token"
+            "TELEGRAM_BOT_ADMINS" -> "42"
             else -> null
         }
     }
@@ -78,7 +83,7 @@ class IPayPaymentTest {
         const val NO_PHONE = "user-no-phone"
 
         /** Цена бокса плюс сервисный сбор — столько платит покупатель. */
-        const val TOTAL = 1200 + 350 + 36 // цена за сервис: 350 + 3% от 1200
+        const val TOTAL = 1200 + 300 // цена за сервис: 25% от 1200
     }
 
     private lateinit var gateway: FakeIPay
@@ -327,6 +332,66 @@ class IPayPaymentTest {
 
         assertTrue(intent.expiresInMinutes in 4..5, "пять минут на ручной счёт: ${intent.expiresInMinutes}")
         assertNull(payment(intent.paymentId)[Payments.providerPaymentId], "у ручного счёта номера операции нет")
+    }
+
+    @Test
+    fun `отменённый в Kaspi QR возвращает бокс сразу, не дожидаясь срока`() {
+        // Срок QR назначает Kaspi, и он бывает долгим. Раньше бокс всё это
+        // время пропадал с витрины, хотя человек уже отказался от оплаты.
+        gateway.next = QrCreation.Created("op-100", PAY_URL, Instant.now().plus(60, ChronoUnit.MINUTES))
+        val intent = orders.initPayment(BUYER, listingId)
+        gateway.status = ProviderPaymentStatus.LOST
+
+        assertEquals(1, orders.releaseStalePayments())
+        assertEquals(PaymentStatus.FAILED, payment(intent.paymentId)[Payments.status])
+        assertEquals(3, bagsLeft())
+    }
+
+    @Test
+    fun `живой неоплаченный QR до срока не трогается`() {
+        gateway.next = QrCreation.Created("op-100", PAY_URL, Instant.now().plus(60, ChronoUnit.MINUTES))
+        val intent = orders.initPayment(BUYER, listingId)
+        gateway.status = ProviderPaymentStatus.PENDING
+
+        assertEquals(0, orders.releaseStalePayments())
+        assertEquals(PaymentStatus.PENDING, payment(intent.paymentId)[Payments.status])
+        assertEquals(2, bagsLeft())
+    }
+
+    @Test
+    fun `отмена после оплаты в Kaspi создаёт заказ, а не снимает резерв`() {
+        // Заплатил и сразу нажал «Отменить», вебхук ещё в пути. Снять
+        // резерв здесь — значит списать деньги без заказа.
+        val intent = orders.initPayment(BUYER, listingId)
+        gateway.status = ProviderPaymentStatus.PAID
+
+        assertFalse(orders.cancelPayment(BUYER, intent.paymentId))
+
+        assertEquals(PaymentStatus.SUCCESS, payment(intent.paymentId)[Payments.status])
+        assertEquals(1, transaction { Orders.selectAll().count() })
+        assertEquals(2, bagsLeft())
+    }
+
+    @Test
+    fun `оплата после отмены не теряется молча — ставится тревога о возврате`() {
+        val intent = orders.initPayment(BUYER, listingId)
+        gateway.status = ProviderPaymentStatus.PENDING
+        assertTrue(orders.cancelPayment(BUYER, intent.paymentId))
+
+        val error = assertFailsWith<ApiException> {
+            orders.confirmPayment(intent.paymentId, kaspiId = "op-100", paidAmount = TOTAL, paidCurrency = "KZT")
+        }
+        // Повтор вебхука не должен ни падать иначе, ни слать вторую тревогу.
+        assertFailsWith<ApiException> {
+            orders.confirmPayment(intent.paymentId, kaspiId = "op-100", paidAmount = TOTAL, paidCurrency = "KZT")
+        }
+
+        assertEquals(409, error.status)
+        assertEquals(0, transaction { Orders.selectAll().count() })
+        val alerts = transaction {
+            TelegramAlerts.selectAll().map { it[TelegramAlerts.event] }
+        }
+        assertEquals(listOf("late-paid:${intent.paymentId}"), alerts)
     }
 
     /** Отматывает срок резерва в прошлое — так выглядит истёкший платёж. */

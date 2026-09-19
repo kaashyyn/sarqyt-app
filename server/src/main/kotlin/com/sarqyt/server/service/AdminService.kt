@@ -14,13 +14,20 @@ import com.sarqyt.api.ApplicationStatus
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.BusinessStats
+import com.sarqyt.api.CreateMerchantRequest
+import com.sarqyt.api.CreateMerchantResponse
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantPayoutDto
 import com.sarqyt.api.ContractDto
 import com.sarqyt.api.PayoutAccountDto
+import com.sarqyt.api.PayoutBatchResponse
 import com.sarqyt.api.PayoutDto
+import com.sarqyt.api.PayoutSkipDto
+import com.sarqyt.api.PayoutStatus
+import com.sarqyt.api.AdminRefundsResponse
+import com.sarqyt.api.RefundDto
 import com.sarqyt.api.PaymentProvider
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.api.PendingPaymentDto
@@ -29,6 +36,7 @@ import com.sarqyt.api.SecurityKind
 import com.sarqyt.api.ServerHealth
 import com.sarqyt.api.TrafficStats
 import com.sarqyt.model.Category
+import com.sarqyt.model.City
 import com.sarqyt.model.Order
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.server.ApiException
@@ -67,6 +75,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+private val log = org.slf4j.LoggerFactory.getLogger("Admin")
+
 private val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(KZ_ZONE)
 private val ISO: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
 
@@ -83,6 +93,8 @@ class AdminService(
     private val config: Config,
     private val monitor: Monitoring,
     private val orders: OrderService,
+    /** Почта: код кабинета уходит владельцу сам. null — почта не подключена. */
+    private val email: EmailGateway? = EmailGateway.fromConfig(config),
 ) {
 
     // ── Обзор ────────────────────────────────────────────────
@@ -571,6 +583,213 @@ class AdminService(
         val merchant = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
             ?: throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
 
+        // Без счёта перевод записывать нельзя: строка появилась бы с пустым
+        // получателем, заказы ушли бы в «перечислено», а деньги никуда не
+        // ушли — и сверить это потом не с чем.
+        if (merchant[Merchants.payoutIban].isNullOrBlank()) {
+            throw ApiException(
+                400,
+                ErrorCode.VALIDATION,
+                "У заведения не заполнен счёт для выплат — переводить некуда",
+            )
+        }
+
+        // Деньги человек уже отправил из банка, но в выписке их ещё никто
+        // не видел: перевод отмечается отправленным, а не закрытым.
+        createPayout(merchant, PayoutStatus.SENT, batchId = "", note = note)
+            ?: throw ApiException(400, ErrorCode.VALIDATION, "Этому заведению переводить нечего")
+    }
+
+    /**
+     * Собрать перевод всем, кому должны, одним реестром.
+     *
+     * Это та же вечерняя работа, что и кнопка у каждой строки, только
+     * без десятка одинаковых нажатий и без набора реквизитов в банке
+     * руками: строки складываются в файл, файл уходит в кабинет банка
+     * и подписывается одной ЭЦП.
+     *
+     * Поэтому и состояние у них другое. Поштучная кнопка нажимается
+     * после перевода, а реестр собирается до: деньги ещё у нас, и пока
+     * банк не принял файл, переводы висят в [PayoutStatus.PENDING].
+     * Заказы при этом уже закреплены за переводами — иначе следующий
+     * реестр, собранный через минуту, увёз бы их второй раз.
+     *
+     * Заведения без реквизитов не попадают в файл и не молчат: они
+     * возвращаются в ответе списком, потому что узнать о них надо в тот
+     * же вечер, а не через неделю от самого заведения.
+     */
+    fun payBatch(note: String): PayoutBatchResponse = transaction {
+        val batchId = "BT-" + randomToken(6)
+
+        val owed = Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .selectAll()
+            .where {
+                (Orders.status inList PAYABLE_STATUSES) and Orders.payoutId.isNull()
+            }
+            .groupBy { it[Listings.merchantId] }
+
+        if (owed.isEmpty()) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Переводить нечего: все закрытые заказы перечислены")
+        }
+
+        val payouts = mutableListOf<PayoutDto>()
+        val skipped = mutableListOf<PayoutSkipDto>()
+
+        Merchants.selectAll()
+            .where { Merchants.id inList owed.keys }
+            // Порядок тот же, что и в очереди на экране: сначала крупные.
+            // В файле он сохраняется, и глазами реестр читается так же,
+            // как список, из которого он собран.
+            .sortedByDescending { row ->
+                owed[row[Merchants.id]].orEmpty().sumOf { it[Orders.pricePaid] - it[Orders.serviceFee] }
+            }
+            .forEach { merchant ->
+                val merchantId = merchant[Merchants.id]
+                val mine = owed[merchantId].orEmpty()
+                val pending = mine.sumOf { it[Orders.pricePaid] - it[Orders.serviceFee] }
+
+                if (merchant[Merchants.payoutIban].isNullOrBlank()) {
+                    skipped += PayoutSkipDto(
+                        merchantId = merchantId,
+                        name = merchant[Merchants.name],
+                        pending = pending,
+                        reason = "не заполнены реквизиты для перевода",
+                    )
+                    return@forEach
+                }
+
+                createPayout(merchant, PayoutStatus.PENDING, batchId, note)?.let(payouts::add)
+            }
+
+        // Пустой реестр не заводится: файла из него не выйдет, а в истории
+        // осталась бы строка «собрали ничего». Долг при этом никуда не
+        // делся — в ошибке и говорим, из-за кого файл не собрался.
+        if (payouts.isEmpty()) {
+            throw ApiException(
+                400,
+                ErrorCode.VALIDATION,
+                "Переводить некому: у ${skipped.size} заведений не заполнены реквизиты",
+            )
+        }
+
+        PayoutBatchResponse(
+            batchId = batchId,
+            payouts = payouts,
+            total = payouts.sumOf { it.amount },
+            skipped = skipped,
+        )
+    }
+
+    /**
+     * Реестр платежей: то, что загружают в кабинет банка.
+     *
+     * Собирается из самих переводов, а не из очереди: между сборкой
+     * реестра и его загрузкой в банк проходит несколько минут, и за это
+     * время очередь успевает измениться — закроется ещё один бокс. Файл
+     * обязан совпадать со строками, которые уже созданы, иначе подписан
+     * будет один набор сумм, а закрыт в базе — другой.
+     *
+     * Вернувшиеся переводы в файл не попадают: их заказы уже отпущены
+     * обратно в очередь и уедут следующим реестром.
+     */
+    fun payoutRegistry(batchId: String): String = transaction {
+        val rows = Payouts
+            .join(Merchants, JoinType.INNER, Payouts.merchantId, Merchants.id)
+            .selectAll()
+            .where { (Payouts.batchId eq batchId) and (Payouts.status neq PayoutStatus.RETURNED.name) }
+            .orderBy(Payouts.amount to SortOrder.DESC)
+            .map { row ->
+                PayoutRegistryRow(
+                    payoutId = row[Payouts.id],
+                    merchantName = row[Merchants.name],
+                    iban = row[Payouts.destination],
+                    bic = row[Payouts.destinationBic],
+                    bin = row[Payouts.destinationBin],
+                    payeeName = row[Payouts.destinationName],
+                    amount = row[Payouts.amount],
+                    orders = row[Payouts.orders],
+                )
+            }
+
+        if (rows.isEmpty()) throw ApiException(404, ErrorCode.VALIDATION, "Реестр не найден")
+
+        payoutRegistryCsv(rows)
+    }
+
+    /**
+     * Перевод переехал: отдан банку, сошёлся с выпиской или вернулся.
+     *
+     * Возврат — единственный переход, который двигает не только строку:
+     * заказы отпускаются обратно в очередь. Без этого они навсегда
+     * остались бы закрытыми переводом, которого не было, и заведение
+     * недосчиталось бы денег молча — ни в панели, ни в кабинете такой
+     * долг уже не виден.
+     *
+     * Из возврата пути нет: деньги по этой строке не ушли и не уйдут,
+     * а её заказы уедут следующим реестром — обычно после того, как
+     * заведение поправит счёт.
+     */
+    fun setPayoutStatus(payoutId: String, status: PayoutStatus, note: String): PayoutDto = transaction {
+        val payout = Payouts
+            .join(Merchants, JoinType.INNER, Payouts.merchantId, Merchants.id)
+            .selectAll()
+            .where { Payouts.id eq payoutId }
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Перевод не найден")
+
+        val current = payout.payoutStatus()
+        if (current == status) return@transaction payout.toPayoutDto()
+        if (current == PayoutStatus.RETURNED) {
+            throw ApiException(
+                409,
+                ErrorCode.VALIDATION,
+                "Перевод вернулся из банка: его заказы уже в очереди и уедут следующим реестром",
+            )
+        }
+        if (status == PayoutStatus.PENDING) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Отданный банку перевод нельзя вернуть в реестр")
+        }
+
+        if (status == PayoutStatus.RETURNED) {
+            Orders.update({ Orders.payoutId eq payoutId }) { it[Orders.payoutId] = null }
+        }
+
+        Payouts.update({ Payouts.id eq payoutId }) {
+            it[Payouts.status] = status.name
+            if (note.isNotBlank()) it[Payouts.note] = note.trim().take(200)
+            it[Payouts.settledAt] = if (status == PayoutStatus.SETTLED) Instant.now() else null
+        }
+
+        Payouts
+            .join(Merchants, JoinType.INNER, Payouts.merchantId, Merchants.id)
+            .selectAll()
+            .where { Payouts.id eq payoutId }
+            .limit(1)
+            .first()
+            .toPayoutDto()
+    }
+
+    /**
+     * Строка перевода и закрепление за ней заказов.
+     *
+     * Общая часть поштучной кнопки и реестра: разница между ними только
+     * в состоянии, с которым строка появляется, и в том, есть ли у неё
+     * реестр. Сумма в обоих случаях считается здесь, по заказам на этот
+     * момент, — присланная с экрана означала бы, что перевод можно
+     * отметить на любое число.
+     *
+     * Возвращает `null`, когда переводить нечего: для кнопки это ошибка,
+     * для реестра — обычное дело, заведение просто не попадает в файл.
+     */
+    private fun createPayout(
+        merchant: ResultRow,
+        status: PayoutStatus,
+        batchId: String,
+        note: String,
+    ): PayoutDto? {
+        val merchantId = merchant[Merchants.id]
         val payoutId = "PO-" + randomToken(8)
 
         val ids = Orders
@@ -583,20 +802,7 @@ class AdminService(
             }
             .map { it[Orders.id] }
 
-        if (ids.isEmpty()) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Этому заведению переводить нечего")
-        }
-
-        // Без счёта перевод записывать нельзя: строка появилась бы с пустым
-        // получателем, заказы ушли бы в «перечислено», а деньги никуда не
-        // ушли — и сверить это потом не с чем.
-        if (merchant[Merchants.payoutIban].isNullOrBlank()) {
-            throw ApiException(
-                400,
-                ErrorCode.VALIDATION,
-                "У заведения не заполнен счёт для выплат — переводить некуда",
-            )
-        }
+        if (ids.isEmpty()) return null
 
         // Отметка ставится условием на саму базу, а не после проверки в
         // коде: два открытых экрана панели иначе разложили бы одни и те же
@@ -617,6 +823,7 @@ class AdminService(
         val account = merchant.toPayoutAccount()
         val amount = mine.sumOf { it.first - it.second }
         val commission = mine.sumOf { it.second }
+        val mark = note.trim().take(200)
 
         Payouts.insert {
             it[Payouts.id] = payoutId
@@ -626,11 +833,15 @@ class AdminService(
             it[Payouts.commission] = commission
             it[Payouts.destination] = account.iban
             it[Payouts.destinationName] = account.name
-            it[Payouts.note] = note.trim().take(200)
+            it[Payouts.destinationBic] = account.bic
+            it[Payouts.destinationBin] = account.bin
+            it[Payouts.note] = mark
+            it[Payouts.status] = status.name
+            it[Payouts.batchId] = batchId
             it[Payouts.paidAt] = paidAt
         }
 
-        PayoutDto(
+        return PayoutDto(
             id = payoutId,
             merchantId = merchantId,
             merchant = merchant[Merchants.name],
@@ -640,7 +851,9 @@ class AdminService(
             paidAt = ISO.format(paidAt),
             destination = account.iban,
             destinationName = account.name,
-            note = note.trim().take(200),
+            note = mark,
+            status = status,
+            batchId = batchId,
         )
     }
 
@@ -667,6 +880,93 @@ class AdminService(
         if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
         account ?: PayoutAccountDto()
     }
+
+    // ── Возвраты покупателям ─────────────────────────────────
+
+    /**
+     * Кому мы должны вернуть деньги прямо сейчас.
+     *
+     * Заказ отменён, платёж помечен к возврату — но по QR-оплате Kaspi
+     * возврат делает человек руками: шлюз этого за нас не умеет. Пока он
+     * этого не сделал, покупатель заплатил за еду, которую не получит,
+     * и знает об этом лучше, чем мы.
+     *
+     * Поэтому очередь и считается по «когда отменили», а не по сумме:
+     * здесь важно не сколько денег, а сколько человек ждёт.
+     */
+    fun refundQueue(): AdminRefundsResponse = transaction {
+        val rows = pendingRefunds().map { it.toRefundDto() }
+        AdminRefundsResponse(refunds = rows, total = rows.sumOf { it.amount })
+    }
+
+    /**
+     * Деньги вернулись покупателю.
+     *
+     * Как и «Перечислил» у выплат, это отметка о том, что человек уже
+     * сделал в приложении банка, а не команда вернуть. Дважды её поставить
+     * нельзя: вторая отметка означала бы второй возврат, которого не было.
+     */
+    fun markRefunded(paymentId: String, note: String): RefundDto = transaction {
+        val done = Payments.update({
+            (Payments.id eq paymentId) and
+                (Payments.status eq PaymentStatus.REFUNDED) and
+                Payments.refundedAt.isNull()
+        }) {
+            it[refundedAt] = Instant.now()
+            if (note.isNotBlank()) it[refundNote] = note.trim().take(200)
+        }
+
+        if (done == 0) {
+            val exists = Payments.selectAll().where { Payments.id eq paymentId }.limit(1).any()
+            throw if (exists) {
+                ApiException(409, ErrorCode.VALIDATION, "Возврат по этому платежу уже отмечен")
+            } else {
+                ApiException(404, ErrorCode.VALIDATION, "Платёж не найден")
+            }
+        }
+
+        refundRows()
+            .where { Payments.id eq paymentId }
+            .limit(1)
+            .first()
+            .toRefundDto()
+    }
+
+    /**
+     * Новые возвраты — те, о которых ещё не сообщали.
+     *
+     * Отметка ставится здесь же и одним запросом на базу: бот опрашивает
+     * очередь по расписанию, и между «прочитал» и «отметил» помещается
+     * второй опрос. Без этого первое же совпадение по времени прислало бы
+     * один возврат дважды — а дважды присланный возврат человек и сделает
+     * дважды.
+     */
+    fun claimRefundAlerts(): List<RefundDto> = transaction {
+        val fresh = pendingRefunds()
+            .filter { it[Payments.refundNotifiedAt] == null }
+            .map { it.toRefundDto() }
+        if (fresh.isEmpty()) return@transaction emptyList()
+
+        val ids = fresh.map { it.paymentId }
+        val claimed = Payments.update({ (Payments.id inList ids) and Payments.refundNotifiedAt.isNull() }) {
+            it[refundNotifiedAt] = Instant.now()
+        }
+        // Строки перехватил соседний опрос — значит, он их и отправит.
+        if (claimed == 0) emptyList() else fresh
+    }
+
+    private fun refundRows() = Payments
+        .join(Orders, JoinType.LEFT, Payments.orderId, Orders.id)
+        .join(Users, JoinType.LEFT, Payments.userId, Users.id)
+        .join(Listings, JoinType.LEFT, Payments.listingId, Listings.id)
+        .join(Merchants, JoinType.LEFT, Listings.merchantId, Merchants.id)
+        .selectAll()
+
+    /** Платежи, по которым деньги ещё у нас: раньше отменённые — первыми. */
+    private fun pendingRefunds() = refundRows()
+        .where { (Payments.status eq PaymentStatus.REFUNDED) and Payments.refundedAt.isNull() }
+        .orderBy(Payments.createdAt to SortOrder.ASC)
+        .toList()
 
     // ── Оплаты, ждущие подтверждения ─────────────────────────
 
@@ -793,7 +1093,29 @@ class AdminService(
      * Код заведения (для планшета на кассе) возвращается один раз: в базе
      * лежит только его HMAC.
      */
-    fun approveApplication(id: String, request: ApproveApplicationRequest): ApproveApplicationResponse = transaction {
+    fun approveApplication(id: String, request: ApproveApplicationRequest): ApproveApplicationResponse {
+        val approved = approveApplicationTx(id, request)
+        // Письмо — после транзакции: заведение уже заведено, и сбой почты
+        // не должен откатывать одобрение. Не дошло — админ видит это в ответе
+        // и передаёт код сам, как раньше.
+        val owner = approved.ownerEmail ?: return approved.response
+        val sent = email?.let { gateway ->
+            runCatching {
+                gateway.letter(owner, "Sarqyt: «${approved.merchantName}» подключено — код кабинета", partnerWelcomeText(approved.merchantName, approved.response.loginCode, owner))
+            }.getOrNull() is EmailGateway.Outcome.Sent
+        } ?: false
+        if (!sent) log.warn("Код кабинета для «{}» не ушёл на почту владельца", approved.merchantName)
+        return approved.response.copy(codeEmailed = sent)
+    }
+
+    /** Одобрение без письма: то, что должно лечь в базу целиком или никак. */
+    private data class Approved(
+        val response: ApproveApplicationResponse,
+        val merchantName: String,
+        val ownerEmail: String?,
+    )
+
+    private fun approveApplicationTx(id: String, request: ApproveApplicationRequest): Approved = transaction {
         val row = PartnerApplications.selectAll().where { PartnerApplications.id eq id }.limit(1).firstOrNull()
             ?: throw ApiException(404, ErrorCode.VALIDATION, "Заявка не найдена")
 
@@ -848,11 +1170,15 @@ class AdminService(
             it[status] = ApplicationStatus.APPROVED
         }
 
-        ApproveApplicationResponse(
-            merchantId = merchantId,
-            loginCode = code,
-            ownerPhone = maskPhone(phone),
-            ownerCanSignInHimself = config.emailEnabled && ownerEmail != null,
+        Approved(
+            response = ApproveApplicationResponse(
+                merchantId = merchantId,
+                loginCode = code,
+                ownerPhone = maskPhone(phone),
+                ownerCanSignInHimself = config.emailEnabled && ownerEmail != null,
+            ),
+            merchantName = row[PartnerApplications.name],
+            ownerEmail = ownerEmail,
         )
     }
 
@@ -864,6 +1190,82 @@ class AdminService(
         }
         if (updated == 0) throw ApiException(404, ErrorCode.VALIDATION, "Заявка не найдена или уже рассмотрена")
         Unit
+    }
+
+    /**
+     * Завести заведение руками, минуя заявку.
+     *
+     * Проверки те же, что и при одобрении: город из справочника,
+     * координаты в допустимом диапазоне, почта владельца свободна.
+     * Сверх них — защита от дубля: заведение с тем же названием в
+     * двухстах метрах почти наверняка результат второго нажатия
+     * кнопки, а не вторая точка сети (у сети точки стоят дальше).
+     */
+    fun createMerchant(request: CreateMerchantRequest): CreateMerchantResponse = transaction {
+        val name = request.name.trim()
+        if (name.isBlank()) throw ApiException(400, ErrorCode.VALIDATION, "Название не может быть пустым")
+
+        val city = request.city.trim()
+        if (City.ALL.none { it.id == city }) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Неизвестный город: $city")
+        }
+
+        if (request.lat !in -90.0..90.0 || request.lng !in -180.0..180.0) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Координаты вне допустимого диапазона")
+        }
+
+        val address = request.address.trim().take(500)
+        if (address.isBlank()) throw ApiException(400, ErrorCode.VALIDATION, "Адрес не может быть пустым")
+
+        if (request.serviceFee !in 0..100) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Сервисный сбор вне диапазона 0–100")
+        }
+
+        // Телефон и почта уникальны среди заведений, и пустая строка —
+        // такое же значение, как любое другое: второе заведение без
+        // контактов не завелось бы вовсе. Пусто здесь значит «неизвестно»,
+        // то есть null.
+        val ownerPhone = request.ownerPhone.trim().takeIf(String::isNotBlank)
+        val ownerEmail = request.ownerEmail.trim().lowercase().takeIf(String::isNotBlank)
+        if (ownerPhone != null &&
+            Merchants.selectAll().where { Merchants.ownerPhone eq ownerPhone }.limit(1).any()
+        ) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Этот телефон уже привязан к другому заведению")
+        }
+        if (ownerEmail != null &&
+            Merchants.selectAll().where { Merchants.ownerEmail eq ownerEmail }.limit(1).any()
+        ) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Эта почта уже привязана к другому заведению")
+        }
+
+        val duplicate = Merchants.selectAll()
+            .where { (Merchants.city eq city) and (Merchants.name eq name) }
+            .any { haversineKm(it[Merchants.lat], it[Merchants.lng], request.lat, request.lng) <= 0.2 }
+        if (duplicate) {
+            throw ApiException(409, ErrorCode.VALIDATION, "Заведение «$name» здесь уже заведено")
+        }
+
+        val merchantId = UUID.randomUUID().toString()
+        val code = "${city.take(3).uppercase()}-${randomToken(6)}"
+
+        Merchants.insert {
+            it[Merchants.id] = merchantId
+            it[Merchants.name] = name
+            it[category] = request.category
+            it[Merchants.city] = city
+            it[lat] = request.lat
+            it[lng] = request.lng
+            it[Merchants.address] = address
+            it[imageUrl] = request.imageUrl.trim()
+            it[serviceFee] = request.serviceFee
+            it[loginCodeHash] = hmacSha256(config.codeHmacKey, code)
+            it[Merchants.ownerPhone] = ownerPhone
+            it[Merchants.ownerEmail] = ownerEmail
+            it[active] = request.active
+            it[createdAt] = Instant.now()
+        }
+
+        CreateMerchantResponse(merchantId = merchantId, loginCode = code)
     }
 
     /** Снятие бокса с витрины. Оплаченные заказы по нему остаются в силе. */
@@ -898,6 +1300,35 @@ private fun parseCategories(raw: String): List<Category> =
     raw.split(",")
         .mapNotNull { name -> Category.entries.find { it.name.equals(name.trim(), ignoreCase = true) } }
 
+/**
+ * Письмо владельцу после одобрения заявки.
+ *
+ * Только текст, как и письма о договоре: к нему возвращаются, когда код
+ * забылся, и искать будут сам код, а не оформление. Код постоянный — это
+ * не одноразовый код входа, поэтому письмо прямо говорит его беречь.
+ */
+internal fun partnerWelcomeText(merchantName: String, code: String, ownerEmail: String): String = """
+    Здравствуйте!
+
+    Заявка одобрена: «$merchantName» подключено к Sarqyt App.
+
+    Код входа в кабинет партнёра: $code
+
+    Как войти:
+    • в приложении Sarqyt Partner (App Store и Google Play): введите код и нажмите «Войти»;
+    • или на сайте https://sarqytapp.com/partner: «Войти по коду заведения».
+
+    Ещё можно входить по почте $ownerEmail — одноразовый код будет приходить на неё.
+
+    Код постоянный: храните его и не пересылайте посторонним — по нему открывается кабинет
+    с заказами и выплатами. Если код попал не в те руки, напишите нам, и мы выпустим новый.
+
+    В кабинете заполните реквизиты для выплат и выложите первый бокс.
+
+    —
+    Sarqyt App · support@sarqytapp.com
+""".trimIndent()
+
 private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
     val name = listOf(this[Users.firstName], this[Users.lastName])
         .filter { it.isNotBlank() }
@@ -922,6 +1353,9 @@ private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
         pickupCode = this[Orders.pickupCode],
         paymentStatus = payment?.get(Payments.status),
         kaspiPaymentId = payment?.get(Payments.providerPaymentId),
+        customerPhone = this[Users.phone]?.takeUnless { it.startsWith("deleted:") }.orEmpty(),
+        customerEmail = this[Users.email]?.takeUnless { it.startsWith("deleted:") }.orEmpty(),
+        paidAt = payment?.get(Payments.confirmedAt)?.let(ISO::format),
     )
 }
 
@@ -982,6 +1416,40 @@ private fun ResultRow.toPayoutDto() = PayoutDto(
     destination = this[Payouts.destination],
     destinationName = this[Payouts.destinationName],
     note = this[Payouts.note],
+    status = payoutStatus(),
+    batchId = this[Payouts.batchId],
+)
+
+/**
+ * Состояние перевода из строки базы.
+ *
+ * Незнакомое значение читается как «сошёлся с выпиской», а не роняет
+ * ответ: в колонке лежит текст, и единственный способ получить там
+ * чужое слово — откат на прошлую версию сервера, когда состояний ещё
+ * не было. Панель в этот момент должна показывать историю, а не ошибку.
+ */
+private fun ResultRow.payoutStatus(): PayoutStatus =
+    runCatching { PayoutStatus.valueOf(this[Payouts.status]) }.getOrDefault(PayoutStatus.SETTLED)
+
+/**
+ * Возврат из строки платежа.
+ *
+ * Контакты гостя здесь не для красоты: возврат по QR-оплате делают
+ * человеку, а не платежу, и найти его в банке проще всего по номеру,
+ * с которого он платил.
+ */
+private fun ResultRow.toRefundDto() = RefundDto(
+    paymentId = this[Payments.id],
+    orderId = this[Payments.orderId].orEmpty(),
+    amount = this[Payments.amount],
+    provider = this[Payments.provider],
+    providerPaymentId = this[Payments.providerPaymentId].orEmpty(),
+    guestName = this.getOrNull(Users.firstName).orEmpty(),
+    guestPhone = this.getOrNull(Users.phone).orEmpty(),
+    guestEmail = this.getOrNull(Users.email).orEmpty(),
+    merchant = this.getOrNull(Merchants.name).orEmpty(),
+    cancelledAt = (this.getOrNull(Orders.closedAt) ?: this[Payments.createdAt]).let(ISO::format),
+    note = this[Payments.refundNote],
 )
 
 /** Реквизиты заведения из его строки — в том же виде, что и в кабинете. */

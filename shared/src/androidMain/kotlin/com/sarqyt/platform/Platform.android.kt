@@ -54,6 +54,14 @@ actual fun dataStoreFilePath(): String =
 
 actual fun nowEpochSeconds(): Long = System.currentTimeMillis() / 1000
 
+private fun avatarFile(): File = appContext.filesDir.resolve("avatar.img")
+
+actual fun saveAvatar(bytes: ByteArray?) {
+    if (bytes == null) avatarFile().delete() else avatarFile().writeBytes(bytes)
+}
+
+actual fun loadAvatar(): ByteArray? = avatarFile().takeIf { it.exists() }?.readBytes()
+
 private var photoLauncher: ((Unit) -> Unit)? = null
 private var photoResult: ((ByteArray, String) -> Unit)? = null
 private var photoError: ((String) -> Unit)? = null

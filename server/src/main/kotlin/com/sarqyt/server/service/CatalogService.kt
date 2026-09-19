@@ -40,8 +40,43 @@ internal fun formatWindow(from: java.time.Instant, to: java.time.Instant): Strin
     return "$prefix${HHMM.format(from)} – ${HHMM.format(to)}"
 }
 
-/** Каталог витрины: только живые боксы, отфильтрованные в SQL, а не в приложении. */
-class CatalogService {
+/**
+ * Каталог витрины: только живые боксы, отфильтрованные в SQL, а не в приложении.
+ *
+ * @param cacheTtlMillis сколько держать выборку из базы. Открытое приложение
+ * перечитывает витрину каждые 15 секунд, и все телефоны в городе получают
+ * один и тот же список: без кэша каждый такой опрос — запрос в базу, а пуш
+ * «боксы появились» превращается в сотни одинаковых запросов в секунду.
+ * Кэшируется только выборка; сортировка по расстоянию своя у каждого.
+ * Ноль — без кэша (тесты пишут в базу и сразу читают витрину).
+ */
+class CatalogService(private val cacheTtlMillis: Long = 0) {
+
+    private val venueCache = TtlCache<String?, List<com.sarqyt.model.Venue>>(cacheTtlMillis)
+    private val listingCache = TtlCache<Triple<String?, Category, Boolean>, List<Listing>>(cacheTtlMillis)
+
+    fun venues(city: String? = null, lat: Double? = null, lng: Double? = null): List<com.sarqyt.model.Venue> {
+        val venues = venueCache.get(city) { loadVenues(city) }
+        return if (lat == null || lng == null) venues
+        else venues.sortedBy { haversineKm(lat, lng, it.lat, it.lng) }
+    }
+
+    private fun loadVenues(city: String?): List<com.sarqyt.model.Venue> = transaction {
+        var condition: Op<Boolean> = Merchants.active eq true
+        if (city != null) condition = condition and (Merchants.city eq city)
+        Merchants.selectAll().where { condition }
+            .orderBy(Merchants.name to SortOrder.ASC)
+            .map { row ->
+                com.sarqyt.model.Venue(
+                    id = row[Merchants.id], name = row[Merchants.name],
+                    category = row[Merchants.category], city = row[Merchants.city],
+                    lat = row[Merchants.lat], lng = row[Merchants.lng],
+                    address = row[Merchants.address], imageUrl = MediaService.displayUrl(row[Merchants.imageUrl]),
+                    rating = row[Merchants.rating], reviewCount = row[Merchants.reviewCount],
+                )
+            }
+    }
+
 
     /**
      * @param city идентификатор города из [City.ALL]; null — все города
@@ -54,7 +89,23 @@ class CatalogService {
         lng: Double? = null,
         radiusKm: Double? = null,
         includeSoldOut: Boolean = false,
-    ): List<Listing> = transaction {
+    ): List<Listing> {
+        // Из кэша может прийти бокс, окно которого закрылось за эти секунды.
+        val nowSeconds = Instant.now().epochSecond
+        val rows = listingCache.get(Triple(city, category, includeSoldOut)) {
+            loadListings(city, category, includeSoldOut)
+        }.filter { it.expiresAt > nowSeconds }
+
+        if (lat == null || lng == null) return rows
+
+        return rows
+            .map { it to haversineKm(lat, lng, it.lat, it.lng) }
+            .filter { (_, km) -> radiusKm == null || km <= radiusKm }
+            .sortedBy { (_, km) -> km }
+            .map { (listing, _) -> listing }
+    }
+
+    private fun loadListings(city: String?, category: Category, includeSoldOut: Boolean): List<Listing> = transaction {
         val now = Instant.now()
 
         var condition = (Listings.active eq true) and
@@ -67,19 +118,11 @@ class CatalogService {
         if (city != null) condition = condition and (Merchants.city eq city)
         if (category != Category.ALL) condition = condition and (Merchants.category eq category)
 
-        val rows = Listings
+        Listings
             .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
             .selectAll().where { condition }
             .orderBy(Listings.pickupFrom to SortOrder.ASC)
             .map { it.toListing() }
-
-        if (lat == null || lng == null) return@transaction rows
-
-        rows
-            .map { it to haversineKm(lat, lng, it.lat, it.lng) }
-            .filter { (_, km) -> radiusKm == null || km <= radiusKm }
-            .sortedBy { (_, km) -> km }
-            .map { (listing, _) -> listing }
     }
 
     /**
@@ -140,7 +183,7 @@ internal fun ResultRow.toListing(): Listing = Listing(
     description = this[Listings.description],
     // Фото позиции перекрывает фото заведения: карточка блюда с общим
     // фасадом кафе выглядит как бокс и так же плохо продаётся.
-    imageUrl = this[Listings.photoUrl].ifBlank { this[Merchants.imageUrl] },
+    imageUrl = MediaService.displayUrl(this[Listings.photoUrl].ifBlank { this[Merchants.imageUrl] }),
     rating = this[Merchants.rating],
     // Сколько человек эту оценку поставили. Ноль — оценка начальная,
     // и витрина покажет её иначе, чем заслуженную.
@@ -152,7 +195,39 @@ internal fun ResultRow.toListing(): Listing = Listing(
     // Срок службы карточки у клиента: по нему приложение и сайт убирают
     // вчерашние боксы сами, не дожидаясь ответа каталога.
     expiresAt = this[Listings.pickupTo].epochSecond,
+    startsAt = this[Listings.pickupFrom].epochSecond,
 )
+
+/**
+ * Значение на [ttlMillis] миллисекунд. Промах по ключу загружает его один
+ * раз: остальные запросы с тем же ключом ждут этой загрузки, а не идут
+ * в базу параллельно. Ключей немного — города на категории.
+ */
+private class TtlCache<K, V : Any>(private val ttlMillis: Long) {
+    private class Entry<V>(val value: V, val loadedAt: Long)
+
+    private val entries = java.util.concurrent.ConcurrentHashMap<K & Any, Entry<V>>()
+    private val locks = java.util.concurrent.ConcurrentHashMap<K & Any, Any>()
+    private val nullKey = Any()
+
+    fun get(key: K, load: () -> V): V {
+        if (ttlMillis <= 0) return load()
+        @Suppress("UNCHECKED_CAST")
+        val k = (key ?: nullKey) as (K & Any)
+        fresh(k)?.let { return it }
+        synchronized(locks.computeIfAbsent(k) { Any() }) {
+            fresh(k)?.let { return it }
+            val value = load()
+            entries[k] = Entry(value, System.nanoTime() / 1_000_000)
+            return value
+        }
+    }
+
+    private fun fresh(k: K & Any): V? {
+        val e = entries[k] ?: return null
+        return e.value.takeIf { System.nanoTime() / 1_000_000 - e.loadedAt < ttlMillis }
+    }
+}
 
 /** Расстояние по большому кругу, км. */
 internal fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

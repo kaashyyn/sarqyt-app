@@ -300,9 +300,9 @@ fun ProfileScreen(store: PartnerStore) {
                 Fact(
                     t("Цена за сервис", "Сервис бағасы", "Service price"),
                     t(
-                        "${merchant.serviceFee.tenge()} + $SERVICE_PERCENT% с бокса, платит покупатель",
-                        "бокске ${merchant.serviceFee.tenge()} + $SERVICE_PERCENT%, сатып алушы төлейді",
-                        "${merchant.serviceFee.tenge()} + $SERVICE_PERCENT% per box, paid by the buyer",
+                        "$SERVICE_PERCENT% с бокса, платит покупатель",
+                        "бокске $SERVICE_PERCENT%, сатып алушы төлейді",
+                        "$SERVICE_PERCENT% per box, paid by the buyer",
                     ),
                 )
                 // Пример на живой цене нагляднее формулы: заведение видит,

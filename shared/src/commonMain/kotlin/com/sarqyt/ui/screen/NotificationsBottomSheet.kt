@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.model.Order
+import com.sarqyt.model.Listing
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
@@ -39,6 +40,7 @@ import com.sarqyt.ui.theme.*
 @Composable
 fun NotificationsBottomSheet(
     orders: List<Order>,
+    newBoxes: List<Listing> = emptyList(),
     notificationsEnabled: Boolean,
     sheetState: SheetState,
     onDismiss: () -> Unit,
@@ -97,7 +99,17 @@ fun NotificationsBottomSheet(
             )
             Spacer(Modifier.height(20.dp))
 
-            if (active.isEmpty() && closed.isEmpty()) {
+            newBoxes.forEach { listing ->
+                NotificationRow(
+                    icon = SqIcons.Storefront,
+                    accent = true,
+                    title = t("Новые боксы: ${listing.name}", "Жаңа бокстар: ${listing.name}", "New boxes: ${listing.name}"),
+                    body = listing.pickupTime,
+                    nested = nested, onSurface = onSurface, muted = muted, border = border,
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            if (active.isEmpty() && closed.isEmpty() && newBoxes.isEmpty()) {
                 EmptyNotifications(nested = nested, onSurface = onSurface, muted = muted, subtle = subtle)
             } else {
                 active.forEach { order ->

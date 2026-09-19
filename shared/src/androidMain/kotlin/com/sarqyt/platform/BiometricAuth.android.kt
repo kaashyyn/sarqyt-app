@@ -17,11 +17,23 @@ object AndroidBiometricHost {
 }
 
 actual object BiometricAuth {
+    /**
+     * Есть ли на устройстве биометрия, которой можно закрыть билеты.
+     *
+     * Обёрнуто в `runCatching` не для красоты: `canAuthenticate` — вызов
+     * в системную службу, и она бросает `SecurityException`, если у
+     * приложения нет `USE_BIOMETRIC`. Разрешение объявлено в манифесте,
+     * но манифест — не единственная правда: его перекрывают прошивки
+     * производителей и корпоративные политики. Биометрия здесь —
+     * необязательное удобство, и её отсутствие обязано выглядеть как
+     * «её нет», а не как упавший профиль.
+     */
     actual fun kind(): BiometricKind {
         if (Build.VERSION.SDK_INT < 28) return BiometricKind.NONE
         val context = AndroidBiometricHost.activity() ?: return BiometricKind.NONE
         val manager = context.getSystemService(BiometricManager::class.java) ?: return BiometricKind.NONE
-        return if (manager.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS) {
+        val status = runCatching { manager.canAuthenticate() }.getOrNull() ?: return BiometricKind.NONE
+        return if (status == BiometricManager.BIOMETRIC_SUCCESS) {
             BiometricKind.BIOMETRIC
         } else BiometricKind.NONE
     }
@@ -40,14 +52,21 @@ actual object BiometricAuth {
                     if (continuation.isActive) continuation.resume(false)
                 }
                 .build()
-            prompt.authenticate(cancel, executor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                    if (continuation.isActive) continuation.resume(true)
-                }
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    if (continuation.isActive) continuation.resume(false)
-                }
-            })
+            // Тот же случай, что и в [kind]: без USE_BIOMETRIC вызов кидает
+            // SecurityException, а он здесь улетел бы из корутины наружу и
+            // уронил приложение прямо на экране блокировки — там, где выхода
+            // у человека уже нет. Отказ подтверждения — это `false`.
+            val started = runCatching {
+                prompt.authenticate(cancel, executor, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        if (continuation.isActive) continuation.resume(true)
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                })
+            }.isSuccess
+            if (!started && continuation.isActive) continuation.resume(false)
         }
     }
 }

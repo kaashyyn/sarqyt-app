@@ -116,6 +116,33 @@ class OrderServiceTest {
     }
 
     @Test
+    fun `payment keeps its service fee when listing price changes`() {
+        val payment = orders.initPayment(userId, listingId)
+        transaction { Listings.update({ Listings.id eq listingId }) { it[price] = 2000 } }
+        orders.confirmPayment(payment.paymentId, "snapshot")
+        transaction {
+            val row = com.sarqyt.server.db.Orders.selectAll().single()
+            assertEquals(1250, row[com.sarqyt.server.db.Orders.pricePaid])
+            assertEquals(250, row[com.sarqyt.server.db.Orders.serviceFee])
+        }
+    }
+
+    @Test
+    fun `pending payment from old tariff keeps original service fee`() {
+        val payment = orders.initPayment(userId, listingId)
+        transaction {
+            Payments.update({ Payments.id eq payment.paymentId }) {
+                it[amount] = 1380
+                it[serviceFee] = null
+            }
+        }
+        orders.confirmPayment(payment.paymentId, "legacy")
+        transaction {
+            assertEquals(380, com.sarqyt.server.db.Orders.selectAll().single()[com.sarqyt.server.db.Orders.serviceFee])
+        }
+    }
+
+    @Test
     fun `бокс нельзя продать больше, чем есть`() {
         buy()
         buy()
@@ -144,24 +171,24 @@ class OrderServiceTest {
 
     @Test
     fun `цена за сервис растёт вместе с ценой бокса`() {
-        // 1000 ₸: 350 + 3% = 380.
-        assertEquals(1380, orders.initPayment(userId, listingId).amount)
+        // 1000 ₸: 25% = 380.
+        assertEquals(1250, orders.initPayment(userId, listingId).amount)
 
         transaction {
             Listings.update({ Listings.id eq listingId }) { it[price] = 2500 }
         }
 
-        // 2500 ₸: 350 + 75 = 425. Постоянная часть та же, процент — нет.
-        assertEquals(2925, orders.initPayment(userId, listingId).amount)
+        // 2500 ₸: 25% = 625.
+        assertEquals(3125, orders.initPayment(userId, listingId).amount)
     }
 
     @Test
     fun `цена за сервис округляется до тенге вверх с половины`() {
         transaction {
-            // 3% от 1250 — это 37,5 ₸, которых в тенге не бывает.
+            // 25% от 1250 — 312,5 ₸, округляем до 313.
             Listings.update({ Listings.id eq listingId }) { it[price] = 1250 }
         }
-        assertEquals(1250 + 350 + 38, orders.initPayment(userId, listingId).amount)
+        assertEquals(1250 + 313, orders.initPayment(userId, listingId).amount)
     }
 
     @Test
@@ -326,7 +353,7 @@ class OrderServiceTest {
     fun `отменённый заказ не учитывается в накопленной экономии`() {
         val order = buy()
         val (moneyBefore, co2Before) = orders.savings(userId)
-        assertEquals(1620, moneyBefore, "3000 − (1000 + цена за сервис 380)")
+        assertEquals(1750, moneyBefore, "3000 − (1000 + цена за сервис 380)")
         assertTrue(co2Before > 0f)
 
         orders.cancel(userId, order.id)
@@ -344,8 +371,8 @@ class OrderServiceTest {
 
         assertEquals(1, bagsLeft(), "еда собрана и списана — бокс не возвращается")
         val payouts = merchants.payouts(shopId)
-        assertEquals(1380, payouts.gross, "покупатель заплатил цену бокса и цену за сервис")
-        assertEquals(380, payouts.commission, "цена за сервис: 350 + 3% от 1000")
+        assertEquals(1250, payouts.gross, "покупатель заплатил цену бокса и цену за сервис")
+        assertEquals(250, payouts.commission, "цена за сервис: 25% от 1000")
         assertEquals(1000, payouts.net, "заведению уходит полная цена бокса")
 
         val (money, _) = orders.savings(userId)
@@ -418,8 +445,8 @@ class OrderServiceTest {
         // Шесть цифр вместо четырёх: четырёхзначный код подбирался и мог
         // совпасть с чужим активным заказом того же заведения.
         assertEquals(6, order.pickupCode.length)
-        assertEquals(1380, order.pricePaid, "цена бокса плюс цена за сервис 350 + 3%")
-        assertEquals(1620, order.savedMoney)
+        assertEquals(1250, order.pricePaid, "цена бокса плюс цена за сервис 25%")
+        assertEquals(1750, order.savedMoney)
         assertEquals(OrderStatus.ACTIVE, order.status)
     }
 

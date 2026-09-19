@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.sarqyt.api.PayoutStatus
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.SERVICE_PERCENT
@@ -122,9 +123,9 @@ fun PayoutsScreen(store: PartnerStore) {
             StatCard(
                 "−${commission.tenge()}",
                 t(
-                    "цена за сервис, ${fee.tenge()} + $SERVICE_PERCENT% с бокса",
-                    "сервис бағасы, бокске ${fee.tenge()} + $SERVICE_PERCENT%",
-                    "service price, ${fee.tenge()} + $SERVICE_PERCENT% per box",
+                    "цена за сервис, $SERVICE_PERCENT% с бокса",
+                    "сервис бағасы, бокске $SERVICE_PERCENT%",
+                    "service price, $SERVICE_PERCENT% per box",
                 ),
             )
             StatCard((summary?.closedOrders ?: closed.size).toString(), t("закрытых боксов", "жабылған бокс", "closed boxes"))
@@ -167,6 +168,13 @@ fun PayoutsScreen(store: PartnerStore) {
                                             "${payout.orders} boxes",
                                         ),
                                     )
+                                    // Пока перевод не нашёлся в выписке, он
+                                    // в пути: заведение сверяется со своим
+                                    // банком и должно понимать, почему денег
+                                    // там ещё нет.
+                                    if (payout.status != PayoutStatus.SETTLED) {
+                                        Text(t(" · в пути", " · жолда", " · on the way"))
+                                    }
                                 }
                             }
                             Span({ style { property("font-weight", "800") } }) { Text(payout.amount.tenge()) }
