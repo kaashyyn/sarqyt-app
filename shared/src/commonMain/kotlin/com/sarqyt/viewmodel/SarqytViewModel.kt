@@ -207,6 +207,8 @@ data class SarqytUiState(
     val notificationPermission: Boolean = false,
     val biometricEnabled: Boolean = false,
     val storageNoticeAccepted: Boolean = false,
+    /** Карточку про геолокацию уже показывали — ответом или закрытием. */
+    val locationPromptSeen: Boolean = false,
     // ── Где человек, что он любит и что набрал ──
     /**
      * Координаты человека. `null` — разрешения нет или точку не дали;
@@ -689,6 +691,8 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                 notificationsEnabled = saved.notificationsEnabled,
                 biometricEnabled = saved.biometricEnabled,
                 storageNoticeAccepted = saved.storageNoticeAccepted,
+                // Разрешение уже есть — спрашивать не о чем, карточка не нужна.
+                locationPromptSeen = saved.locationPromptSeen || locationPermissionGranted(),
                 orders = saved.orders,
                 favourites = saved.favourites,
                 venueAlerts = saved.venueAlerts,
@@ -786,6 +790,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                     notificationsEnabled = s.notificationsEnabled,
                     biometricEnabled = s.biometricEnabled,
                     storageNoticeAccepted = s.storageNoticeAccepted,
+                    locationPromptSeen = s.locationPromptSeen,
                     orders = s.orders,
                     savedMoney = s.totalSavedMoney,
                     savedCo2 = s.totalSavedCo2,
@@ -807,7 +812,22 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         )
     }
 
-    /** Больше не показывать информационное уведомление о локальном хранении. */
+    /**
+     * Ответ на карточку про геолокацию при первом запуске.
+     *
+     * Системный диалог появляется только после «Разрешить»: вслепую
+     * показанный на старте, его закрывают не читая, а на iOS второй раз
+     * его уже не показать — только через Настройки. Карточка же сначала
+     * объясняет, зачем точка: расстояние до боксов от человека, а не от
+     * центра города. Показывается один раз, что бы ни ответили.
+     */
+    fun answerLocationPrompt(allow: Boolean) {
+        _uiState.update { it.copy(locationPromptSeen = true) }
+        persist()
+        if (allow) locateNow()
+    }
+
+        /** Больше не показывать информационное уведомление о локальном хранении. */
     fun acceptStorageNotice() {
         _uiState.update { it.copy(storageNoticeAccepted = true) }
         persist()

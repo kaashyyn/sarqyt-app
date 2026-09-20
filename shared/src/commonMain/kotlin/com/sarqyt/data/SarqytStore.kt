@@ -37,6 +37,8 @@ data class PersistedState(
     val biometricEnabled: Boolean = false,
     /** Пользователь уже видел уведомление о локальном хранении данных. */
     val storageNoticeAccepted: Boolean = false,
+    /** Карточку «Покажем боксы рядом» уже показывали: второй раз не спрашиваем. */
+    val locationPromptSeen: Boolean = false,
     /** Кэш заказов: показать список сразу, не дожидаясь сети. */
     val orders: List<Order> = emptyList(),
     val savedMoney: Int = 0,
@@ -132,6 +134,7 @@ class SarqytStore(filePath: String) {
             notificationsEnabled = p[KEY_NOTIFICATIONS] ?: true,
             biometricEnabled = p[KEY_BIOMETRIC] ?: false,
             storageNoticeAccepted = p[KEY_STORAGE_NOTICE] ?: false,
+            locationPromptSeen = p[KEY_LOCATION_PROMPT] ?: false,
             orders = p[KEY_ORDERS]?.let { decode(it, emptyList()) } ?: emptyList(),
             savedMoney = p[KEY_SAVED_MONEY] ?: 0,
             savedCo2 = p[KEY_SAVED_CO2] ?: 0f,
@@ -163,6 +166,7 @@ class SarqytStore(filePath: String) {
             p[KEY_NOTIFICATIONS] = state.notificationsEnabled
             p[KEY_BIOMETRIC] = state.biometricEnabled
             p[KEY_STORAGE_NOTICE] = state.storageNoticeAccepted
+            p[KEY_LOCATION_PROMPT] = state.locationPromptSeen
             p[KEY_ORDERS] = json.encodeToString(state.orders)
             p[KEY_SAVED_MONEY] = state.savedMoney
             p[KEY_SAVED_CO2] = state.savedCo2
@@ -201,6 +205,7 @@ class SarqytStore(filePath: String) {
         val KEY_NOTIFICATIONS = booleanPreferencesKey("notifications")
         val KEY_BIOMETRIC = booleanPreferencesKey("biometric_enabled")
         val KEY_STORAGE_NOTICE = booleanPreferencesKey("storage_notice_accepted")
+        val KEY_LOCATION_PROMPT = booleanPreferencesKey("location_prompt_seen")
         val KEY_ORDERS = stringPreferencesKey("orders")
         val KEY_SAVED_MONEY = intPreferencesKey("saved_money")
         val KEY_SAVED_CO2 = floatPreferencesKey("saved_co2")

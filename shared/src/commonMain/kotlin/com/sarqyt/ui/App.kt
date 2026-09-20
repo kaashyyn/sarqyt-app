@@ -181,11 +181,17 @@ fun SarqytRoot() {
             if (!uiState.storageNoticeAccepted) {
                 StorageNoticeDialog(onAccept = viewModel::acceptStorageNotice)
             }
-            // Про обновление говорим после уведомления о хранении данных:
-            // то показывается один раз в жизни установки и должно быть
-            // прочитано, а это приходит на каждый релиз.
+            // Карточки первого запуска идут по одной: сначала хранение
+            // данных, затем геолокация. Два окна разом не читают.
+            val locationPromptDue = uiState.storageNoticeAccepted && !uiState.locationPromptSeen && !uiState.isRestoring
+            if (locationPromptDue) {
+                LocationPromptDialog(onAnswer = viewModel::answerLocationPrompt)
+            }
+            // Про обновление говорим после карточек первого запуска:
+            // те показываются один раз в жизни установки и должны быть
+            // прочитаны, а это приходит на каждый релиз.
             uiState.appUpdate?.let { update ->
-                if (uiState.storageNoticeAccepted) {
+                if (uiState.storageNoticeAccepted && !locationPromptDue) {
                     UpdateAvailableDialog(
                         update = update,
                         onUpdate = {
@@ -244,6 +250,63 @@ private fun AuthPrompt.reasonText(): String = when (this) {
 @Composable
 private fun StorageNoticeDialog(onAccept: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    NoticeCard(
+        icon = SqIcons.Shield,
+        title = t("Ваши данные —\nпод защитой", "Деректеріңіз\nқорғалған", "Your data is\nprotected"),
+        body = t(
+            "Sarqyt хранит на устройстве только данные входа, настройки и билеты, чтобы приложение работало быстрее и сохраняло код выдачи без сети.",
+            "Sarqyt құрылғыда тек кіру деректерін, баптаулар мен билеттерді сақтайды, сондықтан қолданба жылдам жұмыс істеп, беру коды интернетсіз қолжетімді болады.",
+            "Sarqyt only stores sign-in data, settings and tickets on your device so the app stays fast and your pickup code works offline.",
+        ),
+    ) { text ->
+        PrivacyFeature(SqIcons.Shield, t("Без рекламных трекеров", "Жарнамалық трекерлерсіз", "No advertising trackers"), text)
+        PrivacyFeature(SqIcons.CheckCircle, t("Данные остаются на устройстве", "Деректер құрылғыда қалады", "Data stays on your device"), text)
+        PrivacyFeature(SqIcons.ConfirmationNumber, t("Код выдачи доступен без сети", "Беру коды интернетсіз қолжетімді", "Pickup code works offline"), text)
+        Spacer(Modifier.height(14.dp))
+        NoticeButton(t("Понятно", "Түсінікті", "Got it"), onAccept)
+        TextButton(onClick = { uriHandler.openUri("https://sarqytapp.com/privacy") }) {
+            Text(t("Политика конфиденциальности", "Құпиялық саясаты", "Privacy policy"), color = SarqytGreen)
+        }
+    }
+}
+
+/**
+ * Геолокация при первом запуске: сначала объясняем, зачем она, и только
+ * по «Разрешить» зовём системный диалог — см. [SarqytViewModel.answerLocationPrompt].
+ */
+@Composable
+private fun LocationPromptDialog(onAnswer: (allow: Boolean) -> Unit) {
+    NoticeCard(
+        icon = SqIcons.LocationOn,
+        title = t("Покажем боксы\nрядом с вами", "Жаныңыздағы\nбокстарды көрсетеміз", "See boxes\nnear you"),
+        body = t(
+            "Разрешите доступ к геолокации — витрина отсортируется по расстоянию, и вы увидите, до какого заведения идти ближе всего. Точку мы используем только для этого.",
+            "Геолокацияға рұқсат беріңіз — витрина қашықтық бойынша сұрыпталады және қай мекемеге бару жақын екенін көресіз. Орынды тек осы үшін қолданамыз.",
+            "Allow location access to sort the feed by distance and see which venue is closest. We use your location only for this.",
+        ),
+    ) { text ->
+        Spacer(Modifier.height(4.dp))
+        NoticeButton(t("Разрешить", "Рұқсат беру", "Allow"), onClick = { onAnswer(true) })
+        TextButton(onClick = { onAnswer(false) }) {
+            Text(t("Не сейчас", "Қазір емес", "Not now"), color = text.copy(alpha = 0.6f))
+        }
+    }
+}
+
+/**
+ * Карточка поверх приложения при первом запуске: значок, заголовок,
+ * пояснение и кнопки из [actions]. Закрыть её мимо кнопок нельзя —
+ * ответ на неё запоминается.
+ *
+ * В [actions] приходит цвет основного текста — для строк-пунктов.
+ */
+@Composable
+private fun NoticeCard(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    actions: @Composable ColumnScope.(text: Color) -> Unit,
+) {
     val isDark = LocalDarkTheme.current
     val card = if (isDark) DarkCard else Color(0xFFFFFEFA)
     val text = if (isDark) DarkText else Color(0xFF08251C)
@@ -265,54 +328,44 @@ private fun StorageNoticeDialog(onAccept: () -> Unit) {
                     .padding(horizontal = 28.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-            Box(Modifier.width(54.dp).height(5.dp).clip(CircleShape).background(muted.copy(alpha = 0.25f)))
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.size(58.dp).clip(CircleShape).background(SarqytGreen.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-                Icon(SqIcons.Shield, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(28.dp))
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                t(
-                    "Ваши данные —\nпод защитой",
-                    "Деректеріңіз\nқорғалған",
-                    "Your data is\nprotected",
-                ),
-                color = text,
-                fontSize = 27.sp,
-                lineHeight = 33.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                t(
-                    "Sarqyt хранит на устройстве только данные входа, настройки и билеты, чтобы приложение работало быстрее и сохраняло код выдачи без сети.",
-                    "Sarqyt құрылғыда тек кіру деректерін, баптаулар мен билеттерді сақтайды, сондықтан қолданба жылдам жұмыс істеп, беру коды интернетсіз қолжетімді болады.",
-                    "Sarqyt only stores sign-in data, settings and tickets on your device so the app stays fast and your pickup code works offline.",
-                ),
-                color = muted,
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Spacer(Modifier.height(14.dp))
-            PrivacyFeature(SqIcons.Shield, t("Без рекламных трекеров", "Жарнамалық трекерлерсіз", "No advertising trackers"), text)
-            PrivacyFeature(SqIcons.CheckCircle, t("Данные остаются на устройстве", "Деректер құрылғыда қалады", "Data stays on your device"), text)
-            PrivacyFeature(SqIcons.ConfirmationNumber, t("Код выдачи доступен без сети", "Беру коды интернетсіз қолжетімді", "Pickup code works offline"), text)
-            Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = onAccept,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen),
-            ) {
-                Text(t("Понятно", "Түсінікті", "Got it"), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            }
-            TextButton(onClick = { uriHandler.openUri("https://sarqytapp.com/privacy") }) {
-                Text(t("Политика конфиденциальности", "Құпиялық саясаты", "Privacy policy"), color = SarqytGreen)
-            }
+                Box(Modifier.width(54.dp).height(5.dp).clip(CircleShape).background(muted.copy(alpha = 0.25f)))
+                Spacer(Modifier.height(16.dp))
+                Box(Modifier.size(58.dp).clip(CircleShape).background(SarqytGreen.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    title,
+                    color = text,
+                    fontSize = 27.sp,
+                    lineHeight = 33.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    body,
+                    color = muted,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Spacer(Modifier.height(14.dp))
+                actions(text)
             }
         }
+    }
+}
+
+@Composable
+private fun NoticeButton(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen),
+    ) {
+        Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
     }
 }
 
