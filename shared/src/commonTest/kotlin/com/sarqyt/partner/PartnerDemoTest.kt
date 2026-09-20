@@ -10,7 +10,15 @@ class PartnerDemoTest {
     private fun demo(): PartnerViewModel {
         // No usable backend: mutations must complete synchronously without any token.
         AppConfig.apiBaseUrl = "http://127.0.0.1:9"
-        return PartnerViewModel(initialToken = null)
+        return PartnerViewModel(initialToken = null, preview = true)
+    }
+
+    @Test fun signedOutStartsWithIntroduction() {
+        val state = PartnerViewModel(initialToken = null).state.value
+        assertNull(state.dashboard)
+        assertFalse(state.demo)
+        assertFalse(state.hasSavedSession)
+        assertFalse(state.loginOpen)
     }
 
     @Test fun publicationEditingAndWithdrawalStayInDemo() {

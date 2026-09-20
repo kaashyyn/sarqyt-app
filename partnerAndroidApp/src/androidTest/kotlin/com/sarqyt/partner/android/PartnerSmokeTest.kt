@@ -7,6 +7,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -14,7 +15,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PartnerSmokeTest {
     @Test
-    fun loginScreenIsUsableAndChangesLanguage() {
+    fun welcomeExplainsTheServiceAndOpensLogin() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
@@ -23,10 +24,17 @@ class PartnerSmokeTest {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK),
         )
 
-        assertNotNull(device.wait(Until.findObject(By.text("Sarqyt Partner")), 8_000))
-        assertNotNull(device.findObject(By.text("RU")))
+        // A signed-out launch explains the service and does not create a demo venue.
+        assertNotNull(device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("Хорошая еда.*|Good food.*|Жақсы тағам.*"))), 20_000))
+        assertNull(device.findObject(By.text("Демонстрационное заведение")))
+        if (device.findObject(By.text("EN")) == null) {
+            device.swipe(device.displayWidth / 2, device.displayHeight * 4 / 5,
+                device.displayWidth / 2, device.displayHeight / 5, 30)
+        }
+        assertNotNull(device.wait(Until.findObject(By.text("EN")), 3_000))
         device.findObject(By.text("EN")).click()
-        assertNotNull(device.wait(Until.findObject(By.text("Work email")), 3_000))
-        assertNotNull(device.findObject(By.text("Get code")))
+        assertNotNull(device.wait(Until.findObject(By.text("Join as a partner")), 3_000))
+        device.findObject(By.text("Sign in")).click()
+        assertNotNull(device.wait(Until.findObject(By.text("Dashboard sign in")), 3_000))
     }
 }

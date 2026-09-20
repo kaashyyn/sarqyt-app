@@ -292,7 +292,11 @@ object Listings : LongIdTable("listings") {
     val active = bool("active").default(true)
     val createdAt = timestamp("created_at")
 
+    val publicationKey = varchar("publication_key", 80).nullable()
+    val publicationFingerprint = varchar("publication_fingerprint", 64).nullable()
+
     init {
+        uniqueIndex(merchantId, publicationKey)
         index(false, merchantId)
         index(false, pickupFrom, pickupTo)
     }

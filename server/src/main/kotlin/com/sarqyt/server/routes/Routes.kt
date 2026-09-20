@@ -950,9 +950,8 @@ fun Route.merchantRoutes(
                     kind = body.kind,
                     title = body.title,
                     photoUrl = body.photoUrl,
+                    requestId = body.requestId,
                 )
-            // Рассылка в фоне и ответ не задерживает: FCM может отвечать секундами.
-            merchants.onListingPublished(created.id.toLong())
             call.respond(created)
         }
 

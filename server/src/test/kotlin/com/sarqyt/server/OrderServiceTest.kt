@@ -653,4 +653,87 @@ class OrderServiceTest {
         }
         assertEquals(com.sarqyt.api.ErrorCode.VALIDATION, e.code)
     }
+    private fun publish(key: String = "", bags: Int = 20) = merchants.createListing(
+        merchantId = shopId, description = "Publication regression", price = 1000, oldPrice = 2000,
+        bags = bags, date = java.time.LocalDate.now(com.sarqyt.server.db.KZ_ZONE).plusDays(1).toString(),
+        from = "20:00", to = "22:00", requestId = key,
+    )
+
+    @Test fun `eight concurrent retries create one listing and one notification`() {
+        val notifications = java.util.concurrent.atomic.AtomicInteger()
+        merchants.onListingPublished = { notifications.incrementAndGet() }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val start = java.util.concurrent.CountDownLatch(1)
+        try {
+            val futures = (1..8).map { pool.submit<Int> { start.await(); publish("same-publication").id } }
+            start.countDown()
+            assertEquals(1, futures.map { it.get(20, java.util.concurrent.TimeUnit.SECONDS) }.toSet().size)
+            assertEquals(1, notifications.get())
+        } finally { pool.shutdownNow() }
+    }
+
+    @Test fun `legacy clients cannot publish eight identical listings at once`() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val start = java.util.concurrent.CountDownLatch(1)
+        try {
+            val futures = (1..8).map { pool.submit<Int> { start.await(); publish().id } }
+            start.countDown()
+            assertEquals(1, futures.map { it.get(20, java.util.concurrent.TimeUnit.SECONDS) }.toSet().size)
+        } finally { pool.shutdownNow() }
+    }
+
+    @Test fun `publication key cannot be reused for different content`() {
+        publish("one")
+        assertEquals(com.sarqyt.api.ErrorCode.VALIDATION, assertFailsWith<ApiException> { publish("one", bags = 10) }.code)
+    }
+
+    @Test fun `separate publication keys allow intentional identical batches`() {
+        assertTrue(publish("first").id != publish("second").id)
+    }
+
+    @Test fun `twenty published five paid and repeated edits leave fifteen`() {
+        val listing = publish("stock")
+        repeat(5) {
+            val payment = orders.initPayment(userId, listing.id.toLong())
+            orders.confirmPayment(payment.paymentId)
+        }
+        repeat(3) {
+            val edited = merchants.updateListing(shopId, listing.id.toLong(), "Edited description", 1000, 2000, 20, "20:00", "22:00")
+            assertEquals(20, edited.bagsTotal)
+            assertEquals(15, edited.bagsLeft)
+        }
+        assertEquals(15, publish("stock").bagsLeft, "replaying publication must never reset stock")
+    }
+
+    @Test fun `last unpaid box returns after expiry exactly once`() {
+        transaction { Listings.update({ Listings.id eq listingId }) { it[bagsTotal] = 1; it[bagsLeft] = 1 } }
+        val intent = orders.initPayment(userId, listingId)
+        assertEquals(0, bagsLeft())
+        transaction { Payments.update({ Payments.id eq intent.paymentId }) { it[expiresAt] = Instant.now().minusSeconds(1) } }
+        assertEquals(1, orders.releaseStalePayments())
+        assertEquals(1, bagsLeft())
+        assertEquals(0, orders.releaseStalePayments())
+        assertEquals(1, bagsLeft())
+    }
+
+    @Test fun `editing while customers pay does not restore or double subtract stock`() {
+        val listing = publish("concurrent-stock")
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val start = java.util.concurrent.CountDownLatch(1)
+        try {
+            val buying = pool.submit {
+                start.await()
+                repeat(5) { orders.confirmPayment(orders.initPayment(userId, listing.id.toLong()).paymentId) }
+            }
+            val editing = pool.submit {
+                start.await()
+                repeat(20) { merchants.updateListing(shopId, listing.id.toLong(), "Editing", 1000, 2000, 20, "20:00", "22:00") }
+            }
+            start.countDown()
+            buying.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            editing.get(20, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(15, publish("concurrent-stock").bagsLeft)
+        } finally { pool.shutdownNow() }
+    }
+
 }

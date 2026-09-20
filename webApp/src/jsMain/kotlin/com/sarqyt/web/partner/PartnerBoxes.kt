@@ -721,7 +721,7 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
             Button({
                 classes(PS.btn, PS.btnPrimary)
                 style { property("height", "52px"); property("padding", "0 24px") }
-                if (!ready || (isEdit && bags < taken)) attr("disabled", "")
+                if (store.listingSaving || !ready || (isEdit && bags < taken)) attr("disabled", "")
                 onClick {
                     val text = description.trim().ifBlank {
                         if (isItem) title.trim()
@@ -752,11 +752,13 @@ Text(t(" если разберут все $bags.", " егер барлық $bags
                             kind = kind,
                             title = title.trim(),
                             photoUrl = photoUrl.trim(),
+                            onDone = {
+                                description = ""
+                                title = ""
+                                photoUrl = ""
+                                oldPriceText = ""
+                            },
                         )
-                        description = ""
-                        title = ""
-                        photoUrl = ""
-                        oldPriceText = ""
                     }
                 }
             }) {

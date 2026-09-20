@@ -812,7 +812,9 @@ data class CreateListingRequest(
      * Фото позиции, http(s). Пусто — берётся фото заведения: своего
      * файлового хранилища у нас нет, ссылку партнёр вставляет сам.
      */
-    val photoUrl: String = ""
+    val photoUrl: String = "",
+    /** Stable for retries of one publication; empty for older clients. */
+    val requestId: String = "",
 )
 
 /**

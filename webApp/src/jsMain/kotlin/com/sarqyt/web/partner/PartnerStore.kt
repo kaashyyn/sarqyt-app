@@ -436,6 +436,10 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
+    var listingSaving by mutableStateOf(false)
+        private set
+    private val publicationDraft = com.sarqyt.api.ListingPublicationDraft()
+
     fun addListing(
         description: String,
         price: Int,
@@ -447,11 +451,14 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         kind: ListingKind = ListingKind.SURPRISE_BOX,
         title: String = "",
         photoUrl: String = "",
+        onDone: () -> Unit = {},
     ) {
+        if (listingSaving) return
+        listingSaving = true
         scope.launch {
             runCatching {
                 api.createListing(
-                    CreateListingRequest(
+                    publicationDraft.prepare(CreateListingRequest(
                         description = description,
                         price = price,
                         oldPrice = oldPrice,
@@ -462,10 +469,12 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                         kind = kind,
                         title = title,
                         photoUrl = photoUrl,
-                    ),
+                    )),
                 )
             }
                 .onSuccess {
+                    publicationDraft.complete()
+                    onDone()
                     val what = if (kind == ListingKind.ITEM) title else t("Бокс", "Бокс", "Box")
                     toast = t(
                         "$what опубликован — $bags шт. на ${humanDate(date)}, $from–$to",
@@ -475,6 +484,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                     refresh(silent = true)
                 }
                 .onFailure { toast = it.userMessage() }
+            listingSaving = false
         }
     }
 
@@ -497,6 +507,8 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         photoUrl: String = "",
         onDone: () -> Unit = {},
     ) {
+        if (listingSaving) return
+        listingSaving = true
         scope.launch {
             runCatching {
                 api.updateListing(
@@ -523,6 +535,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                     refresh(silent = true)
                 }
                 .onFailure { toast = it.userMessage() }
+            listingSaving = false
         }
     }
 

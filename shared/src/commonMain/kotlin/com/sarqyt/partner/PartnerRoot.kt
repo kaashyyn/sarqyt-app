@@ -197,33 +197,27 @@ data class PartnerUiState(
     val mobileSign: MobileSignStartResponse? = null,
     val photoUploading: Boolean = false,
     val pickupRevision: Int = 0,
+    val publicationRevision: Int = 0,
     val notice: String = "",
     val hasSavedSession: Boolean = false,
     /** Человек сам нажал «Войти» или упёрся в действие, которому нужен аккаунт. */
     val loginOpen: Boolean = false,
-    /**
-     * Кабинет открыт без входа и показывает демонстрационное заведение.
-     *
-     * App Store Review Guideline 5.1.1(v): приложение должно открываться
-     * самим приложением, а не формой входа. Поэтому до аккаунта человек
-     * видит кабинет с локальными примерами и может проверять действия.
-     * Демо не отправляет изменения на сервер и сбрасывается при перезапуске.
-     * Вход открывается только по явному нажатию кнопки «Войти».
-     */
+    /** Local samples used only by explicit previews and tests. */
     val demo: Boolean = false,
     val language: PartnerLanguage = runCatching { PartnerLanguage.valueOf(loadPartnerLanguage()) }.getOrDefault(PartnerLanguage.RU),
 )
 
-class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewModel() {
+class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview: Boolean = false) : ViewModel() {
     private var token: String? = initialToken
     private val api = SarqytApi(
         baseUrl = AppConfig.apiBaseUrl.ifBlank { "https://api.sarqytapp.com" },
         tokenProvider = { token },
     )
     private val mutable = MutableStateFlow(
-        if (token.isNullOrBlank()) partnerDemoState() else PartnerUiState(hasSavedSession = true),
+        if (preview) partnerDemoState() else PartnerUiState(hasSavedSession = !token.isNullOrBlank()),
     )
     val state: StateFlow<PartnerUiState> = mutable.asStateFlow()
+    private val publicationDraft = com.sarqyt.api.ListingPublicationDraft()
 
     init {
         if (!token.isNullOrBlank()) refresh()
@@ -300,8 +294,9 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewM
         )
         state.copy(dashboard = dashboard.copy(listings = dashboard.listings + sample), notice = demoNotice(state))
     }) {
-        api.createPartnerListing(CreateListingRequest(description, price, oldPrice, bags, date, from, to, kind, title, photoUrl.trim()))
-        mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Позиция опубликована", "Позиция жарияланды", "Item published")) }
+        val published = api.createPartnerListing(publicationDraft.prepare(CreateListingRequest(description, price, oldPrice, bags, date, from, to, kind, title, photoUrl.trim())))
+        publicationDraft.complete()
+        mutable.update { it.copy(publicationRevision = it.publicationRevision + 1, dashboard = it.dashboard?.let { dashboard -> dashboard.copy(listings = dashboard.listings.filterNot { item -> item.id == published.id } + published) }, notice = tr(it.language, "Позиция опубликована", "Позиция жарияланды", "Item published")) }
     }
 
     fun withdrawListing(id: Int) = launchRequest(demoAction = { state ->
@@ -316,7 +311,7 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewM
         state.copy(dashboard = state.dashboard?.let { dashboard -> dashboard.copy(listings = dashboard.listings.map {
             if (it.id == listing.id) it.copy(title = title, description = description,
                 imageUrl = photoUrl.ifBlank { dashboard.merchant.imageUrl }, price = price, oldPrice = oldPrice,
-                bagsLeft = bags, bagsTotal = bags, pickupTime = "$from – $to") else it
+                bagsLeft = bags - (listing.bagsTotal - listing.bagsLeft), bagsTotal = bags, pickupTime = "$from – $to") else it
         }) }, notice = demoNotice(state))
     }) {
         api.updatePartnerListing(
@@ -466,9 +461,8 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewM
             runCatching { api.partnerLogout() }
             token = null
             PartnerTokenStore.clear()
-            // Не пустой экран и не форма входа: человек остаётся в приложении,
-            // просто снова на демонстрационном заведении.
-            mutable.value = partnerDemoState().copy(language = state.value.language)
+            publicationDraft.complete()
+            mutable.value = PartnerUiState(language = state.value.language)
         }
     }
 
@@ -481,7 +475,7 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewM
         token = null
         PartnerTokenStore.clear()
         val language = state.value.language
-        mutable.value = partnerDemoState().copy(
+        mutable.value = PartnerUiState(
             language = language,
             notice = tr(language, "Аккаунт заведения удалён", "Мекеме аккаунты жойылды", "Venue account deleted"),
         )
@@ -501,19 +495,21 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load()) : ViewM
                 .onFailure { error -> mutable.update { it.copy(error = error.message ?: "Demo error") } }
             return
         }
+        if (state.value.loading) return
+        if (needsAccount && token.isNullOrBlank()) {
+            openLogin()
+            return
+        }
+        mutable.update { it.copy(loading = true, error = "") }
         viewModelScope.launch {
-            mutable.update { it.copy(loading = true, error = "") }
             runCatching { block() }
                 .onFailure { failure ->
                     if (needsAccount && failure is SarqytApiException && failure.code == ErrorCode.UNAUTHORIZED) {
-                        // Сессия протухла. Возвращаем демо-кабинет, а не пустой
-                        // экран «Возвращаем вас в кабинет»: без dashboard человек
-                        // оставался на нём навсегда, и выйти можно было только
-                        // кнопкой «Войти в другой аккаунт».
+                        // Expired sessions return to the introduction.
                         token = null
                         PartnerTokenStore.clear()
                         val language = state.value.language
-                        mutable.value = partnerDemoState().copy(
+                        mutable.value = PartnerUiState(
                             language = language,
                             error = tr(language, "Сессия истекла — войдите снова", "Сессия аяқталды — қайта кіріңіз", "Session expired — please sign in again"),
                         )
@@ -571,7 +567,8 @@ fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerVi
                 } else Box(Modifier.fillMaxSize()) {
                     when {
                         visibleState.dashboard != null -> PartnerDashboard(visibleState, vm, demoPage.coerceIn(0, 6))
-                        else -> PartnerSessionRestore(visibleState, vm)
+                        visibleState.hasSavedSession -> PartnerSessionRestore(visibleState, vm)
+                        else -> PartnerWelcome(visibleState, vm)
                     }
                     // Вход приходит поверх работающего кабинета и уходит,
                     // не выкидывая человека из приложения, — так же, как
@@ -587,6 +584,43 @@ private fun PartnerLanguage.shared(): Lang = when (this) {
     PartnerLanguage.RU -> Lang.RU
     PartnerLanguage.KZ -> Lang.KZ
     PartnerLanguage.EN -> Lang.EN
+}
+
+@Composable
+private fun PartnerWelcome(state: PartnerUiState, vm: PartnerViewModel) {
+    Box(Modifier.fillMaxSize().sarqytBackground(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 600.dp).fillMaxHeight().safeDrawingPadding()
+                .verticalScroll(rememberScrollState()).padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            Spacer(Modifier.height(16.dp))
+            PartnerLogo(Modifier.size(72.dp))
+            Text(pt("Хорошая еда найдёт своих гостей", "Жақсы тағам өз қонағын табады", "Good food finds its guests"),
+                fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = ink())
+            Text(pt("Продавайте свежие остатки со скидкой через Sarqyt. Гости заберут заказ в вашем заведении.",
+                "Жаңа дайындалған артық тағамды Sarqyt арқылы жеңілдікпен сатыңыз. Қонақтар тапсырысты мекемеңізден алып кетеді.",
+                "Sell surplus fresh food at a discount with Sarqyt. Guests collect their orders at your venue."), color = inkSoft())
+            SectionTitle(pt("1. Разместите товар", "1. Тағамды жариялаңыз", "1. Publish your food"),
+                pt("Добавьте фото, цену, количество и время выдачи.", "Фото, баға, сан және алып кету уақытын қосыңыз.", "Add a photo, price, quantity and pickup window."))
+            SectionTitle(pt("2. Получайте заказы", "2. Тапсырыстарды қабылдаңыз", "2. Receive orders"),
+                pt("Оплаченные заказы появятся в кабинете. Остаток обновится автоматически.", "Төленген тапсырыстар кабинетте көрінеді. Қалдық автоматты түрде жаңарады.", "Paid orders appear in your dashboard. Available stock updates automatically."))
+            SectionTitle(pt("3. Подтвердите выдачу", "3. Беруді растаңыз", "3. Confirm pickup"),
+                pt("Проверьте код гостя и передайте заказ. Выплаты можно отслеживать в кабинете.", "Қонақтың кодын тексеріп, тапсырысты беріңіз. Төлемдерді кабинеттен бақылай аласыз.", "Check the guest’s code and hand over the order. Track payouts in your dashboard."))
+            if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
+            Button(onClick = vm::openLogin, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Text(pt("Войти в кабинет", "Кабинетке кіру", "Sign in"))
+            }
+            OutlinedButton(onClick = { openUrl(PARTNER_SITE) }, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Text(pt("Подключить заведение", "Мекемені қосу", "Join as a partner"))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PartnerLanguage.entries.forEach { language ->
+                    TextButton(onClick = { vm.language(language) }) { Text(language.name) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1162,6 +1196,13 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
     var itemKind by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Listing?>(null) }
     var pendingWithdraw by remember { mutableStateOf<Listing?>(null) }
+    LaunchedEffect(state.publicationRevision) {
+        if (state.publicationRevision > 0) {
+            title = ""
+            description = ""
+            photoUrl = ""
+        }
+    }
     editing?.let { listing ->
         EditListingDialog(listing, vm, state, onDismiss = { editing = null }) { editedTitle, editedDescription, editedPhoto, editedPrice, editedOldPrice, editedBags, editedFrom, editedTo ->
             vm.updateListing(listing, editedTitle, editedDescription, editedPhoto, editedPrice, editedOldPrice, editedBags, editedFrom, editedTo)
@@ -1297,7 +1338,7 @@ private fun EditListingDialog(
     var photoUrl by remember { mutableStateOf(listing.imageUrl) }
     var price by remember { mutableStateOf(listing.price.toString()) }
     var oldPrice by remember { mutableStateOf(listing.oldPrice.toString()) }
-    var bags by remember { mutableStateOf(listing.bagsLeft.toString()) }
+    var bags by remember { mutableStateOf(listing.bagsTotal.toString()) }
     var from by remember { mutableStateOf(window.getOrNull(0).orEmpty()) }
     var to by remember { mutableStateOf(window.getOrNull(1).orEmpty()) }
     AlertDialog(
@@ -1315,7 +1356,7 @@ private fun EditListingDialog(
                     PartnerField(price, { price = it.filter(Char::isDigit) }, "Цена", Modifier.weight(1f), KeyboardType.Number)
                     PartnerField(oldPrice, { oldPrice = it.filter(Char::isDigit) }, "Обычная цена", Modifier.weight(1f), KeyboardType.Number)
                 }
-                PartnerField(bags, { bags = it.filter(Char::isDigit) }, "Осталось порций", keyboard = KeyboardType.Number)
+                PartnerField(bags, { bags = it.filter(Char::isDigit) }, pt("Всего порций (включая проданные)", "Барлық порция (сатылғанымен)", "Total servings (including sold)"), keyboard = KeyboardType.Number)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PartnerField(from, { from = it }, "С", Modifier.weight(1f))
                     PartnerField(to, { to = it }, "До", Modifier.weight(1f))
@@ -1325,7 +1366,7 @@ private fun EditListingDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(title, description, photoUrl, price.toIntOrNull() ?: 0, oldPrice.toIntOrNull() ?: 0, bags.toIntOrNull() ?: 0, from, to) },
-                enabled = (price.toIntOrNull() ?: 0) > 0 && (oldPrice.toIntOrNull() ?: 0) >= (price.toIntOrNull() ?: 0) && (bags.toIntOrNull() ?: 0) > 0 && from < to && photoUrl.isNotBlank(),
+                enabled = !state.loading && (price.toIntOrNull() ?: 0) > 0 && (oldPrice.toIntOrNull() ?: 0) >= (price.toIntOrNull() ?: 0) && (bags.toIntOrNull() ?: 0) > 0 && from < to && photoUrl.isNotBlank(),
             ) { Text(pt("Сохранить", "Сақтау", "Save")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(pt("Отмена", "Болдырмау", "Cancel")) } },

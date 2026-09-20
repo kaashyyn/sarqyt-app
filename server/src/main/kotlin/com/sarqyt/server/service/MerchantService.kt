@@ -207,59 +207,94 @@ class MerchantService(private val config: Config) {
         kind: ListingKind = ListingKind.SURPRISE_BOX,
         title: String = "",
         photoUrl: String = "",
-    ): Listing = transaction {
-        if (price <= 0 || oldPrice < price) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Цена должна быть больше нуля и меньше старой")
-        }
-        if (bags !in 1..99) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Количество — от 1 до 99")
-        }
+        requestId: String = "",
+    ): Listing {
+        var newlyCreated = false
+        val result = transaction {
+            if (requestId.length > 80) throw ApiException(400, ErrorCode.VALIDATION, "Слишком длинный ключ публикации")
+            newlyCreated = false
+            // Serialize publications for this venue, including requests from older clients.
+            Merchants.selectAll().where { Merchants.id eq merchantId }.forUpdate().firstOrNull()
+                ?: throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+            val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(
+                listOf(description.trim().take(500), price, oldPrice, bags, date, from, to, kind,
+                    if (kind == ListingKind.ITEM) title.trim().take(120) else "", photoUrl.trim())
+                    .joinToString("") { value -> value.toString().let { "${it.length}:$it" } }.toByteArray(),
+            ).joinToString("") { "%02x".format(it) }
+            val previous = Listings.selectAll().where {
+                (Listings.merchantId eq merchantId) and (if (requestId.isNotBlank()) {
+                    Listings.publicationKey eq requestId
+                } else {
+                    (Listings.publicationFingerprint eq fingerprint) and
+                        (Listings.createdAt greater Instant.now().minusSeconds(120)) and
+                        (Listings.active eq true)
+                })
+            }.firstOrNull()
+            if (previous != null) {
+                if (previous[Listings.publicationFingerprint] != fingerprint) {
+                    throw ApiException(409, ErrorCode.VALIDATION, "Этот запрос уже использован для другой публикации")
+                }
+                return@transaction Listings.join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+                    .selectAll().where { Listings.id eq previous[Listings.id] }.first().toListing()
+            }
+            if (price <= 0 || oldPrice < price) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Цена должна быть больше нуля и меньше старой")
+            }
+            if (bags !in 1..99) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Количество — от 1 до 99")
+            }
 
-        val cleanTitle = title.trim().take(120)
-        if (kind == ListingKind.ITEM && cleanTitle.length < 2) {
-            throw ApiException(400, ErrorCode.VALIDATION, "У позиции должно быть название")
+            val cleanTitle = title.trim().take(120)
+            if (kind == ListingKind.ITEM && cleanTitle.length < 2) {
+                throw ApiException(400, ErrorCode.VALIDATION, "У позиции должно быть название")
+            }
+
+            val cleanPhoto = cleanPhotoUrl(photoUrl)
+
+            val day = runCatching { LocalDate.parse(date) }.getOrElse {
+                throw ApiException(400, ErrorCode.VALIDATION, "Дата должна быть в формате ГГГГ-ММ-ДД")
+            }
+            val (start, end) = pickupWindow(day, from, to)
+
+            val id = Listings.insertAndGetId {
+                it[publicationKey] = requestId.takeIf { key -> key.isNotBlank() }
+                it[publicationFingerprint] = fingerprint
+                it[Listings.merchantId] = merchantId
+                it[Listings.kind] = kind
+                // Название хранится только у позиции: у бокса оно бы всплыло
+                // в карточке заголовком, которого заведение не писало.
+                it[Listings.title] = if (kind == ListingKind.ITEM) cleanTitle else ""
+                it[Listings.photoUrl] = cleanPhoto
+                it[Listings.description] = description.trim().take(500)
+                it[Listings.price] = price
+                it[Listings.oldPrice] = oldPrice
+                it[bagsTotal] = bags
+                it[bagsLeft] = bags
+                it[pickupFrom] = start
+                it[pickupTo] = end
+                it[createdAt] = Instant.now()
+            }
+
+            val published = Listings
+                .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+                .selectAll().where { Listings.id eq id }
+                .limit(1)
+                .map { it.toListing() }
+                .first()
+            queueTelegramAlert(config, "listing:${id.value}", buildString {
+                appendLine("📦 Заведение опубликовало ${if (kind == ListingKind.ITEM) "позицию" else "бокс"}")
+                appendLine("Заведение: ${published.name}")
+                appendLine("Адрес: ${published.address}")
+                if (kind == ListingKind.ITEM) appendLine("Название: $cleanTitle")
+                appendLine("Количество: $bags")
+                appendLine("Цена заведения: $price ₸")
+                append("Выдача: $date, $from–$to")
+            })
+            newlyCreated = true
+            published
         }
-
-        val cleanPhoto = cleanPhotoUrl(photoUrl)
-
-        val day = runCatching { LocalDate.parse(date) }.getOrElse {
-            throw ApiException(400, ErrorCode.VALIDATION, "Дата должна быть в формате ГГГГ-ММ-ДД")
-        }
-        val (start, end) = pickupWindow(day, from, to)
-
-        val id = Listings.insertAndGetId {
-            it[Listings.merchantId] = merchantId
-            it[Listings.kind] = kind
-            // Название хранится только у позиции: у бокса оно бы всплыло
-            // в карточке заголовком, которого заведение не писало.
-            it[Listings.title] = if (kind == ListingKind.ITEM) cleanTitle else ""
-            it[Listings.photoUrl] = cleanPhoto
-            it[Listings.description] = description.trim().take(500)
-            it[Listings.price] = price
-            it[Listings.oldPrice] = oldPrice
-            it[bagsTotal] = bags
-            it[bagsLeft] = bags
-            it[pickupFrom] = start
-            it[pickupTo] = end
-            it[createdAt] = Instant.now()
-        }
-
-        val published = Listings
-            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
-            .selectAll().where { Listings.id eq id }
-            .limit(1)
-            .map { it.toListing() }
-            .first()
-        queueTelegramAlert(config, "listing:${id.value}", buildString {
-            appendLine("📦 Заведение опубликовало ${if (kind == ListingKind.ITEM) "позицию" else "бокс"}")
-            appendLine("Заведение: ${published.name}")
-            appendLine("Адрес: ${published.address}")
-            if (kind == ListingKind.ITEM) appendLine("Название: $cleanTitle")
-            appendLine("Количество: $bags")
-            appendLine("Цена заведения: $price ₸")
-            append("Выдача: $date, $from–$to")
-        })
-        published
+        if (newlyCreated) onListingPublished(result.id.toLong())
+        return result
     }
 
     /**
@@ -293,6 +328,7 @@ class MerchantService(private val config: Config) {
     ): Listing = transaction {
         val row = Listings.selectAll()
             .where { (Listings.id eq listingId) and (Listings.merchantId eq merchantId) and (Listings.active eq true) }
+            .forUpdate()
             .limit(1)
             .firstOrNull()
             ?: throw ApiException(404, ErrorCode.LISTING_NOT_FOUND, "Бокс не найден")
