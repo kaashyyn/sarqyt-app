@@ -8,6 +8,7 @@ import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.service.AuthService
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
+import io.ktor.http.contentType
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -74,6 +75,7 @@ class MerchantPhotoRouteTest {
             Merchants.insert {
                 it[id] = shopId
                 it[name] = "Пекарня"
+                it[loginCodeHash] = com.sarqyt.server.security.hmacSha256(config.codeHmacKey, "KNOWN-CODE")
                 it[category] = Category.BAKERY
                 it[city] = "almaty"
                 it[lat] = 43.25
@@ -119,6 +121,52 @@ class MerchantPhotoRouteTest {
             .decodeFromString<PhotoUploadResponse>(response.bodyAsText()).url
         assertTrue(url.startsWith("https://sarqytapp.com${Api.MEDIA}/"), url)
         assertTrue(Files.exists(mediaDir.resolve(url.substringAfterLast('/'))), url)
+    }
+
+    @Test
+    fun `загрузка фото отзыва записывает владельца из токена`() = testApplication {
+        transaction {
+            com.sarqyt.server.db.Users.insert {
+                it[id] = "review-user"
+                it[email] = "review@example.com"
+                it[createdAt] = Instant.now()
+            }
+        }
+        val userToken = AuthService(config).issueToken("review-user")
+        application { module(config) }
+        val response = client.post(Api.Reviews.PHOTO) {
+            header(HttpHeaders.Authorization, "Bearer $userToken")
+            setBody(MultiPartFormDataContent(formData {
+                append("file", png, Headers.build {
+                    append(HttpHeaders.ContentType, "image/png")
+                    append(HttpHeaders.ContentDisposition, "filename=\"photo.png\"")
+                })
+            }))
+        }
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        val url = Json.decodeFromString<PhotoUploadResponse>(response.bodyAsText()).url
+        assertTrue(com.sarqyt.server.service.MediaService.ownsReviewPhoto(config, url, "review-user"))
+        kotlin.test.assertFalse(com.sarqyt.server.service.MediaService.ownsReviewPhoto(config, url, "someone-else"))
+    }
+
+    @Test
+    fun `знание одного кода не сбрасывает глобальный лимит перебора остальных`() = testApplication {
+        application { module(config) }
+        repeat(60) { attempt ->
+            val valid = attempt % 2 == 1
+            val response = client.post(Api.Merchant.LOGIN) {
+                header("X-Forwarded-For", "203.0.113.${attempt + 1}")
+                contentType(io.ktor.http.ContentType.Application.Json)
+                setBody("""{"code":"${if (valid) "KNOWN-CODE" else "WRONG-CODE"}"}""")
+            }
+            assertEquals(if (valid) HttpStatusCode.OK else HttpStatusCode.Unauthorized, response.status, response.bodyAsText())
+        }
+        val blocked = client.post(Api.Merchant.LOGIN) {
+            header("X-Forwarded-For", "203.0.113.200")
+            contentType(io.ktor.http.ContentType.Application.Json)
+            setBody("""{"code":"WRONG-CODE"}""")
+        }
+        assertEquals(HttpStatusCode.TooManyRequests, blocked.status, blocked.bodyAsText())
     }
 
     @Test

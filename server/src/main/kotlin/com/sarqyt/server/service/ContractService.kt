@@ -198,6 +198,10 @@ class ContractService(
             throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
         }
 
+        if (!verifier.strict) {
+            throw ApiException(503, ErrorCode.INTERNAL, "Проверка ЭЦП временно недоступна. Обратитесь в поддержку.")
+        }
+
         val identity = runCatching { verifier.verify(cms, row[Contracts.document]) }
             .getOrElse { failure ->
                 if (failure is SignatureRejected) {

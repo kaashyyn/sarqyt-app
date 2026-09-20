@@ -867,7 +867,15 @@ object TelegramAlerts : LongIdTable("telegram_alerts") {
     init { uniqueIndex(event, chatId) }
 }
 
+/** Владельца записываем при загрузке: публичная ссылка не доказывает владение фото. */
+object ReviewUploads : Table("review_uploads") {
+    val fileName = varchar("file_name", 80)
+    val userId = varchar("user_id", 64).index()
+    override val primaryKey = PrimaryKey(fileName)
+}
+
 val ALL_TABLES = arrayOf(
+    ReviewUploads,
     TelegramAlerts,
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
     PushTokens, PushDeliveries, BannedIps, PartnerApplications, ServerState, Sessions,

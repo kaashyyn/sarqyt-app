@@ -433,6 +433,7 @@ class AuthService(
             // Момент выдачи нужен для отзыва: всё, что старше sessions_revoked_at,
             // сервер перестаёт принимать.
             .withIssuedAt(Date.from(now))
+            .withClaim("iat_precise", now.toString())
             .withJWTId(UUID.randomUUID().toString())
             .withExpiresAt(Date.from(expires))
             .sign(algorithm)
@@ -550,12 +551,10 @@ class AuthService(
         issuedAt: Instant?,
         deviceId: String? = null,
     ): Boolean = transaction {
-        // У админки нет строки в базе: субъект один, и момент отзыва
-        // держится в памяти процесса. Перезапуск сервера гасит сессию —
-        // для панели, которую открывают на час, это скорее плюс.
+        // Момент отзыва админских сессий хранится в ServerState и кэшируется здесь.
         if (subjectType == "admin") {
             val revoked = adminSessionsRevokedAt
-            return@transaction revoked == null || (issuedAt != null && issuedAt.plusSeconds(1).isAfter(revoked))
+            return@transaction revoked == null || (issuedAt != null && issuedAt.isAfter(revoked))
         }
 
         val revokedAt: Instant? = if (subjectType == "merchant") {
@@ -594,9 +593,9 @@ class AuthService(
         // Отзыва не было — токен действителен до своего exp.
         if (revokedAt == null) return@transaction true
 
-        // Секунда допуска: iat в JWT округляется до секунд, и токен, выданный
-        // в ту же секунду, что и отзыв, иначе умирал бы сразу после выдачи.
-        issuedAt != null && issuedAt.plusSeconds(1).isAfter(revokedAt)
+        // Старые JWT имеют точность до секунды: всю секунду отзыва отклоняем.
+        // Новые несут точное время под подписью, позволяя сразу войти заново.
+        issuedAt != null && issuedAt.isAfter(revokedAt)
     }
 
     /** Выход со всех устройств. */

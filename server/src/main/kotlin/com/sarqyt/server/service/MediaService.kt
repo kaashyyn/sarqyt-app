@@ -5,6 +5,12 @@ import com.sarqyt.api.ErrorCode
 import com.sarqyt.server.Config
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.security.randomToken
+import com.sarqyt.server.db.ReviewUploads
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.transaction
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -63,7 +69,7 @@ class MediaService(private val config: Config) {
      * заголовку `Content-Type`: и то и другое пишет клиент, а нам этим
      * файлом потом отвечать браузеру.
      */
-    fun save(upload: ByteArray): String {
+    fun save(upload: ByteArray, reviewOwner: String? = null): String {
         val type = ImageType.of(upload)
             ?: throw ApiException(
                 400,
@@ -117,6 +123,19 @@ class MediaService(private val config: Config) {
             throw e
         }
 
+        if (reviewOwner != null) {
+            try {
+                transaction {
+                    ReviewUploads.insert {
+                        it[fileName] = name
+                        it[userId] = reviewOwner
+                    }
+                }
+            } catch (e: Exception) {
+                Files.deleteIfExists(dir.resolve(name))
+                throw e
+            }
+        }
         prepareDisplay(dir.resolve(name))
         return config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/" + name
     }
@@ -130,10 +149,12 @@ class MediaService(private val config: Config) {
      * удалить аккаунт только на словах.
      *
      * Чужой адрес игнорируем, а имя берём последним сегментом и проверяем
-     * посимвольно: `save` выдаёт только `[0-9a-f]{32}.ext`, поэтому ни
-     * `..`, ни разделитель пути сюда не пройдут.
+     * посимвольно: `save` выдаёт только `[a-hj-np-z2-9]{16}.ext`, поэтому ни
+     * `..`, ни разделитель пути сюда не пройдут. Владельца дополнительно
+     * проверяем по записи загрузки: публичная ссылка не даёт права удаления.
      */
-    fun delete(url: String) {
+    fun delete(url: String, reviewOwner: String) {
+        if (!ownsReviewPhoto(config, url, reviewOwner)) return
         if (url.isBlank()) return
         val prefix = config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/"
         if (!url.startsWith(prefix)) return
@@ -196,6 +217,18 @@ class MediaService(private val config: Config) {
     }
 
     companion object {
+        fun ownsReviewPhoto(config: Config, url: String, userId: String): Boolean {
+            val prefix = config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/"
+            if (!url.startsWith(prefix)) return false
+            val name = url.removePrefix(prefix)
+            if (!Regex("[a-hj-np-z2-9]{16}\\.(jpg|png|webp)").matches(name)) return false
+            return transaction {
+                ReviewUploads.selectAll().where {
+                    (ReviewUploads.fileName eq name) and (ReviewUploads.userId eq userId)
+                }.any()
+            }
+        }
+
         private val displayUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
         fun displayUrl(original: String): String = displayUrls[original] ?: original
 

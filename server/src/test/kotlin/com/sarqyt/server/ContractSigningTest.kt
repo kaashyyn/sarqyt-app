@@ -249,17 +249,39 @@ class ContractSigningTest {
     }
 
     @Test
-    fun `без корней НУЦ подпись принимается, но помечается непроверенной`() {
-        // Так сервер работает до того, как на него положили корневые
-        // сертификаты: не подписывать вовсе — хуже, чем подписать
-        // и знать, что цепочку никто не проверял.
+    fun `без корней НУЦ договор нельзя пометить подписанным`() {
         val contracts = service(anchors = emptySet())
         contracts.ensure(shopId)
         val (_, pdf) = contracts.document(shopId)
+        val error = assertFailsWith<ApiException> { contracts.sign(shopId, cms(pdf), ip = "203.0.113.7") }
+        assertEquals(503, error.status)
+        assertEquals(ContractStatus.PREPARED, contracts.ensure(shopId)!!.status)
+    }
 
-        val signed = contracts.sign(shopId, cms(pdf), ip = "203.0.113.7")
-        assertEquals(ContractStatus.SIGNED, signed.status)
-        assertEquals(false, signed.chainVerified, "цепочку проверять было нечем — это должно быть видно")
+    @Test
+    fun `цепочка с циклом отклоняется без зависания`() {
+        val aKey = keys()
+        val bKey = keys()
+        val a = certificate("CN=Cycle A", "CN=Cycle B", aKey.public, bKey.private, true)
+        val b = certificate("CN=Cycle B", "CN=Cycle A", bKey.public, aKey.private, true)
+        val leaf = certificate("CN=Partner,OU=BIN$partnerBin", "CN=Cycle A", partnerKey.public, aKey.private, false)
+        val contracts = service()
+        contracts.ensure(shopId)
+        val (_, pdf) = contracts.document(shopId)
+        val error = assertFailsWith<ApiException> {
+            contracts.sign(shopId, cms(pdf, leaf, partnerKey.private, listOf(leaf, a, b)), "203.0.113.7")
+        }
+        assertEquals(400, error.status)
+    }
+
+    @Test
+    fun `время из CMS не позволяет принять истекший сертификат`() {
+        val data = "document".toByteArray()
+        val signature = cms(data)
+        val future = Instant.now().plus(400, ChronoUnit.DAYS)
+        assertFailsWith<com.sarqyt.server.security.SignatureRejected> {
+            CmsVerifier(setOf(root)).verify(signature, data, now = future)
+        }
     }
 
     @Test

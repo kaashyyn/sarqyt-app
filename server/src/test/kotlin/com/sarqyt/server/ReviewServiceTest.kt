@@ -34,10 +34,13 @@ import kotlin.test.assertTrue
  */
 class ReviewServiceTest {
 
+    private val mediaDir = java.nio.file.Files.createTempDirectory("review-security")
+
     private val config = Config.fromEnv { key ->
         when (key) {
             "DATABASE_URL" -> "jdbc:h2:mem:reviews-${System.nanoTime()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1"
             "SEED_ON_START" -> "false"
+            "MEDIA_DIR" -> mediaDir.toString()
             else -> null
         }
     }
@@ -213,16 +216,11 @@ class ReviewServiceTest {
 
     @Test
     fun `фото сохраняется в отзыве а заведение публикует ответ`() {
-        val created = reviews.create(
-            userId,
-            pickedUpOrder(),
-            5,
-            "Красивый набор",
-            "https://sarqytapp.com/api/v1/media/review.jpg",
-        )
+        val photo = uploadPhoto(userId)
+        val created = reviews.create(userId, pickedUpOrder(), 5, "Красивый набор", photo)
         val replied = reviews.reply(shopId, created.id, "Спасибо, ждём снова!")
 
-        assertEquals("https://sarqytapp.com/api/v1/media/review.jpg", replied.imageUrl)
+        assertEquals(photo, replied.imageUrl)
         assertEquals("Спасибо, ждём снова!", replied.merchantReply)
         assertTrue(replied.repliedAt > 0)
     }
@@ -256,10 +254,8 @@ class ReviewServiceTest {
 
     @Test
     fun `удаление аккаунта стирает текст и фотографию отзыва, но не оценку`() {
-        val photo = config.publicSiteUrl + com.sarqyt.api.Api.MEDIA + "/0123456789abcdef.jpg"
-        val media = java.nio.file.Path.of(config.mediaDir).also { java.nio.file.Files.createDirectories(it) }
-        val file = media.resolve("0123456789abcdef.jpg")
-        java.nio.file.Files.write(file, byteArrayOf(1, 2, 3))
+        val photo = uploadPhoto(userId)
+        val file = mediaDir.resolve(photo.substringAfterLast('/'))
         val service = ReviewService(config, com.sarqyt.server.service.MediaService(config))
 
         val created = service.create(userId, pickedUpOrder(), 5, "Свежая выпечка", photo)
@@ -272,6 +268,36 @@ class ReviewServiceTest {
         assertEquals("", left.imageUrl)
         assertTrue(!java.nio.file.Files.exists(file), "файл фотографии удалён с диска")
         assertEquals(created.id, left.id)
+    }
+
+    private fun uploadPhoto(owner: String? = null): String {
+        val bytes = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        return com.sarqyt.server.service.MediaService(config).save(bytes, reviewOwner = owner)
+    }
+
+    @Test
+    fun `нельзя прикрепить чужое фото или фото заведения к своему отзыву`() {
+        val order = pickedUpOrder()
+        for (photo in listOf(uploadPhoto(otherUserId), uploadPhoto(), config.publicSiteUrl + "/api/v1/media/../auth/me")) {
+            val error = assertFailsWith<ApiException> { reviews.create(userId, order, 5, "", photo) }
+            assertEquals(400, error.status)
+        }
+    }
+
+    @Test
+    fun `старый отзыв с чужим фото не позволяет удалить чужой файл`() {
+        val photo = uploadPhoto(otherUserId)
+        val created = reviews.create(userId, pickedUpOrder(), 5, "")
+        transaction {
+            com.sarqyt.server.db.Reviews.update({ com.sarqyt.server.db.Reviews.id eq created.id }) {
+                it[imageUrl] = photo
+            }
+        }
+        ReviewService(config, com.sarqyt.server.service.MediaService(config)).eraseUserContent(userId)
+        assertTrue(java.nio.file.Files.exists(mediaDir.resolve(photo.substringAfterLast('/'))))
+        assertEquals("", reviews.mine(userId).single().imageUrl)
     }
 
     @Test

@@ -80,8 +80,12 @@ class MediaServiceTest {
         javax.imageio.ImageIO.write(source, "jpeg", output)
         val bytes = output.toByteArray()
         val dir = Files.createTempDirectory("display-photo-test")
+        org.jetbrains.exposed.sql.Database.connect("jdbc:h2:mem:display-owner-${System.nanoTime()};DB_CLOSE_DELAY=-1", driver = "org.h2.Driver")
+        org.jetbrains.exposed.sql.transactions.transaction {
+            org.jetbrains.exposed.sql.SchemaUtils.create(com.sarqyt.server.db.ReviewUploads)
+        }
         val service = MediaService(config(dir.toString()))
-        val url = service.save(bytes)
+        val url = service.save(bytes, reviewOwner = "owner")
         val display = MediaService.displayUrl(url)
         assertTrue(display != url)
         val original = dir.resolve(url.substringAfterLast('/'))
@@ -90,7 +94,7 @@ class MediaServiceTest {
         assertTrue(Files.size(optimized) < bytes.size / 2)
         val decoded = javax.imageio.ImageIO.read(optimized.toFile())
         assertEquals(1000, decoded.width)
-        service.delete(url)
+        service.delete(url, "owner")
         assertTrue(!Files.exists(original) && !Files.exists(optimized))
     }
 

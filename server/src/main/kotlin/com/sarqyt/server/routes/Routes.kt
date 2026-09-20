@@ -373,7 +373,7 @@ fun Route.reviewRoutes(reviews: ReviewService, media: MediaService, monitor: Mon
             } finally {
                 file.dispose()
             }
-            call.respond(PhotoUploadResponse(media.save(bytes)))
+            call.respond(PhotoUploadResponse(media.save(bytes, reviewOwner = subject())))
         }
 
         post(Api.Reviews.report("{id}")) {
@@ -870,8 +870,7 @@ fun Route.merchantRoutes(
         loginByIp.check(call.clientIp())
         loginGlobal.check(MERCHANT_LOGIN_KEY)
         val merchant = merchants.loginByCode(body.code)
-        loginByIp.reset(call.clientIp())
-        loginGlobal.reset(MERCHANT_LOGIN_KEY)
+        // Знание одного кода не должно сбрасывать лимит подбора остальных.
         call.respond(
             MerchantAuthResponse(
                 token = auth.issueToken(merchant.id, subjectType = "merchant"),

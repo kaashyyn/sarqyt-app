@@ -56,13 +56,11 @@ class SignatureRejected(message: String) : Exception(message)
  *
  *  1. подпись математически верна;
  *  2. подписан именно наш документ, байт в байт;
- *  3. сертификат действовал в момент подписания;
+ *  3. сертификат действует на момент приёма подписи;
  *  4. цепочка сертификатов ведёт к корню НУЦ РК.
  *
- * Четвёртая проверка включается, только если на сервер положены корневые
- * сертификаты (см. [loadTrustAnchors]). Без них подпись принимается, но
- * помечается непроверенной по цепочке: самоподписанный сертификат
- * с чужим ИИН иначе выглядел бы как настоящая ЭЦП.
+ * Без настроенных корней результат разбора не подтверждает доверие к
+ * сертификату. ContractService запрещает принимать такие договоры.
  *
  * Отзыв сертификата (CRL/OCSP) не проверяется: для этого нужен доступ
  * наружу в момент подписания, а отозванный ключ — редкий и разбираемый
@@ -76,9 +74,7 @@ class CmsVerifier(private val anchors: Set<X509Certificate>) {
      *
      * Если да — подпись с несошедшейся цепочкой отвергается: раз мы умеем
      * отличать настоящую ЭЦП от самодельной, принимать самодельную нельзя.
-     * Если нет — принимаем любую верную подпись, но помечаем непроверенной,
-     * иначе сервис вообще нельзя запустить, пока кто-то не положит файлы
-     * на сервер.
+     * Если нет — сервис договоров отказывает в подписании до настройки корней.
      */
     val strict: Boolean get() = anchors.isNotEmpty()
 
@@ -88,7 +84,7 @@ class CmsVerifier(private val anchors: Set<X509Certificate>) {
         }
         if (anchors.isEmpty()) {
             log.warn(
-                "Корневых сертификатов НУЦ РК нет: подписи будут приниматься без проверки цепочки. " +
+                "Корневых сертификатов НУЦ РК нет: подписание договоров недоступно. " +
                     "Положи их в каталог из NCA_TRUST_DIR — см. docs/LEGAL_SIGNING.md",
             )
         }
@@ -147,8 +143,8 @@ class CmsVerifier(private val anchors: Set<X509Certificate>) {
         }
         if (!verified) throw SignatureRejected("Подпись не сходится с документом")
 
-        // Момент подписания берём из подписи, а не с наших часов: они
-        // могут отставать, а спор идёт именно о дате.
+        // signingTime сохраняем как заявленное подписантом время, но не
+        // используем для проверки срока действия: это не доверенная метка времени.
         val signedAt = signer.signedAttributes
             ?.get(org.bouncycastle.asn1.cms.CMSAttributes.signingTime)
             ?.let { attr ->
@@ -157,9 +153,10 @@ class CmsVerifier(private val anchors: Set<X509Certificate>) {
                 }.getOrNull()
             }
 
-        val at = signedAt ?: now
+        // Проверяем сертификат на текущую дату, чтобы не принимать истёкшие ключи.
+        val at = now
         runCatching { cert.checkValidity(Date.from(at)) }
-            .onFailure { throw SignatureRejected("Сертификат ЭЦП не действовал в момент подписания") }
+            .onFailure { throw SignatureRejected("Срок действия сертификата ЭЦП не подходит для подписания сейчас") }
 
         val chainVerified = if (anchors.isEmpty()) false else verifyChain(cert, signed, at)
 
@@ -195,6 +192,10 @@ class CmsVerifier(private val anchors: Set<X509Certificate>) {
                 it.subjectX500Principal == current.issuerX500Principal && it != current
             } ?: run {
                 log.warn("Цепочка сертификата оборвалась на {}", current.issuerX500Principal)
+                return false
+            }
+            if (issuer in path || path.size >= 16) {
+                log.warn("Циклическая или слишком длинная цепочка сертификатов")
                 return false
             }
             path += issuer

@@ -332,7 +332,7 @@ fun Application.module(config: Config) {
             )
             validate { credential ->
                 val subject = credential.payload.getClaim("sub").asString() ?: return@validate null
-                val issuedAt = credential.payload.issuedAtAsInstant
+                val issuedAt = credential.payload.sessionIssuedAt()
                 // Устройство этой сессии. Токены, выданные до появления
                 // списка устройств, claim не несут — для них проверка
                 // остаётся прежней, оптовой.
@@ -362,7 +362,7 @@ fun Application.module(config: Config) {
             validate { credential ->
                 val subject = credential.payload.getClaim("sub").asString() ?: return@validate null
                 val device = credential.payload.getClaim("did").asString()
-                if (!authService.isSessionAlive("merchant", subject, credential.payload.issuedAtAsInstant, device)) {
+                if (!authService.isSessionAlive("merchant", subject, credential.payload.sessionIssuedAt(), device)) {
                     return@validate null
                 }
                 JWTPrincipal(credential.payload)
@@ -387,7 +387,7 @@ fun Application.module(config: Config) {
             )
             validate { credential ->
                 val subject = credential.payload.getClaim("sub").asString() ?: return@validate null
-                if (!authService.isSessionAlive("admin", subject, credential.payload.issuedAtAsInstant)) {
+                if (!authService.isSessionAlive("admin", subject, credential.payload.sessionIssuedAt())) {
                     return@validate null
                 }
                 JWTPrincipal(credential.payload)
@@ -512,4 +512,11 @@ private fun securityKind(code: String, path: String, config: Config): String? = 
     config.adminEnabled && path.startsWith(config.adminPaths.root) -> SecurityKind.ADMIN_LOGIN
     path.startsWith("${Api.BASE_PATH}/merchant") -> SecurityKind.MERCHANT_LOGIN
     else -> SecurityKind.UNAUTHORIZED
+}
+
+/** JWT iat теряет доли секунды; компенсируем точным временем, а не допуском после выхода. */
+internal fun com.auth0.jwt.interfaces.Payload.sessionIssuedAt(): java.time.Instant? {
+    val precise = getClaim("iat_precise")
+    return if (precise.isMissing || precise.isNull) issuedAtAsInstant
+    else runCatching { java.time.Instant.parse(precise.asString()) }.getOrNull()
 }

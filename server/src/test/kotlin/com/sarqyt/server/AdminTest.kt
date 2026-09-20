@@ -240,10 +240,6 @@ class AdminTest {
         val auth = com.sarqyt.server.service.AuthService(cfg)
         auth.revokeSessions("admin", "admin")
 
-        // Проверяем по моменту выдачи, а не по живому HTTP-вызову: в JWT
-        // `iat` округлён до секунды, и у отзыва есть секунда допуска —
-        // иначе токен, выданный в ту же секунду, умирал бы сразу. Токен
-        // минутной давности допуск не спасает, а будущий — не трогает.
         assertFalse(auth.isSessionAlive("admin", "admin", Instant.now().minusSeconds(60)))
         assertTrue(auth.isSessionAlive("admin", "admin", Instant.now().plusSeconds(60)))
     }
@@ -256,6 +252,37 @@ class AdminTest {
         val token = login()
         val r = client.post(PATHS.logout) { header(HttpHeaders.Authorization, "Bearer $token") }
         assertEquals(HttpStatusCode.OK, r.status)
+    }
+
+    @Test
+    fun `отзыв админки гасит токен из той же секунды`() {
+        val revoked = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).plusNanos(500_000_000)
+        transaction {
+            com.sarqyt.server.db.ServerState.insert {
+                it[key] = com.sarqyt.server.db.ServerState.ADMIN_REVOKED_AT
+                it[value] = revoked.toString()
+            }
+        }
+        val reloaded = com.sarqyt.server.service.AuthService(cfg)
+        assertFalse(reloaded.isSessionAlive("admin", "admin", revoked.minusNanos(1)))
+        assertFalse(reloaded.isSessionAlive("admin", "admin", revoked.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)))
+        assertTrue(reloaded.isSessionAlive("admin", "admin", revoked.plusNanos(1)))
+    }
+
+    @Test
+    fun `после выхода старый токен отвергается а повторный вход работает`() = testApplication {
+        application { module(cfg) }
+        val old = login()
+        assertEquals(HttpStatusCode.OK, client.post(PATHS.logout) {
+            header(HttpHeaders.Authorization, "Bearer $old")
+        }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get(PATHS.overview) {
+            header(HttpHeaders.Authorization, "Bearer $old")
+        }.status)
+        val fresh = login()
+        assertEquals(HttpStatusCode.OK, client.get(PATHS.overview) {
+            header(HttpHeaders.Authorization, "Bearer $fresh")
+        }.status)
     }
 
     // ── Блок-лист ────────────────────────────────────────────

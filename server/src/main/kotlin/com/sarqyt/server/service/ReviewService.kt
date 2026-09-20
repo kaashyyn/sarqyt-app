@@ -1,6 +1,5 @@
 package com.sarqyt.server.service
 
-import com.sarqyt.api.Api
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.model.MerchantReviews
 import com.sarqyt.model.OrderStatus
@@ -44,7 +43,7 @@ private const val ANONYMOUS = "Гость"
  * рейтинг можно ровно настолько, насколько человек готов покупать боксы.
  */
 class ReviewService(
-    config: Config,
+    private val config: Config,
     /**
      * null — фотографии удалять нечем (в тестах, где каталога нет).
      * В боевой сборке передаётся всегда: без него удаление аккаунта
@@ -52,13 +51,6 @@ class ReviewService(
      */
     private val media: MediaService? = null,
 ) {
-
-    /**
-     * Единственное начало, с которого может начинаться фотография отзыва.
-     * Ровно то, что возвращает [MediaService.save]; ничего другого клиент
-     * прислать не может, потому что больше картинки взять негде.
-     */
-    private val mediaPrefix: String = config.publicSiteUrl.trimEnd('/') + Api.MEDIA + "/"
 
     /**
      * Отзывы заведения со средней оценкой.
@@ -122,11 +114,9 @@ class ReviewService(
         if (text.length > REVIEW_TEXT_MAX) {
             throw ApiException(400, ErrorCode.VALIDATION, "Отзыв длиннее $REVIEW_TEXT_MAX символов")
         }
-        // Проверяем началом, а не вхождением: `contains` пропускал любой
-        // чужой адрес, которому дописали `#/api/v1/media/` — ссылка тогда
-        // ведёт куда угодно, а показываем её мы всем, кто открыл карточку.
+        // Публичная ссылка не доказывает владение: фото прикрепляет только загрузивший его.
         val imageUrl = rawImageUrl.trim()
-        if (imageUrl.isNotEmpty() && !imageUrl.startsWith(mediaPrefix)) {
+        if (imageUrl.isNotEmpty() && !MediaService.ownsReviewPhoto(config, imageUrl, userId)) {
             throw ApiException(400, ErrorCode.VALIDATION, "Некорректная фотография отзыва")
         }
 
@@ -265,7 +255,7 @@ class ReviewService(
         // Файлы удаляем после базы: упавшее удаление файла оставляет
         // осиротевший снимок в журнале, а упавший апдейт базы оставил бы
         // в карточке ссылку на уже удалённый файл.
-        photos.forEach { media?.delete(it) }
+        photos.forEach { media?.delete(it, userId) }
         changed
     }
 
