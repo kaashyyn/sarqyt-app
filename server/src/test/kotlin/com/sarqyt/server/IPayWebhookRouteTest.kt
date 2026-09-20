@@ -1,5 +1,6 @@
 package com.sarqyt.server
 
+import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.api.Api
 import com.sarqyt.api.PaymentStatus
 import com.sarqyt.model.Category
@@ -74,7 +75,7 @@ class IPayWebhookRouteTest {
     private companion object {
         const val OPERATION = "987654321"
         const val BUYER = "user-buyer"
-        const val TOTAL = 1200 + 300 // цена за сервис: 25% от 1200
+        val TOTAL = 1200 + serviceFeeFor(1200)
     }
 
     private lateinit var orders: OrderService

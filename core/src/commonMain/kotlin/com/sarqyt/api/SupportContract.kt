@@ -176,11 +176,11 @@ val SUPPORT_TEMPLATES: List<SupportTemplate> = listOf(
         titleRu = "Про сервисный сбор",
         titleKz = "Қызмет ақысы туралы",
         titleEn = "About the service fee",
-        textRu = "Сервисный сбор — 25% от цены бокса. Это плата за работу сервиса; " +
+        textRu = "Сервисный сбор — $SERVICE_FEE_PERCENT% от цены бокса. Это плата за работу сервиса; " +
             "цена самого бокса полностью уходит заведению.",
-        textKz = "Қызмет ақысы — бокс бағасының 25%-ы. Бұл сервистің жұмысы үшін; " +
+        textKz = "Қызмет ақысы — бокс бағасының $SERVICE_FEE_PERCENT%-ы. Бұл сервистің жұмысы үшін; " +
             "бокстың бағасы толығымен мекемеге кетеді.",
-        textEn = "The service fee is 25% of the box price, added on top. It pays for the service itself; " +
+        textEn = "The service fee is $SERVICE_FEE_PERCENT% of the box price, added on top. It pays for the service itself; " +
             "the box price goes to the venue in full.",
     ),
     SupportTemplate(

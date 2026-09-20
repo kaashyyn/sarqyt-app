@@ -1,5 +1,6 @@
 package com.sarqyt.server
 
+import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.api.ContractStatus
 import com.sarqyt.api.MobileSignStatus
 import com.sarqyt.model.Category
@@ -179,7 +180,7 @@ class ContractSigningTest {
         assertTrue("Пекарня «Тандыр»" in text, "название заведения")
         assertTrue(partnerBin in text, "БИН — по нему сверяется подпись")
         assertTrue("KZ86125KZT5004100100" in text, "счёт, на который уходят деньги")
-        assertTrue("25%" in text, "цена за сервис — существенное условие")
+        assertTrue("$SERVICE_FEE_PERCENT%" in text, "цена за сервис — существенное условие")
         assertTrue(Regex("Wectas").containsMatchIn(text), "вторая сторона договора")
 
         // Хеш считается по тем же байтам, что уходят в подпись.

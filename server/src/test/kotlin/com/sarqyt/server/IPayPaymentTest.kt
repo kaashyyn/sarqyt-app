@@ -1,5 +1,6 @@
 package com.sarqyt.server
 
+import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PaymentProvider as ApiPaymentProvider
 import com.sarqyt.api.PaymentStatus
@@ -83,7 +84,7 @@ class IPayPaymentTest {
         const val NO_PHONE = "user-no-phone"
 
         /** Цена бокса плюс сервисный сбор — столько платит покупатель. */
-        const val TOTAL = 1200 + 300 // цена за сервис: 25% от 1200
+        val TOTAL = 1200 + serviceFeeFor(1200)
     }
 
     private lateinit var gateway: FakeIPay

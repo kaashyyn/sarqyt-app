@@ -122,8 +122,8 @@ class OrderServiceTest {
         orders.confirmPayment(payment.paymentId, "snapshot")
         transaction {
             val row = com.sarqyt.server.db.Orders.selectAll().single()
-            assertEquals(1250, row[com.sarqyt.server.db.Orders.pricePaid])
-            assertEquals(250, row[com.sarqyt.server.db.Orders.serviceFee])
+            assertEquals(1150, row[com.sarqyt.server.db.Orders.pricePaid])
+            assertEquals(150, row[com.sarqyt.server.db.Orders.serviceFee])
         }
     }
 
@@ -171,24 +171,24 @@ class OrderServiceTest {
 
     @Test
     fun `цена за сервис растёт вместе с ценой бокса`() {
-        // 1000 ₸: 25% = 380.
-        assertEquals(1250, orders.initPayment(userId, listingId).amount)
+        // 1000 ₸: 15% = 150.
+        assertEquals(1150, orders.initPayment(userId, listingId).amount)
 
         transaction {
             Listings.update({ Listings.id eq listingId }) { it[price] = 2500 }
         }
 
-        // 2500 ₸: 25% = 625.
-        assertEquals(3125, orders.initPayment(userId, listingId).amount)
+        // 2500 ₸: 15% = 375.
+        assertEquals(2875, orders.initPayment(userId, listingId).amount)
     }
 
     @Test
     fun `цена за сервис округляется до тенге вверх с половины`() {
         transaction {
-            // 25% от 1250 — 312,5 ₸, округляем до 313.
+            // 15% от 1250 — 187,5 ₸, округляем до 188.
             Listings.update({ Listings.id eq listingId }) { it[price] = 1250 }
         }
-        assertEquals(1250 + 313, orders.initPayment(userId, listingId).amount)
+        assertEquals(1250 + 188, orders.initPayment(userId, listingId).amount)
     }
 
     @Test
@@ -353,7 +353,7 @@ class OrderServiceTest {
     fun `отменённый заказ не учитывается в накопленной экономии`() {
         val order = buy()
         val (moneyBefore, co2Before) = orders.savings(userId)
-        assertEquals(1750, moneyBefore, "3000 − (1000 + цена за сервис 380)")
+        assertEquals(1850, moneyBefore, "3000 − (1000 + цена за сервис 150)")
         assertTrue(co2Before > 0f)
 
         orders.cancel(userId, order.id)
@@ -371,8 +371,8 @@ class OrderServiceTest {
 
         assertEquals(1, bagsLeft(), "еда собрана и списана — бокс не возвращается")
         val payouts = merchants.payouts(shopId)
-        assertEquals(1250, payouts.gross, "покупатель заплатил цену бокса и цену за сервис")
-        assertEquals(250, payouts.commission, "цена за сервис: 25% от 1000")
+        assertEquals(1150, payouts.gross, "покупатель заплатил цену бокса и цену за сервис")
+        assertEquals(150, payouts.commission, "цена за сервис: 15% от 1000")
         assertEquals(1000, payouts.net, "заведению уходит полная цена бокса")
 
         val (money, _) = orders.savings(userId)
@@ -445,8 +445,8 @@ class OrderServiceTest {
         // Шесть цифр вместо четырёх: четырёхзначный код подбирался и мог
         // совпасть с чужим активным заказом того же заведения.
         assertEquals(6, order.pickupCode.length)
-        assertEquals(1250, order.pricePaid, "цена бокса плюс цена за сервис 25%")
-        assertEquals(1750, order.savedMoney)
+        assertEquals(1150, order.pricePaid, "цена бокса плюс цена за сервис 15%")
+        assertEquals(1850, order.savedMoney)
         assertEquals(OrderStatus.ACTIVE, order.status)
     }
 

@@ -1,5 +1,6 @@
 package com.sarqyt.server
 
+import com.sarqyt.api.serviceFeeFor
 import com.sarqyt.api.Api
 import com.sarqyt.api.KZT
 import com.sarqyt.api.PaymentStatus
@@ -137,7 +138,7 @@ class PaymentWebhookRouteTest {
         val paymentId = newPaymentId()
 
         val response = client.sendWebhook(
-            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":1500,"currency":"$KZT"}""",
+            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":$TOTAL,"currency":"$KZT"}""",
         )
 
         assertEquals(HttpStatusCode.OK, response.status)
@@ -150,7 +151,7 @@ class PaymentWebhookRouteTest {
         application { server() }
         val paymentId = newPaymentId()
         val body =
-            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":1500,"currency":"$KZT"}"""
+            """{"paymentId":"$paymentId","status":"SUCCESS","kaspiPaymentId":"kaspi-1","amount":$TOTAL,"currency":"$KZT"}"""
 
         repeat(3) {
             assertEquals(HttpStatusCode.OK, client.sendWebhook(body).status, "повтор обязан отвечать 200")
@@ -165,7 +166,7 @@ class PaymentWebhookRouteTest {
         val paymentId = newPaymentId()
 
         val response = client.sendWebhook(
-            """{"paymentId":"$paymentId","status":"SUCCESS","amount":1500}""",
+            """{"paymentId":"$paymentId","status":"SUCCESS","amount":$TOTAL}""",
             signature = "0".repeat(64),
         )
 
@@ -181,7 +182,7 @@ class PaymentWebhookRouteTest {
         val old = Instant.now().minus(30, ChronoUnit.MINUTES).epochSecond
 
         val response = client.sendWebhook(
-            """{"paymentId":"$paymentId","status":"SUCCESS","amount":1500}""",
+            """{"paymentId":"$paymentId","status":"SUCCESS","amount":$TOTAL}""",
             timestamp = old,
         )
 
@@ -221,3 +222,6 @@ class PaymentWebhookRouteTest {
         assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
     }
 }
+
+/** Цена бокса плюс сервисный сбор — столько платит покупатель. */
+private val TOTAL = 1200 + serviceFeeFor(1200)

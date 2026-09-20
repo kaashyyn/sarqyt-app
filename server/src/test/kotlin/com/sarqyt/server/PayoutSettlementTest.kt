@@ -115,7 +115,7 @@ class PayoutSettlementTest {
         assertEquals(1, queue.merchants.size)
         val row = queue.merchants.first()
         assertEquals(1000, row.pending, "заведению причитается полная цена бокса")
-        assertEquals(250, row.commission, "цена за сервис: 25% от 1000 — она остаётся у нас")
+        assertEquals(150, row.commission, "цена за сервис: 15% от 1000 — она остаётся у нас")
         assertEquals(1, row.orders)
         assertEquals("KZ86125KZT5004100100", row.payoutAccount.iban, "переводить без реквизитов некуда")
         assertEquals(1000, queue.pendingTotal)
@@ -129,7 +129,7 @@ class PayoutSettlementTest {
         val payout = admin.payMerchant(shopId, note = "kaspi 42")
         assertEquals(2000, payout.amount, "два бокса по 1000")
         assertEquals(2, payout.orders)
-        assertEquals(500, payout.commission)
+        assertEquals(300, payout.commission, "два сбора по 15% от 1000")
         assertEquals("KZ86125KZT5004100100", payout.destination, "в истории остаётся счёт на момент перевода")
         assertEquals("ИП Асанов", payout.destinationName, "по имени получателя строку узнают в выписке")
 
@@ -142,6 +142,29 @@ class PayoutSettlementTest {
     }
 
     @Test
+    fun `долг с момента оплаты и закрытие одного заказа без реестра`() {
+        val paid = buy()          // оплачен, ещё не выдан
+        soldAndPickedUp()         // оплачен и выдан
+
+        val queue = admin.payoutQueue()
+        assertEquals(2000, queue.pendingTotal, "долг — с момента оплаты, выдача не нужна")
+        assertEquals(2, queue.owedOrders.size, "каждый заказ виден поштучно")
+        assertTrue(queue.owedOrders.any { it.orderId == paid.id && it.amount == 1000 && it.paid == 1150 })
+
+        val payout = admin.payOrder(paid.id)
+        assertEquals(1000, payout.amount)
+        assertEquals(1, payout.orders)
+        assertEquals("", payout.batchId, "без реестра")
+
+        val after = admin.payoutQueue()
+        assertEquals(1000, after.pendingTotal, "остался только второй заказ")
+        assertTrue(after.owedOrders.none { it.orderId == paid.id })
+
+        val e = assertFailsWith<ApiException> { admin.payOrder(paid.id) }
+        assertEquals(409, e.status, "второй раз за тот же заказ не платим")
+    }
+
+        @Test
     fun `кабинет заведения видит, что уже перечислено и что ждёт перевода`() {
         soldAndPickedUp()
         admin.payMerchant(shopId, note = "")

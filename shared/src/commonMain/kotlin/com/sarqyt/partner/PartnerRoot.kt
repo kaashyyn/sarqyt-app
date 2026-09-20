@@ -39,6 +39,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sarqyt.api.MerchantStateResponse
+import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.CreateListingRequest
 import com.sarqyt.api.PayoutsResponse
@@ -1689,7 +1690,7 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
                 }
             }
         }
-        item { Text("Город: ${merchant.city}\nКатегория: ${merchant.category.name}\nЦена за сервис: 25% от цены бокса\nПочта входа: ${merchant.ownerEmail}", color = inkSoft(), lineHeight = 23.sp) }
+        item { Text("Город: ${merchant.city}\nКатегория: ${merchant.category.name}\nЦена за сервис: $SERVICE_FEE_PERCENT% от цены бокса\nПочта входа: ${merchant.ownerEmail}", color = inkSoft(), lineHeight = 23.sp) }
     }
 }
 

@@ -782,7 +782,7 @@ fun payoutPurpose(orders: Int, payoutId: String? = null): String = buildString {
 const val DEFAULT_SERVICE_FEE = 0
 
 /** Buyer service fee as a percentage of the box price. */
-const val SERVICE_FEE_PERCENT = 25
+const val SERVICE_FEE_PERCENT = 15
 
 /** Round the fee for each box to the nearest tenge, with halves rounded up.
  * Legacy merchant base fees are ignored, including for existing merchants.
