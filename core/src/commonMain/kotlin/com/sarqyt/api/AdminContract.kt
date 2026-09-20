@@ -98,6 +98,9 @@ class AdminPaths(slug: String) {
 
     fun payMerchant(merchantId: String) = "$payouts/$merchantId/pay"
 
+    /** Перевод заведению по одному заказу — в том числе за давно оплаченный. */
+    fun payOrder(orderId: String) = "$payouts/order/$orderId/pay"
+
     /**
      * Собрать перевод сразу всем, кому должны, — один реестр вместо
      * десятка платежей руками.
@@ -303,8 +306,12 @@ data class TrafficMinute(
 
 @Serializable
 data class BusinessStats(
+    /** Оплаченные сегодня заказы, без отменённых. */
     val ordersToday: Int,
+    /** Сколько за них заплатили покупатели — вместе со сбором. */
     val revenueToday: Int,
+    /** Наш сервисный сбор из [revenueToday]; остальное — доля заведений. */
+    val feeToday: Int = 0,
     val ordersActive: Int,
     val ordersTotal: Int,
     val listingsActive: Int,
@@ -658,7 +665,23 @@ data class AdminPayoutsResponse(
     /** Сколько всего предстоит отправить прямо сейчас. */
     val pendingTotal: Int,
     /** Наша доля по тем же заказам: она уже на счету и никуда не уйдёт. */
-    val commissionTotal: Int
+    val commissionTotal: Int,
+    /** Тот же долг по заказам, старые первыми, — чтобы отмечать перевод поштучно. */
+    val owedOrders: List<OwedOrderDto> = emptyList()
+)
+
+/** Заказ, за который заведению ещё не переведено. */
+@Serializable
+data class OwedOrderDto(
+    val orderId: String,
+    val merchant: String,
+    /** Когда оплачен (ISO). */
+    val createdAt: String,
+    val status: OrderStatus,
+    /** Сколько заплатил покупатель, вместе со сбором. */
+    val paid: Int,
+    /** Сколько перевести заведению: цена бокса. */
+    val amount: Int,
 )
 
 @Serializable
@@ -752,7 +775,12 @@ data class RefundDto(
     val merchant: String = "",
     /** Когда заказ отменили. По нему видно, сколько человек уже ждёт. */
     val cancelledAt: String = "",
-    val note: String = ""
+    val note: String = "",
+    /**
+     * Перевод заведению, которым заказ уже закрыт. Непусто — деньги
+     * ушли и заведению, и покупателю: долю заведения надо вернуть.
+     */
+    val merchantPayoutId: String = ""
 )
 
 @Serializable

@@ -254,8 +254,17 @@ private fun BusinessBlock(data: AdminOverview) {
             )
             Tile(
                 b.revenueToday.tenge(),
-                t("оборот сегодня", "бүгінгі айналым", "revenue today"),
-                t("до вычета комиссии", "комиссия шегерілгенге дейін", "before commission"),
+                t("оплатили сегодня", "бүгін төленді", "paid today"),
+                t("вместе со сбором, без отменённых", "алыммен бірге, болдырылмағандарсыз", "fee included, cancellations excluded"),
+            )
+            Tile(
+                b.feeToday.tenge(),
+                t("наш сбор сегодня", "бүгінгі біздің алым", "our fee today"),
+                t(
+                    "заведениям — ${(b.revenueToday - b.feeToday).tenge()}",
+                    "мекемелерге — ${(b.revenueToday - b.feeToday).tenge()}",
+                    "to venues — ${(b.revenueToday - b.feeToday).tenge()}",
+                ),
             )
             Tile(
                 b.ordersActive.toString(),

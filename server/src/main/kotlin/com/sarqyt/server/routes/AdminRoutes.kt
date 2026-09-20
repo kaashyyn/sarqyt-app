@@ -317,6 +317,12 @@ fun Route.adminRoutes(
             call.respond(admin.payMerchant(id, body.note))
         }
 
+        // Перевод по одному заказу: и свежая оплата, и давний заказ,
+        // за который заведению уже заплатили мимо системы.
+        post("${paths.payouts}/order/{orderId}/pay") {
+            call.respond(admin.payOrder(call.parameters["orderId"].orEmpty()))
+        }
+
         // Реестр на всех сразу: переводы собираются здесь, а уходят
         // файлом ниже — двумя запросами, потому что между «посчитали»
         // и «загрузили в банк» человек может передумать, а суммы

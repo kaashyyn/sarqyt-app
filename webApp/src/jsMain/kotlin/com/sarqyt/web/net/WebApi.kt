@@ -601,6 +601,10 @@ class WebApi(
     suspend fun adminPayMerchant(merchantId: String, note: String): PayoutDto =
         checked(client.post(url(admin.payMerchant(merchantId))) { jsonBody(PayMerchantRequest(note)) }).body()
 
+    /** «Перевёл» по одному заказу: заказ уходит из долга без реестра. */
+    suspend fun adminPayOrder(orderId: String): PayoutDto =
+        checked(client.post(url(admin.payOrder(orderId))) { auth() }).body()
+
     /**
      * Собрать переводы всем, кому должны, одним реестром. Денег ещё
      * никто не отправлял: сервер считает суммы и закрепляет за ними

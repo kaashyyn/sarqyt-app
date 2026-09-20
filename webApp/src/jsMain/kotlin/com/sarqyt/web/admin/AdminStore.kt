@@ -329,6 +329,23 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
      * они расходятся, когда бокс закрылся, пока экран был открыт, и
      * заведение недосчиталось бы разницы молча.
      */
+    /** «Перевёл» по одному заказу — как кнопка под оплатой в Telegram. */
+    fun payOrder(orderId: String) {
+        scope.launch {
+            runCatching { api.adminPayOrder(orderId) }
+                .onSuccess { payout ->
+                    codeToast = false
+                    toast = t(
+                        "Отмечено: ${payout.amount.tenge()} по заказу $orderId",
+                        "Белгіленді: $orderId тапсырысы бойынша ${payout.amount.tenge()}",
+                        "Recorded: ${payout.amount.tenge()} for order $orderId",
+                    )
+                    loadPayouts()
+                }
+                .onFailure { toast = it.userMessage() }
+        }
+    }
+
     fun payMerchant(merchantId: String, note: String = "") {
         scope.launch {
             runCatching { api.adminPayMerchant(merchantId, note) }

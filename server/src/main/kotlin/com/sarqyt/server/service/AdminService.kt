@@ -21,6 +21,7 @@ import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.MerchantCodeResponse
 import com.sarqyt.api.MerchantPayoutDto
 import com.sarqyt.api.ContractDto
+import com.sarqyt.api.OwedOrderDto
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutBatchResponse
 import com.sarqyt.api.PayoutDto
@@ -49,9 +50,9 @@ import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.PartnerApplications
 import com.sarqyt.server.db.Payments
 import com.sarqyt.server.db.Payouts
-import com.sarqyt.server.db.Users
 import com.sarqyt.server.db.PushDeliveries
 import com.sarqyt.server.db.SignSessions
+import com.sarqyt.server.db.Users
 import com.sarqyt.server.monitor.Monitoring
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.randomToken
@@ -65,8 +66,8 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.like
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
-import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.lowerCase
 import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
@@ -145,7 +146,10 @@ class AdminService(
         val dayStart = LocalDate.now(KZ_ZONE).atStartOfDay(KZ_ZONE).toInstant()
         val now = Instant.now()
 
-        val todayOrders = Orders.selectAll().where { Orders.createdAt greater dayStart }.toList()
+        // Отменённые не в счёт: деньги за них возвращаются покупателю.
+        val todayOrders = Orders.selectAll()
+            .where { (Orders.createdAt greater dayStart) and (Orders.status neq OrderStatus.CANCELLED) }
+            .toList()
         val liveListings = Listings.selectAll()
             .where { (Listings.active eq true) and (Listings.pickupTo greater now) }
             .toList()
@@ -153,6 +157,7 @@ class AdminService(
         BusinessStats(
             ordersToday = todayOrders.size,
             revenueToday = todayOrders.sumOf { it[Orders.pricePaid] },
+            feeToday = todayOrders.sumOf { it[Orders.serviceFee] },
             ordersActive = Orders.selectAll()
                 .where { Orders.status eq OrderStatus.ACTIVE }.count().toInt(),
             ordersTotal = Orders.selectAll().count().toInt(),
@@ -288,11 +293,7 @@ class AdminService(
         // применялся уже в Kotlin: один открытый экран админки на
         // десятках тысяч заказов упирался в -Xmx1024m и ронял процесс
         // вместе с витриной.
-        val base = Orders
-            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
-            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
-            .join(Users, JoinType.INNER, Orders.userId, Users.id)
-            .selectAll()
+        val base = orderRows()
             .apply { if (status != null) andWhere { Orders.status eq status } }
             .apply {
                 if (q != null) andWhere {
@@ -322,6 +323,22 @@ class AdminService(
             total = total,
         )
     }
+
+    /**
+     * Один заказ в том же виде, что строка списка в панели. По нему бот
+     * пишет об оплате — чтобы в Telegram стояло ровно то, что в админке.
+     */
+    fun order(orderId: String): AdminOrderDto? = transaction {
+        val row = orderRows().where { Orders.id eq orderId }.limit(1).firstOrNull() ?: return@transaction null
+        val payment = Payments.selectAll().where { Payments.orderId eq orderId }.limit(1).firstOrNull()
+        row.toAdminOrder(payment)
+    }
+
+    private fun orderRows() = Orders
+        .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+        .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+        .join(Users, JoinType.INNER, Orders.userId, Users.id)
+        .selectAll()
 
     /**
      * Отмена заказа админом.
@@ -479,23 +496,6 @@ class AdminService(
     }
 
     /**
-     * Привязка телефона владельца — им он входит в кабинет кодом из
-     * Telegram, не называя код заведения.
-     *
-     * Смена номера гасит живые сессии: сменили владельца — старый
-     * не должен доработать сутки на своём токене.
-     */
-    fun setMerchantOwnerPhone(merchantId: String, rawPhone: String): String = transaction {
-        val phone = rawPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
-
-        if (phone != null) {
-            val busy = Merchants.selectAll()
-                .where { (Merchants.ownerPhone eq phone) and (Merchants.id neq merchantId) }
-                .limit(1)
-                .any()
-            if (busy) {
-                throw ApiException(400, ErrorCode.VALIDATION, "Этот номер уже привязан к другому заведению")
-    /**
      * Удаление заведения, которое так и не заработало.
      *
      * Их набирается много: завели с чужих слов, продублировали адрес,
@@ -541,6 +541,23 @@ class AdminService(
         Unit
     }
 
+    /**
+     * Привязка телефона владельца — им он входит в кабинет кодом из
+     * Telegram, не называя код заведения.
+     *
+     * Смена номера гасит живые сессии: сменили владельца — старый
+     * не должен доработать сутки на своём токене.
+     */
+    fun setMerchantOwnerPhone(merchantId: String, rawPhone: String): String = transaction {
+        val phone = rawPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
+
+        if (phone != null) {
+            val busy = Merchants.selectAll()
+                .where { (Merchants.ownerPhone eq phone) and (Merchants.id neq merchantId) }
+                .limit(1)
+                .any()
+            if (busy) {
+                throw ApiException(400, ErrorCode.VALIDATION, "Этот номер уже привязан к другому заведению")
             }
         }
 
@@ -597,7 +614,7 @@ class AdminService(
                     // Дата самого раннего долга — это и есть «сколько дней
                     // мы держим чужие деньги». Ради неё строка и сортируется
                     // глазами, когда сумм много.
-                    since = orders.mapNotNull { it[Orders.closedAt] }.minOrNull()?.let(ISO::format),
+                    since = orders.minOfOrNull { it[Orders.createdAt] }?.let(ISO::format),
                     lastPaidAt = lastPaid[id]?.let(ISO::format),
                 )
             }
@@ -613,6 +630,7 @@ class AdminService(
                 .map { it.toPayoutDto() },
             pendingTotal = merchants.sumOf { it.pending },
             commissionTotal = merchants.sumOf { it.commission },
+            owedOrders = owedOrders(OWED_ORDERS),
         )
     }
 
@@ -647,6 +665,81 @@ class AdminService(
         // не видел: перевод отмечается отправленным, а не закрытым.
         createPayout(merchant, PayoutStatus.SENT, batchId = "", note = note)
             ?: throw ApiException(400, ErrorCode.VALIDATION, "Этому заведению переводить нечего")
+    }
+
+    /**
+     * Что перевести заведению за один оплаченный заказ — для уведомления
+     * об оплате в Telegram. `null` — такого заказа нет.
+     */
+    fun orderPayout(orderId: String): OrderPayout? = transaction {
+        Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+            .selectAll()
+            .where { Orders.id eq orderId }
+            .limit(1)
+            .firstOrNull()
+            ?.let { row ->
+                OrderPayout(
+                    orderId = orderId,
+                    merchant = row[Merchants.name],
+                    account = row.toPayoutAccount(),
+                    amount = row[Orders.pricePaid] - row[Orders.serviceFee],
+                    payoutId = row[Orders.payoutId],
+                    cancelled = row[Orders.status] == OrderStatus.CANCELLED,
+                )
+            }
+    }
+
+    /**
+     * Заказы, за которые заведению ещё не переведено, — по одному,
+     * старые первыми. По ним в Telegram отмечают перевод поштучно,
+     * в том числе за давние заказы, оплаченные мимо системы.
+     */
+    fun owedOrders(limit: Int): List<OwedOrderDto> = transaction {
+        Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+            .selectAll()
+            .where { (Orders.status inList PAYABLE_STATUSES) and Orders.payoutId.isNull() }
+            .orderBy(Orders.createdAt to SortOrder.ASC)
+            .limit(limit)
+            .map { row ->
+                OwedOrderDto(
+                    orderId = row[Orders.id],
+                    merchant = row[Merchants.name],
+                    createdAt = ISO.format(row[Orders.createdAt]),
+                    status = row[Orders.status],
+                    paid = row[Orders.pricePaid],
+                    amount = row[Orders.pricePaid] - row[Orders.serviceFee],
+                )
+            }
+    }
+
+    /**
+     * Перевод доли заведения по одному заказу — сразу после оплаты,
+     * без реестра и без ожидания выдачи.
+     *
+     * Как и [payMerchant], это отметка о переводе, который человек уже
+     * сделал в банке: перевод появляется отправленным, а заказ снимается
+     * с долга и в вечерний реестр больше не попадёт.
+     */
+    fun payOrder(orderId: String): PayoutDto = transaction {
+        val merchant = Orders
+            .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
+            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+            .selectAll()
+            .where { Orders.id eq orderId }
+            .limit(1)
+            .firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Заказ не найден")
+
+        if (merchant[Merchants.payoutIban].isNullOrBlank()) {
+            throw ApiException(400, ErrorCode.VALIDATION, "У заведения не заполнен счёт для выплат — переводить некуда")
+        }
+
+        createPayout(merchant, PayoutStatus.SENT, batchId = "", note = "по заказу $orderId", orderId = orderId)
+            ?: throw ApiException(409, ErrorCode.VALIDATION, "По этому заказу уже переведено или он отменён")
     }
 
     /**
@@ -831,12 +924,14 @@ class AdminService(
      *
      * Возвращает `null`, когда переводить нечего: для кнопки это ошибка,
      * для реестра — обычное дело, заведение просто не попадает в файл.
+     * С [orderId] перевод берёт только этот заказ.
      */
     private fun createPayout(
         merchant: ResultRow,
         status: PayoutStatus,
         batchId: String,
         note: String,
+        orderId: String? = null,
     ): PayoutDto? {
         val merchantId = merchant[Merchants.id]
         val payoutId = "PO-" + randomToken(8)
@@ -845,9 +940,12 @@ class AdminService(
             .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
             .selectAll()
             .where {
-                (Listings.merchantId eq merchantId) and
-                    (Orders.status inList PAYABLE_STATUSES) and
-                    Orders.payoutId.isNull()
+                val scope = if (orderId == null) {
+                    Orders.status inList PAYABLE_STATUSES
+                } else {
+                    (Orders.id eq orderId) and (Orders.status inList PAYABLE_STATUSES)
+                }
+                (Listings.merchantId eq merchantId) and scope and Orders.payoutId.isNull()
             }
             .map { it[Orders.id] }
 
@@ -1445,14 +1543,19 @@ private fun escapeLike(value: String): String = value
 /**
  * Заказы, за которые заведению причитаются деньги.
  *
- * Неявка здесь наравне с выдачей: бокс был собран и списан, а не пришёл
- * покупатель. Отменённые заказы возвращаются покупателю целиком и в долг
- * не превращаются.
+ * Долг появляется в момент оплаты, а не выдачи: заведению переводят
+ * сразу по уведомлению об оплате, и «к выплате» должно совпадать с тем,
+ * что пришло в Telegram. Неявка остаётся в долге — бокс был собран и
+ * списан. Отменённые заказы возвращаются покупателю целиком и из долга
+ * выпадают; если за отменённый уже перевели, об этом скажет возврат.
  */
-private val PAYABLE_STATUSES = listOf(OrderStatus.PICKED_UP, OrderStatus.NO_SHOW)
+private val PAYABLE_STATUSES = listOf(OrderStatus.ACTIVE, OrderStatus.PICKED_UP, OrderStatus.NO_SHOW)
 
 /** Сколько последних переводов показывать: столько же, сколько вечеров. */
 private const val RECENT_PAYOUTS = 30
+
+/** Сколько заказов долга показывать в панели поштучно. */
+private const val OWED_ORDERS = 100
 
 private fun ResultRow.toPayoutDto() = PayoutDto(
     id = this[Payouts.id],
@@ -1499,6 +1602,7 @@ private fun ResultRow.toRefundDto() = RefundDto(
     merchant = this.getOrNull(Merchants.name).orEmpty(),
     cancelledAt = (this.getOrNull(Orders.closedAt) ?: this[Payments.createdAt]).let(ISO::format),
     note = this[Payments.refundNote],
+    merchantPayoutId = this.getOrNull(Orders.payoutId).orEmpty(),
 )
 
 /** Реквизиты заведения из его строки — в том же виде, что и в кабинете. */
@@ -1521,3 +1625,16 @@ private fun ResultRow.toContractDto() = ContractDto(
     signerId = this[Contracts.signerBin].ifBlank { this[Contracts.signerIin] },
     chainVerified = this[Contracts.chainVerified],
 )
+
+/** Перевод заведению за один заказ: что, кому и сделан ли он уже. */
+data class OrderPayout(
+    val orderId: String,
+    val merchant: String,
+    val account: PayoutAccountDto,
+    /** Доля заведения: оплачено покупателем минус наш сбор. */
+    val amount: Int,
+    /** Перевод, которым заказ уже закрыт; `null` — ещё не переводили. */
+    val payoutId: String?,
+    val cancelled: Boolean,
+)
+

@@ -1,5 +1,6 @@
 package com.sarqyt.server.service
 
+import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.PAYOUT_KNP
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.payoutKbe
@@ -9,6 +10,7 @@ import com.sarqyt.api.RefundDto
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.db.KZ_ZONE
 import com.sarqyt.server.db.TelegramAlerts
+import org.jetbrains.exposed.dao.id.EntityID
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
@@ -168,11 +170,18 @@ open class TelegramBot(
                 .where { TelegramAlerts.sentAt.isNull() and (TelegramAlerts.chatId inList admins) }
                 .orderBy(TelegramAlerts.id)
                 .limit(50)
-                .map { Triple(it[TelegramAlerts.id], it[TelegramAlerts.chatId], it[TelegramAlerts.message]) }
+                .map { BusinessAlert(it[TelegramAlerts.id], it[TelegramAlerts.chatId], it[TelegramAlerts.event], it[TelegramAlerts.message]) }
         }
         var delivered = 0
-        for ((id, chat, message) in pending) {
-            if (!sendBusinessMessage(chat, message)) continue
+        for ((id, chat, event, message) in pending) {
+            // Оплата — не просто новость: за ней следует перевод заведению,
+            // и реквизиты для него приходят тем же сообщением.
+            val sent = if (event.startsWith(PAID_EVENT)) {
+                sendPaidAlert(chat, message, event.removePrefix(PAID_EVENT))
+            } else {
+                sendBusinessMessage(chat, message)
+            }
+            if (!sent) continue
             transaction {
                 TelegramAlerts.update({ TelegramAlerts.id eq id }) { it[sentAt] = Instant.now() }
             }
@@ -188,6 +197,31 @@ open class TelegramBot(
             put("text", text.take(MESSAGE_LIMIT))
             put("disable_notification", false)
             put("disable_web_page_preview", true)
+        }) != null
+
+    /**
+     * Уведомление об оплате с переводом заведению.
+     *
+     * Каждое поле, которое спросит банк, — отдельным `<code>`: в Telegram
+     * он копируется одним касанием. Под сообщением — кнопка «Перевёл»:
+     * заказ закрывается переводом сразу, и собирать реестр не нужно.
+     */
+    private fun sendPaidAlert(chat: Long, message: String, orderId: String): Boolean {
+        val order = admin.order(orderId)
+        val payout = admin.orderPayout(orderId)
+        if (order == null || payout == null) return sendBusinessMessage(chat, message)
+        val text = paidOrderText(order) + "\n\n" + orderPayoutText(payout)
+        return sendAlert(chat, text, orderPayoutKeyboard(payout))
+    }
+
+    /** HTML-сообщение, о доставке которого надо знать: неотправленное повторится. */
+    protected open fun sendAlert(chat: Long, text: String, markup: JsonObject?): Boolean =
+        call("sendMessage", buildJsonObject {
+            put("chat_id", JsonPrimitive(chat))
+            put("text", JsonPrimitive(text.take(MESSAGE_LIMIT)))
+            put("parse_mode", JsonPrimitive("HTML"))
+            put("disable_web_page_preview", JsonPrimitive(true))
+            if (markup != null) put("reply_markup", markup)
         }) != null
 
     // ── Разбор обновлений ────────────────────────────────────
@@ -229,6 +263,7 @@ open class TelegramBot(
             "/start", "/help" -> sendMessage(chat, HELP, mainKeyboard())
             "/svod" -> sendMessage(chat, summaryText(), mainKeyboard())
             "/payouts" -> sendPayoutQueue(chat)
+            "/dolg" -> sendOwedOrders(chat)
             "/payall" -> askPayAll(chat)
             "/recent" -> sendRecentPayouts(chat)
             "/registry" -> if (argument.isBlank()) {
@@ -278,6 +313,7 @@ open class TelegramBot(
                 "menu" -> when (arg) {
                     "svod" -> sendMessage(chat, summaryText(), mainKeyboard())
                     "payouts" -> sendPayoutQueue(chat)
+                    "owed" -> sendOwedOrders(chat)
                     "recent" -> sendRecentPayouts(chat)
                     "refunds" -> sendRefunds(chat)
                     "payall" -> askPayAll(chat)
@@ -327,6 +363,14 @@ open class TelegramBot(
                     editMessage(chat, messageId, refundText(refund, fresh = false) + "\n\n✅ <b>Возврат отмечен</b>")
                 }
                 "rfkeep" -> editKeyboard(chat, messageId, keyboard(listOf(button("✅ Вернул деньги", "rf?:$arg"))))
+
+                // Перевод по одному заказу — одно касание: ошибочную отметку
+                // исправляет «↩️ Вернулся» в /recent, заказ уходит обратно в долг.
+                "po" -> {
+                    val payout = admin.payOrder(arg)
+                    editKeyboard(chat, messageId, keyboard(listOf(button("✅ Переведено · ${tenge(payout.amount)}", "po-done:${payout.id}"))))
+                }
+                "po-done" -> Unit
             }
         }
 
@@ -351,21 +395,24 @@ open class TelegramBot(
         return buildString {
             appendLine("<b>Сверка на ${TIME.format(Instant.now())}</b>")
             appendLine()
-            appendLine("🧾 Сегодня: ${business.ordersToday} заказов на ${tenge(business.revenueToday)}")
-            appendLine("⏳ Активных заказов: ${business.ordersActive}")
+            appendLine("🧾 <b>Сегодня оплатили: ${tenge(business.revenueToday)}</b> (${business.ordersToday} зак.)")
+            appendLine("   заведениям: ${tenge(business.revenueToday - business.feeToday)}")
+            appendLine("   наш сбор: ${tenge(business.feeToday)}")
+            appendLine("⏳ Ещё не выданы: ${business.ordersActive}")
             if (business.paymentsStuck > 0) {
                 appendLine("⚠️ Платежей зависло больше получаса: ${business.paymentsStuck}")
             }
             appendLine()
-            appendLine("🏪 К выплате заведениям: <b>${tenge(queue.pendingTotal)}</b> (${queue.merchants.size})")
+            val owedOrders = queue.merchants.sumOf { it.orders }
+            appendLine("🏪 <b>Должны заведениям: ${tenge(queue.pendingTotal)}</b> ($owedOrders зак., заведений: ${queue.merchants.size})")
+            appendLine("   все оплаченные и ещё не переведённые заказы, за любой день")
             val noAccount = queue.merchants.count { !it.payoutAccount.filled }
             if (noAccount > 0) appendLine("   из них без реквизитов: $noAccount")
-            appendLine("   наша доля по этим заказам: ${tenge(queue.commissionTotal)}")
             if (inFlight.isNotEmpty()) {
                 appendLine("🚚 Переводы в пути: ${inFlight.size} на ${tenge(inFlight.sumOf { it.amount })}")
             }
             if (returned.isNotEmpty()) {
-                appendLine("↩️ Вернулись из банка: ${returned.size} — заказы снова в очереди")
+                appendLine("↩️ Вернулись из банка: ${returned.size} — их заказы снова в долге")
             }
             appendLine()
             if (refunds.refunds.isEmpty()) {
@@ -402,8 +449,35 @@ open class TelegramBot(
             }
         }
         val payable = queue.merchants.count { it.payoutAccount.filled }
-        val markup = if (payable > 0) keyboard(listOf(button("📤 Выплатить всем ($payable)", "menu:payall"))) else null
+        val markup = keyboard(
+            listOfNotNull(
+                button("🧾 По заказам", "menu:owed"),
+                if (payable > 0) button("📤 Реестр на всех ($payable)", "menu:payall") else null,
+            ),
+        )
         sendMessage(chat, text, markup)
+    }
+
+    /**
+     * Долг по заказам — каждый отдельным сообщением со своей кнопкой
+     * «Перевёл». Так закрывают и свежую оплату, и давний заказ, за который
+     * заведению уже заплатили мимо системы: второй перевод не нужен.
+     */
+    private fun sendOwedOrders(chat: Long) {
+        val owed = admin.owedOrders(OWED_LIMIT)
+        if (owed.isEmpty()) {
+            sendMessage(chat, "Заведениям ничего не должны: за все оплаченные заказы переведено.")
+            return
+        }
+        owed.forEach { order ->
+            val text = buildString {
+                appendLine("<b>${esc(order.orderId)}</b> · ${esc(order.merchant)}")
+                appendLine("оплачен ${TIME.format(Instant.parse(order.createdAt))} · ${order.status.label} · заплатили ${tenge(order.paid)}")
+                append("заведению: <b>${tenge(order.amount)}</b>")
+            }
+            sendMessage(chat, text, keyboard(listOf(button("✅ Перевёл заведению", "po:${order.orderId}"))))
+        }
+        if (owed.size == OWED_LIMIT) sendMessage(chat, "Показаны первые $OWED_LIMIT, самые старые. Остальные — в панели.")
     }
 
     private fun askPayAll(chat: Long) {
@@ -556,8 +630,58 @@ open class TelegramBot(
             else -> refund.provider.name
         }
         appendLine("Оплата: $via" + if (refund.providerPaymentId.isNotBlank()) ", № <code>${esc(refund.providerPaymentId)}</code>" else "")
-        if (refund.cancelledAt.isNotBlank()) append("Отменён: ${TIME.format(Instant.parse(refund.cancelledAt))}")
+        if (refund.cancelledAt.isNotBlank()) appendLine("Отменён: ${TIME.format(Instant.parse(refund.cancelledAt))}")
+        if (refund.merchantPayoutId.isNotBlank()) {
+            append("⚠️ Заведению по этому заказу уже переведено (${esc(refund.merchantPayoutId)}) — попросите вернуть его долю.")
+        }
     }.trimEnd()
+
+    /**
+     * Оплаченный заказ — строка за строкой как в списке заказов панели:
+     * номер и код, заведение и окно, операция Kaspi с контактами
+     * покупателя, кто и когда заказал, статус и сумма.
+     */
+    private fun paidOrderText(order: AdminOrderDto): String = buildString {
+        appendLine("✅ <b>Заказ оплачен</b>")
+        appendLine()
+        appendLine("<b>${esc(order.id)}</b> · код <code>${esc(order.pickupCode)}</code>")
+        appendLine("${esc(order.merchant)} · ${esc(order.city)} · ${esc(order.window)}")
+        val kaspiOperation = order.kaspiPaymentId?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+        val payment = listOfNotNull(
+            kaspiOperation?.let { "операция Kaspi <code>$it</code>" },
+            order.paidAt?.let { "оплачено ${TIME.format(Instant.parse(it))}" },
+            order.customerPhone.takeIf { it.isNotBlank() }?.let(::esc),
+            order.customerEmail.takeIf { it.isNotBlank() }?.let(::esc),
+        )
+        if (payment.isNotEmpty()) appendLine(payment.joinToString(" · "))
+        appendLine("${esc(order.customer)} · ${CLOCK.format(Instant.parse(order.createdAt))}")
+        append("${order.status.label} · <b>${tenge(order.pricePaid)}</b>")
+    }
+
+    /** Реквизиты перевода по заказу — в том порядке, в каком их спрашивает банк. */
+    private fun orderPayoutText(payout: OrderPayout): String = buildString {
+        val account = payout.account
+        appendLine("🏪 <b>Перевести заведению: ${tenge(payout.amount)}</b>")
+        when {
+            payout.cancelled -> append("Заказ отменён — переводить не нужно.")
+            payout.payoutId != null -> append("✅ Уже переведено (${esc(payout.payoutId)}).")
+            !account.filled -> append("⚠️ У заведения не заполнены реквизиты — переводить пока некуда.")
+            else -> {
+                appendLine("КНП: <code>$PAYOUT_KNP</code>")
+                appendLine("БИН/ИИН: <code>${esc(account.bin)}</code>")
+                appendLine("IBAN: <code>${esc(account.iban)}</code>")
+                appendLine("Сумма: <code>${payout.amount}</code>")
+                appendLine("Получатель: ${esc(account.name)}")
+                appendLine("БИК: <code>${esc(account.bic)}</code> · КБе: <code>${payoutKbe(account.bin)}</code>")
+                append("Назначение: <code>${esc(payoutPurpose(1))}</code>")
+            }
+        }
+    }
+
+    private fun orderPayoutKeyboard(payout: OrderPayout): JsonObject? {
+        if (payout.cancelled || payout.payoutId != null || !payout.account.filled) return null
+        return keyboard(listOf(button("✅ Перевёл заведению", "po:${payout.orderId}")))
+    }
 
     private fun statusLabel(status: PayoutStatus) = when (status) {
         PayoutStatus.PENDING -> "📝 в реестре"
@@ -707,6 +831,9 @@ open class TelegramBot(
         private const val RETRY_DELAY_MS = 5_000L
         private const val RECENT_LIMIT = 10
 
+        /** Сколько заказов долга присылать по /dolg: одно сообщение на заказ. */
+        private const val OWED_LIMIT = 20
+
         /** Предел Telegram на сообщение — 4096 символов. */
         private const val MESSAGE_LIMIT = 4000
 
@@ -720,6 +847,8 @@ open class TelegramBot(
 
         private val JSON = Json { ignoreUnknownKeys = true }
 
+        private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(KZ_ZONE)
+
         private val TIME: DateTimeFormatter =
             DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.forLanguageTag("ru")).withZone(KZ_ZONE)
 
@@ -727,6 +856,7 @@ open class TelegramBot(
             "svod" to "Сверка: пришло, к выплате, к возврату",
             "refunds" to "Кому вернуть деньги",
             "payouts" to "Кому и сколько перевести",
+            "dolg" to "Долг по заказам — отметить перевод поштучно",
             "payall" to "Собрать реестр на всех",
             "recent" to "Последние переводы и их статусы",
             "registry" to "Прислать файл реестра: /registry BT-…",
@@ -740,6 +870,7 @@ open class TelegramBot(
             /svod — сверка: сколько пришло, сколько отдать заведениям и покупателям
             /refunds — отменённые заказы, по которым надо вернуть деньги
             /payouts — кому и сколько перевести
+            /dolg — долг по каждому заказу с кнопкой «Перевёл» (и для давно оплаченных)
             /payall — собрать реестр на всех и получить файл для банка
             /recent — последние переводы: отметить «отдал банку», «есть в выписке», «вернулся»
             /registry BT-… — прислать файл реестра ещё раз
@@ -749,6 +880,7 @@ open class TelegramBot(
             Чтобы ответить в поддержку, проще всего ответить на моё уведомление об обращении: смахните его влево и напишите текст.
 
             О новых боксах, оплаченных заказах и возвратах я пишу сам.
+            В сообщении об оплате — реквизиты заведения: КНП, БИН/ИИН, IBAN и сумма копируются касанием. Перевели в банке — нажмите «✅ Перевёл заведению», реестр собирать не нужно.
         """.trimIndent()
 
         /** Тенге с разрядами: «2 100 ₸». Узкий пробел не переносится. */
@@ -760,5 +892,9 @@ open class TelegramBot(
             text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }
 }
+
+private const val PAID_EVENT = "paid:"
+
+private data class BusinessAlert(val id: EntityID<Long>, val chat: Long, val event: String, val message: String)
 
 private fun JsonArray?.orEmpty(): List<kotlinx.serialization.json.JsonElement> = this ?: emptyList()

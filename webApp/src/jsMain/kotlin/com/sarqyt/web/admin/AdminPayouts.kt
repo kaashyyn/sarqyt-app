@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.sarqyt.api.MerchantPayoutDto
+import com.sarqyt.api.OwedOrderDto
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutDto
 import com.sarqyt.api.PayoutStatus
 import com.sarqyt.web.i18n.t
+import com.sarqyt.web.i18n.title
 import com.sarqyt.api.PAYOUT_KNP
 import com.sarqyt.api.payoutKbe
 import com.sarqyt.api.payoutPurpose
@@ -49,12 +51,12 @@ fun AdminPayoutsScreen(store: AdminStore) {
         P({ classes(PS.sub) }) {
             Text(
                 t(
-                    "Деньги гостей приходят нам целиком. «Выплатить всем» соберёт реестр на всех сразу — " +
-                        "загрузите файл в банк и подпишите одной ЭЦП. Одно заведение можно перевести и вручную.",
-                    "Қонақтардың ақшасы бізге толық түседі. «Барлығына төлеу» бәріне бірден тізілім жинайды — " +
-                        "файлды банкке жүктеп, бір ЭЦҚ-мен қол қойыңыз. Бір мекемені қолмен де аударуға болады.",
-                    "Guests pay us in full. “Pay everyone” builds one registry — upload the file to the bank and " +
-                        "sign it with a single digital signature. A single venue can still be paid by hand.",
+                    "Деньги гостей приходят нам целиком, долг перед заведением — с момента оплаты. " +
+                        "Проще всего переводить по каждому заказу кнопкой «Перевёл» в Telegram; «Выплатить всем» соберёт реестр на всех сразу.",
+                    "Қонақтардың ақшасы бізге толық түседі, мекемеге қарыз — төлем сәтінен бастап. " +
+                        "Әр тапсырысты Telegram-дағы «Аудардым» батырмасымен аудару оңай; «Барлығына төлеу» бәріне тізілім жинайды.",
+                    "Guests pay us in full; we owe the venue from the moment of payment. " +
+                        "Easiest is to pay per order with the “Paid” button in Telegram; “Pay everyone” builds one registry.",
                 ),
             )
         }
@@ -66,7 +68,7 @@ fun AdminPayoutsScreen(store: AdminStore) {
             )
             Tile(
                 (queue?.commissionTotal ?: 0).tenge(),
-                t("наша доля по этим заказам", "осы тапсырыстар бойынша біздің үлес", "our share on these orders"),
+                t("наш сбор по этим заказам", "осы тапсырыстар бойынша біздің алым", "our fee on these orders"),
             )
             Tile(
                 (queue?.merchants?.size ?: 0).toString(),
@@ -145,6 +147,25 @@ fun AdminPayoutsScreen(store: AdminStore) {
             }
         }
 
+        val owed = queue?.owedOrders.orEmpty()
+        if (owed.isNotEmpty()) {
+            Div({ classes(PS.sectionGap) }) {
+                H2({ classes(PS.h2) }) { Text(t("Долг по заказам", "Тапсырыстар бойынша қарыз", "Owed by order")) }
+                P({ classes(PS.sub) }) {
+                    Text(
+                        t(
+                            "Каждый заказ отдельно, старые первыми. «Перевёл» — и заказ уходит из долга; так же закрывают заказ, за который заведению уже заплатили раньше.",
+                            "Әр тапсырыс бөлек, ескілері алдымен. «Аудардым» — тапсырыс қарыздан шығады; бұрын төленген тапсырыс та осылай жабылады.",
+                            "Each order separately, oldest first. “Paid” removes it from the debt — also for orders the venue was already paid for earlier.",
+                        ),
+                    )
+                }
+                Div({ classes(AS.rows); style { property("margin-top", "10px") } }) {
+                    owed.forEach { OwedOrderRow(store, it) }
+                }
+            }
+        }
+
         Div({ classes(PS.sectionGap) }) {
             H2({ classes(PS.h2) }) { Text(t("Последние переводы", "Соңғы аударымдар", "Recent transfers")) }
             P({ classes(PS.sub) }) {
@@ -168,6 +189,29 @@ fun AdminPayoutsScreen(store: AdminStore) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OwedOrderRow(store: AdminStore, order: OwedOrderDto) {
+    Div({ classes(AS.rowCard) }) {
+        Div({ classes(PS.grow) }) {
+            Div({ classes(PS.rowTitle) }) { Text("${order.orderId} · ${order.merchant}") }
+            Div({ classes(PS.rowSub) }) {
+                Text(
+                    t(
+                        "оплачен ${humanTime(order.createdAt)} · ${order.status.title()} · заплатили ${order.paid.tenge()}",
+                        "төленді ${humanTime(order.createdAt)} · ${order.status.title()} · төледі ${order.paid.tenge()}",
+                        "paid ${humanTime(order.createdAt)} · ${order.status.title()} · customer paid ${order.paid.tenge()}",
+                    ),
+                )
+            }
+        }
+        Span({ style { property("font-weight", "800") } }) { Text(order.amount.tenge()) }
+        Button({
+            classes(PS.btn)
+            onClick { store.payOrder(order.orderId) }
+        }) { Text(t("Перевёл", "Аудардым", "Paid")) }
     }
 }
 
@@ -204,9 +248,9 @@ private fun PayoutCard(store: AdminStore, row: MerchantPayoutDto) {
             Div({ classes(PS.rowSub) }) {
                 Text(
                     t(
-                        "${row.city} · ${row.orders} закрытых заказов · наша доля ${row.commission.tenge()}",
-                        "${row.city} · ${row.orders} жабылған тапсырыс · біздің үлес ${row.commission.tenge()}",
-                        "${row.city} · ${row.orders} closed orders · our share ${row.commission.tenge()}",
+                        "${row.city} · ${row.orders} оплаченных заказов · наш сбор ${row.commission.tenge()}",
+                        "${row.city} · ${row.orders} төленген тапсырыс · біздің алым ${row.commission.tenge()}",
+                        "${row.city} · ${row.orders} paid orders · our fee ${row.commission.tenge()}",
                     ),
                 )
             }

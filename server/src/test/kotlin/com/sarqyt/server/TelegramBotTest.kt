@@ -1,5 +1,6 @@
 package com.sarqyt.server
 
+import com.sarqyt.api.PayoutStatus
 import com.sarqyt.model.Category
 import com.sarqyt.server.db.ALL_TABLES
 import com.sarqyt.server.db.Listings
@@ -27,6 +28,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -78,6 +80,13 @@ class TelegramBotTest {
         override fun sendBusinessMessage(chat: Long, text: String): Boolean {
             if (!businessDeliveryWorks) return false
             sent += chat to text
+            return true
+        }
+
+        override fun sendAlert(chat: Long, text: String, markup: JsonObject?): Boolean {
+            if (!businessDeliveryWorks) return false
+            sent += chat to text
+            markups += markup
             return true
         }
 
@@ -170,9 +179,66 @@ class TelegramBotTest {
         assertEquals(1, bot.pushBusinessAlerts())
         assertEquals(0, bot.pushBusinessAlerts())
         assertEquals(owner, bot.sent.single().first)
-        assertTrue(bot.sent.single().second.contains(order.id))
-        assertTrue(bot.sent.single().second.contains("${order.pricePaid} ₸"))
-        assertFalse(bot.sent.single().second.contains("guest@example.com"))
+        val alert = bot.sent.single().second
+        // Как строка заказа в панели: номер и код, контакты, статус и сумма.
+        assertTrue("<b>${order.id}</b> · код <code>${order.pickupCode}</code>" in alert)
+        assertTrue("+77001234567 · guest@example.com" in alert)
+        assertTrue("Активен · <b>${TelegramBot.tenge(order.pricePaid)}</b>" in alert)
+    }
+
+    @Test
+    fun `уведомление об оплате несёт реквизиты и кнопку перевода`() {
+        val order = buy()
+        bot.pushBusinessAlerts()
+
+        val alert = bot.sent.single().second
+        assertTrue("КНП: <code>710</code>" in alert)
+        assertTrue("БИН/ИИН: <code>" in alert)
+        assertTrue("Сумма: <code>${order.listing.price}</code>" in alert)
+        assertTrue("Пекарня &lt;Хлеб&gt;" in alert, "название экранировано")
+        assertTrue("po:${order.id}" in bot.markups.single().toString())
+    }
+
+    @Test
+    fun `кнопка Перевёл закрывает заказ переводом без реестра`() {
+        val order = buy()
+
+        press(owner, "po:${order.id}")
+
+        assertNull(bot.alerts.last(), "кнопка сработала без ошибки")
+        val payout = admin.payoutQueue().recent.single()
+        assertEquals(PayoutStatus.SENT, payout.status)
+        assertEquals(order.listing.price, payout.amount)
+        assertEquals("", payout.batchId)
+        assertTrue(admin.payoutQueue().merchants.isEmpty(), "заказ больше не в долге")
+
+        press(owner, "po:${order.id}")
+        assertEquals("По этому заказу уже переведено или он отменён", bot.alerts.last())
+        assertEquals(1, admin.payoutQueue().recent.size, "второй перевод не появился")
+    }
+
+    @Test
+    fun `dolg показывает каждый неоплаченный заказ с кнопкой и закрывает его`() {
+        val order = buy()
+
+        message(owner, "/dolg")
+        assertTrue(order.id in bot.sent.last().second)
+        assertTrue("заведению: <b>${TelegramBot.tenge(order.listing.price)}</b>" in bot.sent.last().second)
+        assertTrue("po:${order.id}" in bot.markups.last().toString())
+
+        press(owner, "po:${order.id}")
+        assertTrue(admin.payoutQueue().merchants.isEmpty(), "заказ ушёл из долга без реестра")
+
+        message(owner, "/dolg")
+        assertEquals("Заведениям ничего не должны: за все оплаченные заказы переведено.", bot.sent.last().second)
+    }
+
+        @Test
+    fun `чужой чат не может отметить перевод`() {
+        val order = buy()
+        press(stranger, "po:${order.id}")
+        assertEquals("Нет доступа", bot.alerts.last())
+        assertTrue(admin.payoutQueue().recent.isEmpty())
     }
 
     @Test
@@ -318,7 +384,10 @@ class TelegramBotTest {
         // Сумма сравнивается через тот же форматтер: разряды в ней
         // разделены неразрывным пробелом, чтобы «1 000 ₸» не переносилось
         // по строкам на узком экране телефона.
-        assertTrue("К выплате заведениям: <b>${TelegramBot.tenge(1000)}</b>" in text, "к выплате — цена бокса: $text")
+        assertTrue("Сегодня оплатили: ${TelegramBot.tenge(1150)}</b> (1 зак.)" in text, "отменённый заказ не в счёт: $text")
+        assertTrue("заведениям: ${TelegramBot.tenge(1000)}" in text, "доля заведения — цена бокса: $text")
+        assertTrue("наш сбор: ${TelegramBot.tenge(150)}" in text, "наш сбор — 15%: $text")
+        assertTrue("Должны заведениям: ${TelegramBot.tenge(1000)}</b>" in text, "долг — цена выданного бокса: $text")
         assertTrue("Вернуть покупателям" in text, "висящий возврат виден в сводке: $text")
     }
 
