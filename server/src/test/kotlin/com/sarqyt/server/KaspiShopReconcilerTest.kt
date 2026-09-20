@@ -92,7 +92,7 @@ class KaspiShopReconcilerTest {
             Users.insert {
                 it[id] = userId
                 it[email] = "guest@example.com"
-                it[phone] = "+77074082585"
+                it[phone] = "+77001112233"
                 it[firstName] = "Сынгыс"
                 it[createdAt] = Instant.now()
             }
@@ -146,7 +146,7 @@ class KaspiShopReconcilerTest {
         val intent = orders.initPayment(userId, listingId)
         // Kaspi отдаёт номер без плюса и кода страны — сопоставление
         // идёт по последним десяти цифрам, а не по строке целиком.
-        shop.orders = listOf(shopOrder("K-1", intent.amount, "7074082585"))
+        shop.orders = listOf(shopOrder("K-1", intent.amount, "7001112233"))
 
         val closed = reconciler.reconcileOnce()
 
@@ -172,7 +172,7 @@ class KaspiShopReconcilerTest {
     fun `оплата на другую сумму не закрывает платёж`() {
         val intent = orders.initPayment(userId, listingId)
         // Бокс за 1350 не должен закрываться переводом на 100.
-        shop.orders = listOf(shopOrder("K-3", 100, "7074082585"))
+        shop.orders = listOf(shopOrder("K-3", 100, "7001112233"))
 
         val closed = reconciler.reconcileOnce()
 
@@ -185,7 +185,7 @@ class KaspiShopReconcilerTest {
         val first = orders.initPayment(userId, listingId)
         val second = orders.initPayment(userId, listingId)
         // Два одинаковых платежа одного человека, одна оплата.
-        shop.orders = listOf(shopOrder("K-4", first.amount, "+7 707 408 25 85"))
+        shop.orders = listOf(shopOrder("K-4", first.amount, "+7 700 111 22 33"))
 
         val closed = reconciler.reconcileOnce()
 
@@ -198,7 +198,7 @@ class KaspiShopReconcilerTest {
     @Test
     fun `повторный круг сверки не создаёт второй заказ`() {
         val intent = orders.initPayment(userId, listingId)
-        shop.orders = listOf(shopOrder("K-5", intent.amount, "7074082585"))
+        shop.orders = listOf(shopOrder("K-5", intent.amount, "7001112233"))
 
         reconciler.reconcileOnce()
         val closedAgain = reconciler.reconcileOnce()
@@ -212,7 +212,7 @@ class KaspiShopReconcilerTest {
     fun `заказ Магазина без нашего платежа просто игнорируется`() {
         // Человек купил в Магазине напрямую, минуя приложение: это
         // нормальная ситуация, а не сбой сверки.
-        shop.orders = listOf(shopOrder("K-6", 5000, "7074082585"))
+        shop.orders = listOf(shopOrder("K-6", 5000, "7001112233"))
 
         val closed = reconciler.reconcileOnce()
 

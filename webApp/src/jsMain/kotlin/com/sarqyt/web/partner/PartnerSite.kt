@@ -149,7 +149,6 @@ private fun SiteFooter() {
         Span { Text("© 2026 Sarqyt App") }
         Span({ classes(PSS.spacer) })
         A("mailto:info@sarqytapp.com", { classes(PSS.textLink) }) { Text("info@sarqytapp.com") }
-        A("tel:+77074082585", { classes(PSS.textLink) }) { Text("+7 707 408 25 85") }
         A(legalPage("privacy"), { classes(PSS.textLink) }) { Text(t("Конфиденциальность", "Құпиялылық", "Privacy")) }
         A(legalPage("terms"), { classes(PSS.textLink) }) { Text(t("Условия", "Шарттар", "Terms")) }
     }
