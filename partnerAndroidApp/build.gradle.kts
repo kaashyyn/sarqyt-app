@@ -33,8 +33,8 @@ android {
         applicationId = "com.sarqytapp.partner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.1.0"
+        versionCode = 9
+        versionName = "1.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"${config("PARTNER_API_BASE_URL") ?: "https://api.sarqytapp.com"}\"")
     }
