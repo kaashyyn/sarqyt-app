@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.theme.*
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -194,8 +196,15 @@ private fun FilterSection(text: String, color: Color) {
     Text(text, color = color, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 20.dp, bottom = 10.dp))
 }
 
+/** Круглая пилюля выбора: фильтры каталога и сортировка заведений. */
 @Composable
-private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun FilterPill(
+    label: String,
+    selected: Boolean,
+    fontSize: TextUnit = 14.sp,
+    verticalPadding: Dp = 9.dp,
+    onClick: () -> Unit,
+) {
     val isDark = LocalDarkTheme.current
     val accent = sarqytAccent()
     Box(
@@ -204,9 +213,9 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(if (selected) (if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight) else Color.Transparent)
             .border(1.dp, if (selected) accent else (if (isDark) DarkBorder else Color(0xFFE2E8F0)), RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = verticalPadding),
     ) {
-        Text(label, color = if (selected) accent else (if (isDark) DarkText else SlateText), fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        Text(label, color = if (selected) accent else (if (isDark) DarkText else SlateText), fontSize = fontSize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
     }
 }
 

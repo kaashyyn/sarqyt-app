@@ -220,27 +220,12 @@ class MerchantService(private val config: Config) {
             throw ApiException(400, ErrorCode.VALIDATION, "У позиции должно быть название")
         }
 
-        // Ссылку на фото проверяем по схеме: в карточку она попадает как есть,
-        // и javascript: оттуда в вебе отработает ровно так, как выглядит.
-        val cleanPhoto = photoUrl.trim().take(500)
-        if (cleanPhoto.isNotEmpty() && !cleanPhoto.startsWith("https://") && !cleanPhoto.startsWith("http://")) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
-        }
+        val cleanPhoto = cleanPhotoUrl(photoUrl)
 
         val day = runCatching { LocalDate.parse(date) }.getOrElse {
             throw ApiException(400, ErrorCode.VALIDATION, "Дата должна быть в формате ГГГГ-ММ-ДД")
         }
-        val start = runCatching { day.atTime(LocalTime.parse(from)).atZone(KZ_ZONE).toInstant() }
-            .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время начала окна некорректно") }
-        val end = runCatching { day.atTime(LocalTime.parse(to)).atZone(KZ_ZONE).toInstant() }
-            .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время конца окна некорректно") }
-
-        if (!end.isAfter(start)) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи должно заканчиваться позже начала")
-        }
-        if (end.isBefore(Instant.now())) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи уже прошло")
-        }
+        val (start, end) = pickupWindow(day, from, to)
 
         val id = Listings.insertAndGetId {
             it[Listings.merchantId] = merchantId
@@ -325,24 +310,11 @@ class MerchantService(private val config: Config) {
             throw ApiException(400, ErrorCode.VALIDATION, "У позиции должно быть название")
         }
 
-        val cleanPhoto = photoUrl.trim().take(500)
-        if (cleanPhoto.isNotEmpty() && !cleanPhoto.startsWith("https://") && !cleanPhoto.startsWith("http://")) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
-        }
+        val cleanPhoto = cleanPhotoUrl(photoUrl)
 
         // День берём у самой позиции: меняются только часы внутри него.
         val day = row[Listings.pickupFrom].atZone(KZ_ZONE).toLocalDate()
-        val start = runCatching { day.atTime(LocalTime.parse(from)).atZone(KZ_ZONE).toInstant() }
-            .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время начала окна некорректно") }
-        val end = runCatching { day.atTime(LocalTime.parse(to)).atZone(KZ_ZONE).toInstant() }
-            .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время конца окна некорректно") }
-
-        if (!end.isAfter(start)) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи должно заканчиваться позже начала")
-        }
-        if (end.isBefore(Instant.now())) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи уже прошло")
-        }
+        val (start, end) = pickupWindow(day, from, to)
 
         /*
          * Проданное вычитается из нового количества, а не затирается им.
@@ -553,13 +525,7 @@ class MerchantService(private val config: Config) {
             throw ApiException(400, ErrorCode.VALIDATION, "Укажите адрес: по нему покупатель идёт ногами")
         }
 
-        // Ссылку проверяем по схеме, как и у фото позиции: в карточку она
-        // попадает как есть, и javascript: оттуда в вебе отработает ровно
-        // так, как выглядит.
-        val cleanPhoto = imageUrl.trim().take(500)
-        if (cleanPhoto.isNotEmpty() && !cleanPhoto.startsWith("https://") && !cleanPhoto.startsWith("http://")) {
-            throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
-        }
+        val cleanPhoto = cleanPhotoUrl(imageUrl)
 
         // Реквизиты проверяются по-настоящему, вплоть до контрольной суммы
         // счёта: платёж по кривому IBAN не отбивается на месте, а уходит и
@@ -702,3 +668,32 @@ private const val PAYOUT_HISTORY = 30
  */
 private fun ResultRow.payoutStatus(): PayoutStatus =
     runCatching { PayoutStatus.valueOf(this[Payouts.status]) }.getOrDefault(PayoutStatus.SETTLED)
+
+/**
+ * Ссылка на фото, проверенная по схеме: в карточку она попадает как есть,
+ * и javascript: оттуда в вебе отработает ровно так, как выглядит.
+ * Пустая строка допустима — фото необязательно.
+ */
+private fun cleanPhotoUrl(raw: String): String {
+    val url = raw.trim().take(500)
+    if (url.isNotEmpty() && !url.startsWith("https://") && !url.startsWith("http://")) {
+        throw ApiException(400, ErrorCode.VALIDATION, "Ссылка на фото должна начинаться с https://")
+    }
+    return url
+}
+
+/** Окно выдачи внутри дня [day]: непустое и ещё не прошедшее. */
+private fun pickupWindow(day: LocalDate, from: String, to: String): Pair<Instant, Instant> {
+    val start = runCatching { day.atTime(LocalTime.parse(from)).atZone(KZ_ZONE).toInstant() }
+        .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время начала окна некорректно") }
+    val end = runCatching { day.atTime(LocalTime.parse(to)).atZone(KZ_ZONE).toInstant() }
+        .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время конца окна некорректно") }
+
+    if (!end.isAfter(start)) {
+        throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи должно заканчиваться позже начала")
+    }
+    if (end.isBefore(Instant.now())) {
+        throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи уже прошло")
+    }
+    return start to end
+}

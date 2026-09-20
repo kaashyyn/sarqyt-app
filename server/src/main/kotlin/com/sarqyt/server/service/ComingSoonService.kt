@@ -14,6 +14,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.statements.UpdateBuilder
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 
@@ -69,28 +70,20 @@ class ComingSoonService(private val catalog: CatalogService) {
         val logo = request.logo?.trim()?.takeIf { it.isNotBlank() }?.take(80)
         transaction {
             val exists = ComingSoonVenues.selectAll().where { ComingSoonVenues.id eq id }.count() > 0
-            if (exists) ComingSoonVenues.update({ ComingSoonVenues.id eq id }) {
-                it[ComingSoonVenues.name] = name
-                it[ComingSoonVenues.city] = city
-                it[ComingSoonVenues.address] = address
-                it[ComingSoonVenues.lat] = request.lat
-                it[ComingSoonVenues.lng] = request.lng
-                it[ComingSoonVenues.category] = request.category.name
-                it[ComingSoonVenues.logo] = logo
-                it[ComingSoonVenues.published] = request.published
-                it[ComingSoonVenues.sortOrder] = request.sortOrder
-            } else ComingSoonVenues.insert {
-                it[ComingSoonVenues.id] = id
-                it[ComingSoonVenues.name] = name
-                it[ComingSoonVenues.city] = city
-                it[ComingSoonVenues.address] = address
-                it[ComingSoonVenues.lat] = request.lat
-                it[ComingSoonVenues.lng] = request.lng
-                it[ComingSoonVenues.category] = request.category.name
-                it[ComingSoonVenues.logo] = logo
-                it[ComingSoonVenues.published] = request.published
-                it[ComingSoonVenues.sortOrder] = request.sortOrder
+            // Одни и те же поля для новой строки и для правки существующей.
+            fun UpdateBuilder<*>.fill() {
+                this[ComingSoonVenues.name] = name
+                this[ComingSoonVenues.city] = city
+                this[ComingSoonVenues.address] = address
+                this[ComingSoonVenues.lat] = request.lat
+                this[ComingSoonVenues.lng] = request.lng
+                this[ComingSoonVenues.category] = request.category.name
+                this[ComingSoonVenues.logo] = logo
+                this[ComingSoonVenues.published] = request.published
+                this[ComingSoonVenues.sortOrder] = request.sortOrder
             }
+            if (exists) ComingSoonVenues.update({ ComingSoonVenues.id eq id }) { it.fill() }
+            else ComingSoonVenues.insert { it[ComingSoonVenues.id] = id; it.fill() }
         }
         return all().items.first { it.venue.id == id }
     }

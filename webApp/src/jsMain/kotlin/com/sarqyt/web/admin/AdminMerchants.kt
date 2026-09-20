@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.CreateMerchantRequest
 import com.sarqyt.web.i18n.count
-import com.sarqyt.web.i18n.title
 import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.web.i18n.t
 import com.sarqyt.web.partner.PS
@@ -19,7 +18,6 @@ import com.sarqyt.api.ContractStatus
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
-import com.sarqyt.model.MapLink
 import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
@@ -105,19 +103,15 @@ private fun AddMerchant(store: AdminStore) {
     var name by remember { mutableStateOf("") }
     var city by remember { mutableStateOf(City.DEFAULT.id) }
     var category by remember { mutableStateOf(Category.COFFEE) }
-    var address by remember { mutableStateOf("") }
-    /** Точка, найденная по адресу. Пока её нет — заводить нечего. */
-    var point by remember { mutableStateOf<MapLink.Point?>(null) }
+    val place = rememberPlaceCheck()
     var imageUrl by remember { mutableStateOf("") }
     var ownerPhone by remember { mutableStateOf("") }
     var ownerEmail by remember { mutableStateOf("") }
     var active by remember { mutableStateOf(true) }
-    var geocoding by remember { mutableStateOf(false) }
-    var geocodedName by remember { mutableStateOf("") }
 
     fun reset() {
-        name = ""; address = ""; imageUrl = ""; ownerPhone = ""; ownerEmail = ""
-        point = null; geocodedName = ""; active = true; category = Category.COFFEE
+        name = ""; imageUrl = ""; ownerPhone = ""; ownerEmail = ""
+        place.clear(); active = true; category = Category.COFFEE
         open = false
     }
 
@@ -143,89 +137,19 @@ private fun AddMerchant(store: AdminStore) {
             )
         }
 
-        Field(t("Название", "Атауы", "Name"), name) { name = it }
+        FormField(t("Название", "Атауы", "Name"), name) { name = it }
 
-        Label(t("Город", "Қала", "City"))
-        Div({ classes(PS.chips) }) {
-            City.ALL.forEach { c ->
-                Button({
-                    if (c.id == city) classes(PS.chip, PS.chipOn) else classes(PS.chip)
-                    onClick { city = c.id; point = null; geocodedName = "" }
-                }) { Text(c.name) }
-            }
-        }
+        FormLabel(t("Город", "Қала", "City"))
+        CityChips(city) { city = it; place.forget() }
 
-        Label(t("Категория", "Санат", "Category"))
-        Div({ classes(PS.chips) }) {
-            Category.entries.filter { it != Category.ALL }.forEach { c ->
-                Button({
-                    if (c == category) classes(PS.chip, PS.chipOn) else classes(PS.chip)
-                    onClick { category = c }
-                }) { Text(c.title()) }
-            }
-        }
+        FormLabel(t("Категория", "Санат", "Category"))
+        CategoryChips(category) { category = it }
 
-        Field(
-            t("Адрес или ссылка с карты", "Мекенжай немесе картадан сілтеме", "Address or map link"),
-            address,
-        ) { address = it; point = null; geocodedName = "" }
+        AddressCheck(store, city, place)
 
-        Button({
-            classes(PS.btn, PS.btnGhost)
-            style { property("margin-top", "8px") }
-            if (geocoding || address.isBlank()) attr("disabled", "")
-            onClick {
-                geocoding = true
-                geocodedName = ""
-                store.geocode(city, address.trim()) { result ->
-                    geocoding = false
-                    if (result.found) {
-                        point = MapLink.Point(result.lat, result.lng)
-                        geocodedName = result.displayName
-                        // Ссылка в поле адреса — способ показать место, а не
-                        // адрес для витрины: её покупателю читать нечем.
-                        if (address.trim().startsWith("http") && result.displayName.isNotBlank()) {
-                            address = result.displayName
-                        }
-                    } else {
-                        point = null
-                        geocodedName = PLACE_NOT_FOUND
-                    }
-                }
-            }
-        }) {
-            Text(
-                if (geocoding) t("Проверяем…", "Тексерудеміз…", "Checking…")
-                else t("Проверить на карте", "Картада тексеру", "Check on the map"),
-    var confirmingDelete by remember { mutableStateOf(false) }
-            )
-        }
-
-        if (geocodedName.isNotBlank()) {
-            Div({
-                style {
-                    property("margin-top", "8px")
-                    property("font-size", "13px")
-                    property("opacity", if (geocodedName == PLACE_NOT_FOUND) "0.75" else "1")
-                }
-            }) {
-                Text(
-                    if (geocodedName == PLACE_NOT_FOUND) {
-                        t(
-                            "Не нашли такого места. Уточните улицу и дом или вставьте ссылку с карты.",
-                            "Мұндай орын табылмады. Көше мен үйді нақтылаңыз немесе картадан сілтеме қойыңыз.",
-                            "No such place found. Refine the street and building, or paste a map link.",
-                        )
-                    } else {
-                        t("Нашли: ", "Табылды: ", "Found: ") + geocodedName
-                    },
-                )
-            }
-        }
-
-        Field(t("Ссылка на фото заведения", "Мекеме фотосының сілтемесі", "Venue photo link"), imageUrl) { imageUrl = it }
-        Field(t("Телефон владельца (необязательно)", "Иесінің телефоны (міндетті емес)", "Owner phone (optional)"), ownerPhone) { ownerPhone = it }
-        Field(t("Почта владельца (необязательно)", "Иесінің поштасы (міндетті емес)", "Owner email (optional)"), ownerEmail) { ownerEmail = it }
+        FormField(t("Ссылка на фото заведения", "Мекеме фотосының сілтемесі", "Venue photo link"), imageUrl) { imageUrl = it }
+        FormField(t("Телефон владельца (необязательно)", "Иесінің телефоны (міндетті емес)", "Owner phone (optional)"), ownerPhone) { ownerPhone = it }
+        FormField(t("Почта владельца (необязательно)", "Иесінің поштасы (міндетті емес)", "Owner email (optional)"), ownerEmail) { ownerEmail = it }
 
         Button({
             if (active) classes(PS.chip, PS.chipOn) else classes(PS.chip)
@@ -239,17 +163,17 @@ private fun AddMerchant(store: AdminStore) {
         }
 
         Div({ style { property("display", "flex"); property("gap", "8px"); property("margin-top", "12px") } }) {
-            val ready = name.isNotBlank() && address.isNotBlank() && point != null
+            val ready = name.isNotBlank() && place.address.isNotBlank() && place.point != null
             Button({
                 if (ready) classes(PS.btn, PS.btnPrimary) else classes(PS.btn, PS.btnGhost)
                 if (!ready) attr("disabled", "")
                 onClick {
-                    point?.let {
+                    place.point?.let {
                         store.createMerchant(
                             CreateMerchantRequest(
                                 name = name.trim(),
                                 city = city,
-                                address = address.trim(),
+                                address = place.address.trim(),
                                 category = category,
                                 lat = it.lat,
                                 lng = it.lng,
@@ -270,35 +194,10 @@ private fun AddMerchant(store: AdminStore) {
     }
 }
 
-/** Геокодер не нашёл место: пустая строка значила бы «ещё не искали». */
-private const val PLACE_NOT_FOUND = "\u0000not-found"
-
-@Composable
-private fun Label(text: String) {
-    Div({
-        style {
-            property("margin-top", "12px")
-            property("font-size", "13px")
-            property("opacity", "0.7")
-        }
-    }) { Text(text) }
-}
-
-@Composable
-private fun Field(placeholder: String, value: String, onChange: (String) -> Unit) {
-    Input(InputType.Text) {
-        classes(AS.search)
-        style { property("width", "100%"); property("margin-top", "8px") }
-        attr("placeholder", placeholder)
-        attr("aria-label", placeholder)
-        value(value)
-        onInput { onChange(it.value) }
-    }
-}
-
 @Composable
 private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
     var confirmingCode by remember { mutableStateOf(false) }
+    var confirmingDelete by remember { mutableStateOf(false) }
 
     Div({ classes(PS.card, PS.cardTight) }) {
         Div({ style { property("display", "flex"); property("gap", "10px"); property("align-items", "center") } }) {
@@ -317,38 +216,6 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
         Div({ style { property("margin-top", "12px") } }) {
             val offers = count(
                 merchant.listingsActive,
-
-            // Удалять можно только то, что не успело поработать: за заказом
-            // стоят платежи и выплаты, и карточка нужна как основание под ними.
-            // Такие заведения выключают — кнопки удаления у них нет вовсе.
-            if (merchant.ordersTotal == 0) {
-                if (confirmingDelete) {
-                    Button({
-                        classes(PS.btn, PS.btnDanger)
-                        onClick {
-                            confirmingDelete = false
-                            store.deleteMerchant(merchant)
-                        }
-                    }) {
-                        Text(
-                            t(
-                                "Да, удалить «${merchant.name}» навсегда",
-                                "Иә, «${merchant.name}» мүлдем жойылсын",
-                                "Yes, delete “${merchant.name}” for good",
-                            ),
-                        )
-                    }
-                    Button({
-                        classes(PS.btn, PS.btnGhost)
-                        onClick { confirmingDelete = false }
-                    }) { Text(t("Нет", "Жоқ", "No")) }
-                } else {
-                    Button({
-                        classes(PS.btn, PS.btnGhost)
-                        onClick { confirmingDelete = true }
-                    }) { Text(t("Удалить", "Жою", "Delete")) }
-                }
-            }
                 "предл.", "предл.", "предл.",
                 "ұсыныс",
                 "offer", "offers",
@@ -449,6 +316,38 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
                     classes(PS.btn, PS.btnGhost)
                     onClick { store.prepareContract(merchant) }
                 }) { Text(t("Подготовить договор", "Шартты дайындау", "Prepare contract")) }
+            }
+
+            // Удалять можно только то, что не успело поработать: за заказом
+            // стоят платежи и выплаты, и карточка нужна как основание под ними.
+            // Такие заведения выключают — кнопки удаления у них нет вовсе.
+            if (merchant.ordersTotal == 0) {
+                if (confirmingDelete) {
+                    Button({
+                        classes(PS.btn, PS.btnDanger)
+                        onClick {
+                            confirmingDelete = false
+                            store.deleteMerchant(merchant)
+                        }
+                    }) {
+                        Text(
+                            t(
+                                "Да, удалить «${merchant.name}» навсегда",
+                                "Иә, «${merchant.name}» мүлдем жойылсын",
+                                "Yes, delete “${merchant.name}” for good",
+                            ),
+                        )
+                    }
+                    Button({
+                        classes(PS.btn, PS.btnGhost)
+                        onClick { confirmingDelete = false }
+                    }) { Text(t("Нет", "Жоқ", "No")) }
+                } else {
+                    Button({
+                        classes(PS.btn, PS.btnGhost)
+                        onClick { confirmingDelete = true }
+                    }) { Text(t("Удалить", "Жою", "Delete")) }
+                }
             }
         }
     }

@@ -45,13 +45,9 @@ fun FloatField(
                 value(value)
                 onInput { onInput(it.value) }
             }
-            Label(attrs = {
-                if (value.isNotEmpty()) classes(FS.floatLabel, FS.floatLabelUp) else classes(FS.floatLabel)
-            }) { Text(label) }
+            FloatLabel(label, raised = value.isNotEmpty())
         }
-        if (hint.isNotBlank()) {
-            Div({ if (invalid) classes(FS.hint, FS.hintBad) else classes(FS.hint) }) { Text(hint) }
-        }
+        FieldHint(hint, invalid)
     }
 }
 
@@ -78,13 +74,9 @@ fun EmailField(value: String, invalid: Boolean = false, hint: String = "", onInp
                 value(value)
                 onInput { onInput(it.value.filterNot(Char::isWhitespace).take(200)) }
             }
-            Label(attrs = {
-                if (value.isNotEmpty()) classes(FS.floatLabel, FS.floatLabelUp) else classes(FS.floatLabel)
-            }) { Text(label) }
+            FloatLabel(label, raised = value.isNotEmpty())
         }
-        if (hint.isNotBlank()) {
-            Div({ if (invalid) classes(FS.hint, FS.hintBad) else classes(FS.hint) }) { Text(hint) }
-        }
+        FieldHint(hint, invalid)
     }
 }
 
@@ -108,9 +100,7 @@ fun FloatArea(label: String, value: String, maxLength: Int = 400, onInput: (Stri
             attr("aria-label", label)
             onInput { onInput(it.value) }
         }
-        Label(attrs = {
-            if (value.isNotEmpty()) classes(FS.floatLabel, FS.floatLabelUp) else classes(FS.floatLabel)
-        }) { Text(label) }
+        FloatLabel(label, raised = value.isNotEmpty())
     }
 }
 
@@ -138,9 +128,7 @@ fun PhoneField(digits: String, invalid: Boolean = false, onInput: (String) -> Un
                 value(formatPhone(digits))
                 onInput { onInput(it.value.filter(Char::isDigit).take(10)) }
             }
-            Label(attrs = {
-                if (digits.isNotEmpty()) classes(FS.floatLabel, FS.floatLabelUp) else classes(FS.floatLabel)
-            }) { Text(t("Номер телефона", "Телефон нөмірі", "Phone number")) }
+            FloatLabel(t("Номер телефона", "Телефон нөмірі", "Phone number"), raised = digits.isNotEmpty())
         }
     }
 }
@@ -158,6 +146,19 @@ fun CodeField(code: String, onInput: (String) -> Unit, onSubmit: () -> Unit) {
         onInput { onInput(it.value.filter(Char::isDigit).take(6)) }
         onKeyDown { if (it.key == "Enter" && code.length == 6) onSubmit() }
     }
+}
+
+/** Подпись поля: пока поле пустое, стоит на месте текста, с вводом уезжает наверх. */
+@Composable
+private fun FloatLabel(text: String, raised: Boolean) {
+    Label(attrs = { if (raised) classes(FS.floatLabel, FS.floatLabelUp) else classes(FS.floatLabel) }) { Text(text) }
+}
+
+/** Пояснение под полем; при ошибке красится в цвет ошибки. */
+@Composable
+private fun FieldHint(text: String, invalid: Boolean) {
+    if (text.isBlank()) return
+    Div({ if (invalid) classes(FS.hint, FS.hintBad) else classes(FS.hint) }) { Text(text) }
 }
 
 /** 7001234567 → «700 123 45 67». */

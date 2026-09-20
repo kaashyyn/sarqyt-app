@@ -660,12 +660,12 @@ class WebApi(
         checked(client.patch(url(admin.merchantActive(id))) { jsonBody(MerchantActiveRequest(active)) })
     }
 
-    suspend fun adminSetOwnerEmail(id: String, email: String) {
-        checked(client.patch(url(admin.merchantOwnerEmail(id))) { jsonBody(MerchantOwnerEmailRequest(email)) })
-    }
-
     suspend fun adminDeleteMerchant(id: String) {
         checked(client.delete(url(admin.merchant(id))) { auth() })
+    }
+
+    suspend fun adminSetOwnerEmail(id: String, email: String) {
+        checked(client.patch(url(admin.merchantOwnerEmail(id))) { jsonBody(MerchantOwnerEmailRequest(email)) })
     }
 
     suspend fun adminSetOwnerPhone(id: String, phone: String) {

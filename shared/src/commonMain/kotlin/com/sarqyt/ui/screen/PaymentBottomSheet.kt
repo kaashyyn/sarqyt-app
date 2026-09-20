@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -21,7 +20,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sarqyt.ui.icons.SqIcons
-import com.sarqyt.ui.i18n.pickupLabel
 import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.theme.*
 import com.sarqyt.model.Listing
@@ -225,11 +223,7 @@ fun PaymentBottomSheet(
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text(t("Отмена", "Болдырмау", "Cancel"), color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
-            TextButton(onClick = { openUrl(PAYMENT_SUPPORT_EMAIL_URL) }, modifier = Modifier.fillMaxWidth()) {
-                Icon(SqIcons.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(t("Связаться с поддержкой", "Қолдау қызметіне жазу", "Contact support"), fontWeight = FontWeight.Bold)
-            }
+            SupportButton()
             }
         }
     }
@@ -322,6 +316,12 @@ private fun AwaitingInvoice(
     TextButton(onClick = onCancelPayment, enabled = !cancelling, modifier = Modifier.fillMaxWidth()) {
         Text(t("Отменить оплату", "Төлемнен бас тарту", "Cancel payment"), color = subtle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
+    SupportButton()
+}
+
+/** Письмо в поддержку — выход из оплаты, которая пошла не так. */
+@Composable
+private fun SupportButton() {
     TextButton(onClick = { openUrl(PAYMENT_SUPPORT_EMAIL_URL) }, modifier = Modifier.fillMaxWidth()) {
         Icon(SqIcons.MailOutline, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))

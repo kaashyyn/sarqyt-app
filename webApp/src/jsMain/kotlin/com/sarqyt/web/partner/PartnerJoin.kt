@@ -11,11 +11,14 @@ import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.api.PartnerApplicationRequest
 import com.sarqyt.model.Category
 import com.sarqyt.model.City
+import com.sarqyt.web.Faq
+import com.sarqyt.web.Feature
 import com.sarqyt.web.Ic
 import com.sarqyt.web.Icon
 import com.sarqyt.web.grouped
 import com.sarqyt.web.i18n.cityTitle
 import com.sarqyt.web.i18n.apiErrorText
+import com.sarqyt.web.Step
 import com.sarqyt.web.legalPage
 import com.sarqyt.web.i18n.Lang
 import org.jetbrains.compose.web.dom.A
@@ -40,7 +43,6 @@ import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
 import org.jetbrains.compose.web.dom.H2
-import org.jetbrains.compose.web.dom.H3
 import org.jetbrains.compose.web.dom.Input
 import org.jetbrains.compose.web.dom.P
 import org.jetbrains.compose.web.dom.Section
@@ -612,15 +614,6 @@ private fun WhySection() {
     }
 }
 
-@Composable
-private fun Feature(icon: String, title: String, text: String) {
-    Div({ classes(PSS.featureCard) }) {
-        Div({ classes(PSS.featureIcon) }) { Icon(icon) }
-        H3({ classes(PSS.featureTitle) }) { Text(title) }
-        P({ classes(PSS.featureText) }) { Text(text) }
-    }
-}
-
 // ── Как устроено ─────────────────────────────────────────────
 
 @Composable
@@ -686,15 +679,6 @@ private fun HowSection() {
                 ),
             )
         }
-    }
-}
-
-@Composable
-private fun Step(n: Int, title: String, text: String) {
-    Div({ classes(PSS.featureCard) }) {
-        Span({ classes(PSS.stepNum) }) { Text(n.toString()) }
-        H3({ classes(PSS.featureTitle) }) { Text(title) }
-        P({ classes(PSS.featureText) }) { Text(text) }
     }
 }
 
@@ -908,32 +892,12 @@ private fun faq(): List<Pair<String, String>> = listOf(
 
 @Composable
 private fun FaqSection() {
-    var open by remember { mutableStateOf(0) }
-
     Section({ classes(PSS.section) }) {
         Div({ classes(PSS.sectionHead) }) {
             H2({ classes(PSS.h2) }) { Text(t("Частые вопросы", "Жиі қойылатын сұрақтар", "Frequently asked")) }
         }
 
-        Div({ classes(PSS.faq) }) {
-            faq().forEachIndexed { i, (question, answer) ->
-                Div({ classes(PSS.faqItem) }) {
-                    Button({
-                        classes(PSS.faqBtn)
-                        attr("aria-expanded", (i == open).toString())
-                        onClick { open = if (open == i) -1 else i }
-                    }) {
-                        Text(question)
-                        Span({ if (i == open) classes(PSS.faqSign, PSS.faqSignOn) else classes(PSS.faqSign) }) {
-                            Icon(Ic.chevronDown(18))
-                        }
-                    }
-                    if (i == open) {
-                        Div({ classes(PSS.faqBody) }) { Text(answer) }
-                    }
-                }
-            }
-        }
+        Faq(faq())
 
         Div({
             style {

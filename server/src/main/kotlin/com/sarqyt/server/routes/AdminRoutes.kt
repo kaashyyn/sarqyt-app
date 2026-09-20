@@ -370,12 +370,6 @@ fun Route.adminRoutes(
             call.respond(admin.createMerchant(call.receive<CreateMerchantRequest>()))
         }
 
-        patch("${paths.merchants}/{id}/active") {
-            val id = call.parameters["id"].orEmpty()
-            val body = call.receive<MerchantActiveRequest>()
-            admin.setMerchantActive(id, body.active)
-            call.respond(OkResponse())
-        }
         // Только для заведений без заказов: см. AdminService.deleteMerchant.
         delete("${paths.merchants}/{id}") {
             val id = call.parameters["id"].orEmpty()
@@ -383,6 +377,12 @@ fun Route.adminRoutes(
             call.respond(OkResponse())
         }
 
+        patch("${paths.merchants}/{id}/active") {
+            val id = call.parameters["id"].orEmpty()
+            val body = call.receive<MerchantActiveRequest>()
+            admin.setMerchantActive(id, body.active)
+            call.respond(OkResponse())
+        }
 
         patch("${paths.merchants}/{id}/owner-phone") {
             val id = call.parameters["id"].orEmpty()

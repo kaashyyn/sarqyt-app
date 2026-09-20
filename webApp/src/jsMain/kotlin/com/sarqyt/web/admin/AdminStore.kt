@@ -563,6 +563,17 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         loadMerchants()
     }
 
+    fun deleteMerchant(merchant: AdminMerchantDto) = act(
+        t(
+            "Заведение «${merchant.name}» удалено",
+            "«${merchant.name}» мекемесі жойылды",
+            "Venue “${merchant.name}” deleted",
+        ),
+    ) {
+        api.adminDeleteMerchant(merchant.id)
+        loadMerchants()
+    }
+
     /**
      * Новый код кабинета показывается тостом и больше нигде: на сервере
      * лежит только его HMAC. Не записал — перевыпусти ещё раз.
@@ -580,17 +591,6 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 .onFailure { codeToast = false; toast = it.userMessage() }
         }
-    fun deleteMerchant(merchant: AdminMerchantDto) = act(
-        t(
-            "Заведение «${merchant.name}» удалено",
-            "«${merchant.name}» мекемесі жойылды",
-            "Venue “${merchant.name}” deleted",
-        ),
-    ) {
-        api.adminDeleteMerchant(merchant.id)
-        loadMerchants()
-    }
-
     }
 
     // ── Ссылки блогеров ──────────────────────────────────────

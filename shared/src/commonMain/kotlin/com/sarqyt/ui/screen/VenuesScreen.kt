@@ -94,7 +94,7 @@ fun VenuesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(VenueSort.entries, key = { it.name }) { option ->
-                        SortChip(
+                        FilterPill(
                             label = when (option) {
                                 VenueSort.NEARBY -> t("Рядом", "Жақын", "Nearby")
                                 VenueSort.WITH_BOXES -> t("Есть боксы", "Бокс бар", "With boxes")
@@ -102,6 +102,8 @@ fun VenuesScreen(
                                 VenueSort.FAVOURITES -> t("Избранное", "Таңдаулы", "Favourites")
                             },
                             selected = sort == option,
+                            fontSize = 13.sp,
+                            verticalPadding = 8.dp,
                             onClick = { sort = option },
                         )
                     }
@@ -171,22 +173,6 @@ internal fun BoxesVenuesSwitch(venuesSelected: Boolean, onSelect: (Boolean) -> U
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val isDark = LocalDarkTheme.current
-    val accent = sarqytAccent()
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) (if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight) else Color.Transparent)
-            .border(1.dp, if (selected) accent else (if (isDark) DarkBorder else Color(0xFFE2E8F0)), RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        Text(label, color = if (selected) accent else (if (isDark) DarkText else SlateText), fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
     }
 }
 

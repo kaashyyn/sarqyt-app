@@ -11,7 +11,6 @@ import com.sarqyt.model.Category
 import com.sarqyt.model.City
 import com.sarqyt.model.ComingSoonVenue
 import com.sarqyt.web.i18n.t
-import com.sarqyt.web.i18n.title
 import com.sarqyt.web.partner.PS
 import org.jetbrains.compose.web.attributes.InputType
 import org.jetbrains.compose.web.dom.Button
@@ -37,19 +36,16 @@ fun AdminComingSoonScreen(store: AdminStore) {
     var name by remember { mutableStateOf("") }
     var city by remember { mutableStateOf(City.DEFAULT.id) }
     var category by remember { mutableStateOf(Category.COFFEE) }
-    var address by remember { mutableStateOf("") }
     var logo by remember { mutableStateOf("") }
     var published by remember { mutableStateOf(true) }
-    var point by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var geocoding by remember { mutableStateOf(false) }
-    var geocodedName by remember { mutableStateOf("") }
+    val place = rememberPlaceCheck()
 
     val validId = id.matches(Regex("[a-zA-Z0-9_-]{1,80}"))
-    val ready = validId && name.isNotBlank() && point != null && !store.comingSoonSaving
+    val ready = validId && name.isNotBlank() && place.point != null && !store.comingSoonSaving
 
     fun reset() {
-        id = ""; name = ""; address = ""; logo = ""; published = true
-        point = null; geocodedName = ""
+        id = ""; name = ""; logo = ""; published = true
+        place.clear()
     }
 
     Section {
@@ -67,87 +63,18 @@ fun AdminComingSoonScreen(store: AdminStore) {
         Div({ classes(PS.card, PS.cardTight); style { property("margin-bottom", "14px") } }) {
             Div({ classes(PS.rowTitle) }) { Text(t("Новая строка", "Жаңа жол", "New entry")) }
 
-            SoonField(t("Код строки: латиница, цифры, дефис", "Жол коды: латын, сандар, дефис", "Entry code: Latin letters, digits, hyphen"), id) { id = it }
-            SoonField(t("Название", "Атауы", "Name"), name) { name = it }
+            FormField(t("Код строки: латиница, цифры, дефис", "Жол коды: латын, сандар, дефис", "Entry code: Latin letters, digits, hyphen"), id) { id = it }
+            FormField(t("Название", "Атауы", "Name"), name) { name = it }
 
-            SoonLabel(t("Город", "Қала", "City"))
-            Div({ classes(PS.chips) }) {
-                City.ALL.forEach { c ->
-                    Button({
-                        if (c.id == city) classes(PS.chip, PS.chipOn) else classes(PS.chip)
-                        onClick { city = c.id; point = null; geocodedName = "" }
-                    }) { Text(c.name) }
-                }
-            }
+            FormLabel(t("Город", "Қала", "City"))
+            CityChips(city) { city = it; place.forget() }
 
-            SoonLabel(t("Категория", "Санат", "Category"))
-            Div({ classes(PS.chips) }) {
-                Category.entries.filter { it != Category.ALL }.forEach { c ->
-                    Button({
-                        if (c == category) classes(PS.chip, PS.chipOn) else classes(PS.chip)
-                        onClick { category = c }
-                    }) { Text(c.title()) }
-                }
-            }
+            FormLabel(t("Категория", "Санат", "Category"))
+            CategoryChips(category) { category = it }
 
-            SoonField(
-                t("Адрес или ссылка с карты", "Мекенжай немесе картадан сілтеме", "Address or map link"),
-                address,
-            ) { address = it; point = null; geocodedName = "" }
+            AddressCheck(store, city, place)
 
-            // Координаты руками не набирают: по ним обещание снимается,
-            // когда заведение приезжает в каталог, и промах в квартал
-            // оставил бы вывеску висеть рядом с живой карточкой.
-            Button({
-                classes(PS.btn, PS.btnGhost)
-                style { property("margin-top", "8px") }
-                if (geocoding || address.isBlank()) attr("disabled", "")
-                onClick {
-                    geocoding = true
-                    geocodedName = ""
-                    store.geocode(city, address.trim()) { result ->
-                        geocoding = false
-                        if (result.found) {
-                            point = result.lat to result.lng
-                            geocodedName = result.displayName
-                            if (address.trim().startsWith("http") && result.displayName.isNotBlank()) {
-                                address = result.displayName
-                            }
-                        } else {
-                            point = null
-                            geocodedName = NOT_FOUND
-                        }
-                    }
-                }
-            }) {
-                Text(
-                    if (geocoding) t("Проверяем…", "Тексерудеміз…", "Checking…")
-                    else t("Проверить на карте", "Картада тексеру", "Check on the map"),
-                )
-            }
-
-            if (geocodedName.isNotBlank()) {
-                Div({
-                    style {
-                        property("margin-top", "8px"); property("font-size", "13px")
-                        property("opacity", if (geocodedName == NOT_FOUND) "0.75" else "1")
-                    }
-                }) {
-                    Text(
-                        if (geocodedName == NOT_FOUND) {
-                            t(
-                                "Не нашли такого места. Уточните улицу и дом или вставьте ссылку с карты.",
-                                "Мұндай орын табылмады. Көше мен үйді нақтылаңыз немесе картадан сілтеме қойыңыз.",
-                                "No such place found. Refine the street and building, or paste a map link.",
-                            )
-                        } else {
-                            t("Нашли: ", "Табылды: ", "Found: ") + geocodedName
-                        },
-                    )
-                }
-            }
-
-            SoonField(
+            FormField(
                 t("Логотип · необязательно (ключ в приложении)", "Логотип · міндетті емес", "Logo key · optional"),
                 logo,
             ) { logo = it }
@@ -181,11 +108,11 @@ fun AdminComingSoonScreen(store: AdminStore) {
                     classes(PS.btn, PS.btnPrimary)
                     if (!ready) attr("disabled", "")
                     onClick {
-                        val p = point ?: return@onClick
+                        val p = place.point ?: return@onClick
                         store.saveComingSoon(
                             ComingSoonUpsertRequest(
                                 id = id.trim(), name = name.trim(), city = city,
-                                address = address.trim(), lat = p.first, lng = p.second,
+                                address = place.address.trim(), lat = p.lat, lng = p.lng,
                                 category = category, logo = logo.trim().ifBlank { null },
                                 published = published,
                             ),
@@ -197,7 +124,7 @@ fun AdminComingSoonScreen(store: AdminStore) {
                         else t("Добавить", "Қосу", "Add"),
                     )
                 }
-                if (point == null) {
+                if (place.point == null) {
                     Span({ style { property("margin-left", "10px"); property("font-size", "13px"); property("opacity", "0.7") } }) {
                         Text(t("Сначала проверьте адрес на карте", "Алдымен мекенжайды картадан тексеріңіз", "Check the address on the map first"))
                     }
@@ -271,26 +198,3 @@ private fun SoonRow(store: AdminStore, item: AdminComingSoonItem) {
         }
     }
 }
-
-@Composable
-private fun SoonLabel(text: String) {
-    Div({
-        style {
-            property("margin-top", "12px"); property("font-size", "13px"); property("opacity", "0.7")
-        }
-    }) { Text(text) }
-}
-
-@Composable
-private fun SoonField(placeholder: String, value: String, onChange: (String) -> Unit) {
-    Input(InputType.Text) {
-        classes(AS.search)
-        style { property("width", "100%"); property("margin-top", "8px") }
-        attr("placeholder", placeholder)
-        attr("aria-label", placeholder)
-        value(value)
-        onInput { onChange(it.value) }
-    }
-}
-
-private const val NOT_FOUND = " not-found"
