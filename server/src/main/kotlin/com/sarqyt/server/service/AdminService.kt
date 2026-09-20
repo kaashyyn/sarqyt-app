@@ -50,6 +50,8 @@ import com.sarqyt.server.db.PartnerApplications
 import com.sarqyt.server.db.Payments
 import com.sarqyt.server.db.Payouts
 import com.sarqyt.server.db.Users
+import com.sarqyt.server.db.PushDeliveries
+import com.sarqyt.server.db.SignSessions
 import com.sarqyt.server.monitor.Monitoring
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.randomToken
@@ -64,6 +66,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.like
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.lowerCase
 import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
@@ -492,6 +495,52 @@ class AdminService(
                 .any()
             if (busy) {
                 throw ApiException(400, ErrorCode.VALIDATION, "Этот номер уже привязан к другому заведению")
+    /**
+     * Удаление заведения, которое так и не заработало.
+     *
+     * Их набирается много: завели с чужих слов, продублировали адрес,
+     * создали для проверки Apple. Выключение такие карточки не убирает —
+     * они остаются в списке и мешают видеть живые заведения.
+     *
+     * Заведение с заказами не удаляем никогда. За заказом стоят платежи,
+     * отзывы и выплаты, и снести его значит потерять основание под уже
+     * переведёнными деньгами — для таких есть «Выключить».
+     */
+    fun deleteMerchant(merchantId: String) = transaction {
+        val exists = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).any()
+        if (!exists) throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+
+        val listingIds = Listings.selectAll()
+            .where { Listings.merchantId eq merchantId }
+            .map { it[Listings.id].value }
+
+        val orders = if (listingIds.isEmpty()) 0
+        else Orders.selectAll().where { Orders.listingId inList listingIds }.count()
+        if (orders > 0) {
+            throw ApiException(
+                409,
+                ErrorCode.VALIDATION,
+                "У заведения $orders заказ(ов) — такое можно только выключить",
+            )
+        }
+
+        // Порядок важен: сначала то, что ссылается, потом то, на что ссылаются.
+        if (listingIds.isNotEmpty()) {
+            PushDeliveries.deleteWhere { listingId inList listingIds }
+            Listings.deleteWhere { Listings.id inList listingIds }
+        }
+        val contractIds = Contracts.selectAll()
+            .where { Contracts.merchantId eq merchantId }
+            .map { it[Contracts.id] }
+        if (contractIds.isNotEmpty()) {
+            SignSessions.deleteWhere { contractId inList contractIds }
+            Contracts.deleteWhere { Contracts.id inList contractIds }
+        }
+        Payouts.deleteWhere { Payouts.merchantId eq merchantId }
+        Merchants.deleteWhere { Merchants.id eq merchantId }
+        Unit
+    }
+
             }
         }
 

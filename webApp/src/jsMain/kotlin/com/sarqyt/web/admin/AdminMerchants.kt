@@ -197,6 +197,7 @@ private fun AddMerchant(store: AdminStore) {
             Text(
                 if (geocoding) t("Проверяем…", "Тексерудеміз…", "Checking…")
                 else t("Проверить на карте", "Картада тексеру", "Check on the map"),
+    var confirmingDelete by remember { mutableStateOf(false) }
             )
         }
 
@@ -316,6 +317,38 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
         Div({ style { property("margin-top", "12px") } }) {
             val offers = count(
                 merchant.listingsActive,
+
+            // Удалять можно только то, что не успело поработать: за заказом
+            // стоят платежи и выплаты, и карточка нужна как основание под ними.
+            // Такие заведения выключают — кнопки удаления у них нет вовсе.
+            if (merchant.ordersTotal == 0) {
+                if (confirmingDelete) {
+                    Button({
+                        classes(PS.btn, PS.btnDanger)
+                        onClick {
+                            confirmingDelete = false
+                            store.deleteMerchant(merchant)
+                        }
+                    }) {
+                        Text(
+                            t(
+                                "Да, удалить «${merchant.name}» навсегда",
+                                "Иә, «${merchant.name}» мүлдем жойылсын",
+                                "Yes, delete “${merchant.name}” for good",
+                            ),
+                        )
+                    }
+                    Button({
+                        classes(PS.btn, PS.btnGhost)
+                        onClick { confirmingDelete = false }
+                    }) { Text(t("Нет", "Жоқ", "No")) }
+                } else {
+                    Button({
+                        classes(PS.btn, PS.btnGhost)
+                        onClick { confirmingDelete = true }
+                    }) { Text(t("Удалить", "Жою", "Delete")) }
+                }
+            }
                 "предл.", "предл.", "предл.",
                 "ұсыныс",
                 "offer", "offers",

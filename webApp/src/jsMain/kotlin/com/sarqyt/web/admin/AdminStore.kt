@@ -580,6 +580,17 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 .onFailure { codeToast = false; toast = it.userMessage() }
         }
+    fun deleteMerchant(merchant: AdminMerchantDto) = act(
+        t(
+            "Заведение «${merchant.name}» удалено",
+            "«${merchant.name}» мекемесі жойылды",
+            "Venue “${merchant.name}” deleted",
+        ),
+    ) {
+        api.adminDeleteMerchant(merchant.id)
+        loadMerchants()
+    }
+
     }
 
     // ── Ссылки блогеров ──────────────────────────────────────

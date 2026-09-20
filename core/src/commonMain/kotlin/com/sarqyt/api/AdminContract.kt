@@ -151,6 +151,12 @@ class AdminPaths(slug: String) {
     fun merchantActive(id: String) = "$merchants/$id/active"
     fun merchantCode(id: String) = "$merchants/$id/code"
     fun merchantOwnerPhone(id: String) = "$merchants/$id/owner-phone"
+    /**
+     * Удаление заведения целиком. Только для тех, у кого не было ни
+     * одного заказа: там, где деньги уже ходили, заведение выключают,
+     * а не стирают, — иначе из базы пропадут основания под выплатами.
+     */
+    fun merchant(id: String) = "$merchants/$id"
     fun merchantOwnerEmail(id: String) = "$merchants/$id/owner-email"
     fun merchantPayoutAccount(id: String) = "$merchants/$id/payout-account"
 
