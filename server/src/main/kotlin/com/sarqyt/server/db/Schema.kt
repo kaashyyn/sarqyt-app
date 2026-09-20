@@ -867,6 +867,33 @@ object TelegramAlerts : LongIdTable("telegram_alerts") {
     init { uniqueIndex(event, chatId) }
 }
 
+/**
+ * Замеры соцсетей: по строке на сеть и дату.
+ *
+ * Цифры вводятся руками в панели. Хранится именно история, а не одно
+ * последнее число: подписчики интересны не сами по себе, а тем, как
+ * быстро их становится больше, и без вчерашнего значения сегодняшнее
+ * ничего не значит.
+ *
+ * Дата — строкой YYYY-MM-DD, а не типом даты: она приходит с клиента,
+ * сравнивается и сортируется как текст одинаково в H2 и в Postgres,
+ * и часовых поясов у дня замера нет.
+ */
+object SocialSnapshots : Table("social_snapshots") {
+    val network = varchar("network", 16)
+    val takenOn = varchar("taken_on", 10)
+    val followers = integer("followers").default(0)
+    /** Охват за период между замерами: сколько человек нас увидели. */
+    val reach = integer("reach").default(0)
+    val views = integer("views").default(0)
+    val posts = integer("posts").default(0)
+    /** Заметка для себя: что выложили, что выстрелило. */
+    val note = varchar("note", 300).default("")
+
+    // Один замер на сеть в день: ввели второй раз — переписали первый.
+    override val primaryKey = PrimaryKey(network, takenOn)
+}
+
 /** Владельца записываем при загрузке: публичная ссылка не доказывает владение фото. */
 object ReviewUploads : Table("review_uploads") {
     val fileName = varchar("file_name", 80)
@@ -879,6 +906,6 @@ val ALL_TABLES = arrayOf(
     TelegramAlerts,
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
     PushTokens, PushDeliveries, BannedIps, PartnerApplications, ServerState, Sessions,
-    ReferralCodes, ReferralClicks, ComingSoonVenues,
+    ReferralCodes, ReferralClicks, ComingSoonVenues, SocialSnapshots,
     SupportTickets, SupportMessages,
 )

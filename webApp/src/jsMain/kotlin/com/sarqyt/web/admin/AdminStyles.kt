@@ -250,6 +250,36 @@ object AS : StyleSheet() {
         property("margin-top", "6px")
     }
 
+    // ── Воронка ──────────────────────────────────────────────
+    //
+    // Полоса вместо диаграммы: ступеней всего три, и на телефоне
+    // сравнить две длины проще, чем прочитать подписи на трапеции.
+
+    val funnelStep by style {
+        property("margin-top", "12px")
+    }
+
+    val funnelHead by style {
+        property("display", "flex")
+        property("justify-content", "space-between")
+        property("gap", "10px")
+        property("font-size", "13px")
+        property("margin-bottom", "6px")
+    }
+
+    val funnelBar by style {
+        property("height", "10px")
+        property("border-radius", "999px")
+        property("background", Tok.line)
+        property("overflow", "hidden")
+    }
+
+    val funnelFill by style {
+        property("height", "100%")
+        property("border-radius", "999px")
+        property("background", Tok.accent)
+    }
+
     // ── Плотные строки ───────────────────────────────────────
 
     val rows by style {

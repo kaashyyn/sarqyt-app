@@ -38,6 +38,10 @@ private fun footerColumns(): List<FooterColumn> = listOf(
             link(t("Карьера", "Мансап", "Careers"), Page.CAREERS),
             link(t("Блог", "Блог", "Blog"), Page.BLOG),
             FooterLink("Instagram · @sarqytapp.kz", "https://www.instagram.com/sarqytapp.kz/"),
+            FooterLink("TikTok · @sarqytapp", "https://www.tiktok.com/@sarqytapp"),
+            // Телеграм — канал, а не поддержка: писать нам по-прежнему
+            // из приложения, иначе переписка теряется в личке.
+            FooterLink("Telegram · @sarqytapp", "https://t.me/sarqytapp"),
             FooterLink("LinkedIn", "https://www.linkedin.com/in/sarqyt-app-ba298b42b/"),
         ),
     ),

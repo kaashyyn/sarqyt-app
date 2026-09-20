@@ -31,6 +31,7 @@ import com.sarqyt.server.service.AdminService
 import com.sarqyt.server.service.AuthService
 import com.sarqyt.server.service.CatalogService
 import com.sarqyt.server.service.ComingSoonService
+import com.sarqyt.server.service.TractionService
 import com.sarqyt.server.service.ContractDocument
 import com.sarqyt.server.service.ContractService
 import com.sarqyt.server.service.EmailGateway
@@ -190,6 +191,8 @@ fun Application.module(config: Config) {
     val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
     val comingSoonService = ComingSoonService(catalogService)
+    // Трекшн: рост продукта и цифры соцсетей. Состояния нет — всё в базе.
+    val tractionService = TractionService()
     // Поддержка: переписка покупателя с нами. Состояния у сервиса нет —
     // всё живёт в базе, и второй его экземпляр ничего бы не сломал.
     val supportService = SupportService(config)
@@ -483,7 +486,7 @@ fun Application.module(config: Config) {
         adminRoutes(
             adminService, authService, monitor, config, orderService, geocoder,
             contractService, reviewService, referralService,
-            comingSoonService, supportService,
+            comingSoonService, supportService, tractionService,
         )
     }
 }

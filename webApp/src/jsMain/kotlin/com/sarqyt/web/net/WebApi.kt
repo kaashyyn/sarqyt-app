@@ -12,6 +12,10 @@ import com.sarqyt.api.ReviewVisibilityRequest
 import com.sarqyt.api.AdminMerchantsResponse
 import com.sarqyt.api.AdminOrdersResponse
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.SocialNetwork
+import com.sarqyt.api.SocialSnapshotRequest
+import com.sarqyt.api.SocialTraction
+import com.sarqyt.api.TractionResponse
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.Api
 import com.sarqyt.api.ApiError
@@ -513,12 +517,22 @@ class WebApi(
     suspend fun adminOverview(): AdminOverview =
         checked(client.get(url(admin.overview)) { auth() }).body()
 
+    suspend fun adminTraction(): TractionResponse =
+        checked(client.get(url(admin.traction)) { auth() }).body()
+
+    suspend fun adminSaveSocial(request: SocialSnapshotRequest): SocialTraction =
+        checked(client.post(url(admin.social)) { jsonBody(request) }).body()
+
+    suspend fun adminDeleteSocial(network: SocialNetwork, date: String) {
+        checked(client.delete(url(admin.socialSnapshot(network.name, date))) { auth() })
+    }
+
 
     suspend fun adminComingSoon(): AdminComingSoonResponse =
         checked(client.get(url(admin.comingSoon)) { auth() }).body()
 
     suspend fun adminSaveComingSoon(request: ComingSoonUpsertRequest): AdminComingSoonItem =
-        checked(client.post(url(admin.comingSoon)) { jsonBody(request); auth() }).body()
+        checked(client.post(url(admin.comingSoon)) { jsonBody(request) }).body()
 
     suspend fun adminDeleteComingSoon(id: String) {
         checked(client.delete(url(admin.comingSoonItem(id))) { auth() })
@@ -727,6 +741,12 @@ class WebApi(
         token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
     }
 
+    /**
+     * Тело запроса вместе с токеном: заголовок ставится здесь, и звать
+     * [auth] рядом не нужно — `header` не заменяет значение, а добавляет
+     * второе, и сервер видит «Bearer …, Bearer …», то есть сломанный
+     * заголовок и 400 на ровном месте.
+     */
     private fun HttpRequestBuilder.jsonBody(body: Any) {
         auth()
         contentType(ContentType.Application.Json)

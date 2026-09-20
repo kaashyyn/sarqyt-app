@@ -173,6 +173,21 @@ class AdminPaths(slug: String) {
      */
     fun merchantContract(id: String) = "$merchants/$id/contract"
     fun listing(id: Long) = "$listings/$id"
+
+    /**
+     * Трекшн: как растёт всё разом — люди, деньги, заведения и соцсети.
+     *
+     * Отдельно от [overview] намеренно. Обзор отвечает на вопрос «живо ли
+     * всё прямо сейчас» и обновляется каждые пятнадцать секунд; трекшн
+     * отвечает на вопрос «растём ли мы» и считается по всей истории,
+     * поэтому его и смотрят раз в неделю, а не раз в минуту.
+     */
+    val traction: String = "$root/traction"
+
+    /** Замер соцсетей: одна строка на сеть и дату, вводится руками. */
+    val social: String = "$traction/social"
+
+    fun socialSnapshot(network: String, date: String) = "$social/$network/$date"
 }
 
 /**
@@ -928,4 +943,155 @@ data class ApproveApplicationResponse(
     val ownerCanSignInHimself: Boolean,
     /** Письмо с кодом кабинета ушло владельцу само — диктовать код не нужно. */
     val codeEmailed: Boolean = false,
+)
+
+// ── Трекшн ───────────────────────────────────────────────────
+
+/**
+ * Всё, что показывают инвестору и себе раз в неделю.
+ *
+ * Считается по всей истории, а не за сегодня: цифры этого экрана
+ * отвечают на вопрос «растём ли мы», и день здесь — слишком мелкая
+ * единица, чтобы что-то по ней решать.
+ */
+@Serializable
+data class TractionResponse(
+    val product: ProductTraction,
+    /**
+     * Последние 30 дней, старое слева, без пропусков: день без единой
+     * регистрации — это тоже результат, и дырка в графике его прячет.
+     */
+    val daily: List<TractionDay> = emptyList(),
+    val funnel: TractionFunnel = TractionFunnel(),
+    /** По одной строке на сеть, включая те, по которым замеров ещё нет. */
+    val social: List<SocialTraction> = emptyList(),
+)
+
+@Serializable
+data class ProductTraction(
+    // Люди
+    val usersTotal: Int = 0,
+    val usersToday: Int = 0,
+    val usersWeek: Int = 0,
+    val usersMonth: Int = 0,
+    /** Заходили в приложение за сутки / 7 / 30 дней — по последней активности. */
+    val dau: Int = 0,
+    val wau: Int = 0,
+    val mau: Int = 0,
+
+    // Деньги
+    val ordersTotal: Int = 0,
+    val ordersWeek: Int = 0,
+    val ordersMonth: Int = 0,
+    /** Сколько заплатили покупатели за всё время — вместе со сбором. */
+    val gmvTotal: Int = 0,
+    val gmvMonth: Int = 0,
+    /** Наша доля из GMV: сервисный сбор, снятый в заказах. */
+    val feeTotal: Int = 0,
+    val feeMonth: Int = 0,
+    val avgCheck: Int = 0,
+    /** Сколько еды спасено — счёт боксов, а не денег. */
+    val savedMoney: Int = 0,
+    val savedCo2Kg: Int = 0,
+
+    // Повторные покупки
+    /** Сколько человек сделали хотя бы один заказ. */
+    val buyers: Int = 0,
+    /** Из них — сделавшие два и больше: это и есть retention. */
+    val repeatBuyers: Int = 0,
+
+    // Заведения
+    val merchantsTotal: Int = 0,
+    val merchantsActive: Int = 0,
+    /** Заведения, у которых хотя бы раз что-то купили. */
+    val merchantsSelling: Int = 0,
+    val applicationsPending: Int = 0,
+    val listingsActive: Int = 0,
+    val bagsLeft: Int = 0,
+)
+
+/** Один день истории. Дата — YYYY-MM-DD по Астане. */
+@Serializable
+data class TractionDay(
+    val date: String,
+    /** Зарегистрировались в этот день. */
+    val users: Int = 0,
+    val orders: Int = 0,
+    val gmv: Int = 0,
+)
+
+/**
+ * Путь от чужой аудитории до второго заказа.
+ *
+ * Установок здесь нет: сторы их отдают только в своих кабинетах, и
+ * подставлять сюда цифру из App Store Connect руками значило бы
+ * смешивать измеренное с переписанным. Воронка начинается с того,
+ * что мы видим сами, — с перехода по ссылке блогера.
+ */
+@Serializable
+data class TractionFunnel(
+    val referralClicks: Int = 0,
+    /** Пришли по коду блогера и завели аккаунт. */
+    val referredUsers: Int = 0,
+    /** Из них сделали заказ. */
+    val referredBuyers: Int = 0,
+    val users: Int = 0,
+    val firstOrder: Int = 0,
+    val secondOrder: Int = 0,
+)
+
+/**
+ * Сети, по которым ведём счёт. Список закрытый: под каждую нарисована
+ * плитка, и у каждой в панели подписан наш аккаунт — числа переносят
+ * руками, и промахнуться чужой статистикой не должно быть возможности.
+ */
+@Serializable
+enum class SocialNetwork { INSTAGRAM, TIKTOK, TELEGRAM, YOUTUBE, THREADS }
+
+/**
+ * Замер одной сети на дату.
+ *
+ * Цифры вводятся руками. Официальные API дали бы их сами, но каждый из
+ * трёх требует бизнес-аккаунта, приложения у платформы и ревью, а число
+ * подписчиков меняется раз в день — переписать его из приложения дешевле,
+ * чем поддерживать три интеграции ради одного числа.
+ */
+@Serializable
+data class SocialSnapshotDto(
+    val network: SocialNetwork,
+    /** YYYY-MM-DD: день замера, а не момент — точнее всё равно не нужно. */
+    val date: String,
+    val followers: Int = 0,
+    /** Охват за период между замерами — сколько человек увидели нас. */
+    val reach: Int = 0,
+    val views: Int = 0,
+    val posts: Int = 0,
+    val note: String = "",
+)
+
+/**
+ * Сеть целиком: последний замер, предыдущий и история.
+ *
+ * Предыдущий нужен ради стрелки «+340 за неделю»: без него панель
+ * показывала бы абсолютное число, по которому роста не видно.
+ */
+@Serializable
+data class SocialTraction(
+    val network: SocialNetwork,
+    val latest: SocialSnapshotDto? = null,
+    val previous: SocialSnapshotDto? = null,
+    /** Старое слева: по ней рисуется график подписчиков. */
+    val history: List<SocialSnapshotDto> = emptyList(),
+)
+
+/** Ввод замера. Повторный ввод за ту же дату переписывает строку. */
+@Serializable
+data class SocialSnapshotRequest(
+    val network: SocialNetwork,
+    val date: String,
+    val followers: Int = 0,
+    val reach: Int = 0,
+    val views: Int = 0,
+    val posts: Int = 0,
+    val note: String = "",
 )

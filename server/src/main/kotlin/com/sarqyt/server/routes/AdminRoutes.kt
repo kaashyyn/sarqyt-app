@@ -42,8 +42,11 @@ import com.sarqyt.server.service.OrderService
 import com.sarqyt.server.service.ReferralService
 import com.sarqyt.server.service.ComingSoonService
 import com.sarqyt.api.ComingSoonUpsertRequest
+import com.sarqyt.api.SocialNetwork
+import com.sarqyt.api.SocialSnapshotRequest
 import com.sarqyt.server.service.ReviewService
 import com.sarqyt.server.service.SupportService
+import com.sarqyt.server.service.TractionService
 import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -87,6 +90,7 @@ fun Route.adminRoutes(
     referrals: ReferralService,
     comingSoon: ComingSoonService,
     support: SupportService,
+    traction: TractionService,
 ) {
     if (!config.adminEnabled) return
 
@@ -128,6 +132,22 @@ fun Route.adminRoutes(
         }
 
         get(paths.overview) { call.respond(admin.overview()) }
+
+        // ── Трекшн ───────────────────────────────────────────
+        //
+        // Цифры соцсетей вводятся руками: у Instagram, TikTok и Threads
+        // есть официальные API, но каждый требует бизнес-аккаунта,
+        // приложения у платформы и ревью ради одного числа в сутки.
+
+        get(paths.traction) { call.respond(traction.traction()) }
+
+        post(paths.social) { call.respond(traction.saveSnapshot(call.receive<SocialSnapshotRequest>())) }
+
+        delete(paths.socialSnapshot("{network}", "{date}")) {
+            val network = socialNetwork(call.parameters["network"])
+            traction.deleteSnapshot(network, call.parameters["date"].orEmpty())
+            call.respond(OkResponse())
+        }
 
         get(paths.reviews) { call.respond(AdminReviewsResponse(reviews.forModeration())) }
         // «Скоро в Sarqyt»: список правит тот, кто договаривается с заведением.
@@ -466,3 +486,8 @@ private const val MAX_ORDERS = 500
 /** Столько же, сколько заказов: экран один и тот же по смыслу. */
 private const val DEFAULT_USERS = 100
 private const val MAX_USERS = 500
+
+/** Сеть из адреса. Неизвестное имя — 400, а не 404: путь-то существует. */
+private fun socialNetwork(raw: String?): SocialNetwork =
+    SocialNetwork.entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+        ?: throw ApiException(400, "BAD_REQUEST", "Неизвестная соцсеть")

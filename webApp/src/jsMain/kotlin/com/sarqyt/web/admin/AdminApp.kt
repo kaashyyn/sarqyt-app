@@ -39,6 +39,7 @@ private const val REFRESH_MS = 15_000L
 
 private enum class Tab {
     OVERVIEW,
+    TRACTION,
     PAYMENTS,
     PAYOUTS,
     ORDERS,
@@ -59,6 +60,7 @@ private enum class Tab {
 @Composable
 private fun Tab.title(): String = when (this) {
     Tab.OVERVIEW -> t("Обзор", "Шолу", "Overview")
+    Tab.TRACTION -> t("Трекшн", "Трекшн", "Traction")
     Tab.PAYMENTS -> t("Оплаты", "Төлемдер", "Payments")
     // «Оплаты» — деньги к нам от гостя, «Выплаты» — от нас заведению.
     // Слова похожи, поэтому вкладки стоят рядом: перепутать их, глядя
@@ -77,6 +79,7 @@ private fun Tab.title(): String = when (this) {
 
 private fun Tab.icon(): String = when (this) {
     Tab.OVERVIEW -> Ic.trend(19)
+    Tab.TRACTION -> Ic.bolt(19)
     Tab.PAYMENTS -> Ic.wallet(19)
     Tab.PAYOUTS -> Ic.arrowRight(19)
     Tab.ORDERS -> Ic.bag(19)
@@ -137,6 +140,7 @@ fun AdminApp(slug: String) {
         if (!store.authorized) return@LaunchedEffect
         sessionStorage["sq.admin.section"] = tab.name
         when (tab) {
+            Tab.TRACTION -> store.loadTraction()
             Tab.PAYMENTS -> store.loadPayments()
             Tab.PAYOUTS -> store.loadPayouts()
             Tab.ORDERS -> store.loadOrders()
@@ -293,6 +297,7 @@ fun AdminApp(slug: String) {
 
             when (tab) {
                 Tab.OVERVIEW -> OverviewScreen(store)
+                Tab.TRACTION -> AdminTractionScreen(store)
                 Tab.PAYMENTS -> AdminPaymentsScreen(store)
                 Tab.PAYOUTS -> AdminPayoutsScreen(store)
                 Tab.ORDERS -> AdminOrdersScreen(store)

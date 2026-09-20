@@ -12,6 +12,9 @@ import com.sarqyt.api.AdminMerchantDto
 import com.sarqyt.api.AdminUserDto
 import com.sarqyt.api.AdminOrderDto
 import com.sarqyt.api.AdminOverview
+import com.sarqyt.api.SocialNetwork
+import com.sarqyt.api.SocialSnapshotRequest
+import com.sarqyt.api.TractionResponse
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ErrorCode
@@ -57,6 +60,17 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     var overview by mutableStateOf<AdminOverview?>(null)
         private set
     var security by mutableStateOf<SecuritySnapshot?>(null)
+        private set
+
+    /**
+     * Трекшн: рост за всё время плюс цифры соцсетей.
+     *
+     * По запросу, а не по таймеру: считается по всей истории заказов
+     * и людей, а меняется на глазах разве что в день запуска.
+     */
+    var traction by mutableStateOf<TractionResponse?>(null)
+        private set
+    var socialSaving by mutableStateOf(false)
         private set
     var orders by mutableStateOf<List<AdminOrderDto>>(emptyList())
         private set
@@ -255,6 +269,41 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     }
 
     // ── «Скоро в Sarqyt» ─────────────────────────────────────
+
+    fun loadTraction() {
+        scope.launch {
+            runCatching { api.adminTraction() }.onSuccess { traction = it }.onFailure { failed(it) }
+        }
+    }
+
+    /**
+     * Замер соцсети. Перечитываем трекшн целиком, а не подменяем строку:
+     * от нового замера меняются и стрелка роста, и график, и подпись
+     * «замер за вчера» — собрать это на клиенте значило бы повторить
+     * половину сервера.
+     */
+    fun saveSocial(request: SocialSnapshotRequest, onDone: () -> Unit = {}) {
+        if (socialSaving) return
+        socialSaving = true
+        scope.launch {
+            runCatching { api.adminSaveSocial(request) }
+                .onSuccess {
+                    loadTraction()
+                    toast = t("Замер сохранён", "Өлшем сақталды", "Snapshot saved")
+                    onDone()
+                }
+                .onFailure { failed(it) }
+            socialSaving = false
+        }
+    }
+
+    fun deleteSocial(network: SocialNetwork, date: String) {
+        scope.launch {
+            runCatching { api.adminDeleteSocial(network, date) }
+                .onSuccess { loadTraction() }
+                .onFailure { failed(it) }
+        }
+    }
 
     fun loadComingSoon() {
         scope.launch {
