@@ -16,7 +16,7 @@ data class Order(
     val pickupCode: String = "",
     val pricePaid: Int = listing.price,
     val savedMoney: Int = listing.oldPrice - listing.price,
-    val savedCo2Kg: Float = 2.5f
+    val savedCo2Kg: Float = 0f
 ) {
     /**
      * Можно ли ещё отменить заказ с возвратом денег в момент [nowEpochSeconds].

@@ -134,8 +134,7 @@ sealed interface CheckoutResult {
 class SarqytApi(
     private val baseUrl: String,
     private val tokenProvider: () -> String?,
-) {
-    private val client = HttpClient {
+    private val client: HttpClient = HttpClient {
         expectSuccess = false
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
@@ -144,7 +143,8 @@ class SarqytApi(
             requestTimeoutMillis = 15_000
             connectTimeoutMillis = 10_000
         }
-    }
+    },
+) {
 
     /** Режим сервера: симулируются ли оплата и SMS. */
     suspend fun info(): ServerInfo {
@@ -528,7 +528,12 @@ class SarqytApi(
 
     // ── Транспорт ────────────────────────────────────────────
 
-    private fun url(path: String) = baseUrl.trimEnd('/') + path
+    private fun url(path: String): String {
+        check(baseUrl.isNotBlank() && !baseUrl.contains("$(")) {
+            "Не настроен адрес сервера. Задайте API_BASE_URL в настройках сборки."
+        }
+        return baseUrl.trimEnd('/') + path
+    }
 
     private fun HttpRequestBuilder.auth(sessionToken: String? = tokenProvider()) {
         sessionToken?.let { header(HttpHeaders.Authorization, "Bearer $it") }

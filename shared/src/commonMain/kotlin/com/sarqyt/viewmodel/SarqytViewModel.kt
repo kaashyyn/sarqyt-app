@@ -487,7 +487,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     private var registeredPushToken: String? = null
 
     private val api = SarqytApi(
-        baseUrl = AppConfig.apiBaseUrl.ifBlank { "http://localhost:8080" },
+        baseUrl = AppConfig.apiBaseUrl,
         tokenProvider = { token },
     )
 

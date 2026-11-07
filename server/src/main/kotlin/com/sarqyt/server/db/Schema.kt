@@ -318,7 +318,7 @@ object Orders : Table("orders") {
      */
     val serviceFee = integer("service_fee").default(0)
     val savedMoney = integer("saved_money")
-    val savedCo2Kg = float("saved_co2_kg").default(2.5f)
+    val savedCo2Kg = float("saved_co2_kg").default(0f)
     val createdAt = timestamp("created_at")
     val closedAt = timestamp("closed_at").nullable()
 

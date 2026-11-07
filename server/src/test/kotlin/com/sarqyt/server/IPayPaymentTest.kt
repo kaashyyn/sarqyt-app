@@ -54,6 +54,7 @@ class IPayPaymentTest {
             "DATABASE_URL" -> "jdbc:h2:mem:ipay-${System.nanoTime()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1"
             "PAYMENTS_SIMULATED" -> "false"
             "PAYMENTS_MANUAL" -> "true"
+            "ORDER_SAVED_CO2_KG" -> "1.75"
             "IPAY_ENABLED" -> "true"
             "IPAY_API_KEY" -> "kpa_live_test"
             "IPAY_WEBHOOK_SECRET" -> "hook-secret"
@@ -153,6 +154,16 @@ class IPayPaymentTest {
 
     private fun payment(id: String) = transaction {
         Payments.selectAll().where { Payments.id eq id }.first()
+    }
+
+    @Test
+    fun `оценка CO2 сохраняется в заказе и не меняется вместе с настройкой`() {
+        val intent = orders.initPayment(BUYER, listingId)
+        orders.confirmPayment(intent.paymentId, kaspiId = "op-100", paidAmount = TOTAL, paidCurrency = "KZT")
+        val saved = transaction { Orders.selectAll().single()[Orders.savedCo2Kg] }
+        assertEquals(1.75f, saved)
+        val reconfigured = OrderService(config.copy(orderSavedCo2Kg = 9f))
+        assertEquals(1.75f, reconfigured.orders(BUYER).single().savedCo2Kg)
     }
 
     @Test

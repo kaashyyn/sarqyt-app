@@ -210,7 +210,7 @@ data class PartnerUiState(
 class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview: Boolean = false) : ViewModel() {
     private var token: String? = initialToken
     private val api = SarqytApi(
-        baseUrl = AppConfig.apiBaseUrl.ifBlank { "https://api.sarqytapp.com" },
+        baseUrl = AppConfig.apiBaseUrl,
         tokenProvider = { token },
     )
     private val mutable = MutableStateFlow(

@@ -1,5 +1,7 @@
 package com.sarqyt.server
 
+import java.security.SecureRandom
+import java.util.Base64
 import com.sarqyt.api.AdminPaths
 import com.sarqyt.api.isValidAdminSlug
 import com.sarqyt.server.service.KaspiShopClient
@@ -265,6 +267,10 @@ data class Config(
     val appUpdateNotesRu: List<String> = emptyList(),
     val appUpdateNotesKz: List<String> = emptyList(),
     val appUpdateNotesEn: List<String> = emptyList(),
+    /** Локальный временный ключ; на публичном сервере требуется JWT_SECRET. */
+    val jwtSecretGenerated: Boolean = false,
+    /** Подтверждённая оценка CO₂ на бокс; 0 означает, что оценка не задана. */
+    val orderSavedCo2Kg: Float = 0f,
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -313,14 +319,24 @@ data class Config(
     val codeDeliverySimulated: Boolean get() = smsSimulated && !telegramEnabled && !emailEnabled
 
     companion object {
+        // One unpredictable key per process. Never persisted or logged.
+        private val localJwtSecret: String by lazy {
+            Base64.getUrlEncoder().withoutPadding().encodeToString(
+                ByteArray(48).also { SecureRandom().nextBytes(it) },
+            )
+        }
+
         fun fromEnv(env: (String) -> String? = System::getenv): Config {
             fun str(key: String, default: String) = env(key)?.takeIf { it.isNotBlank() } ?: default
             fun bool(key: String, default: Boolean) =
                 env(key)?.takeIf { it.isNotBlank() }?.lowercase() ?.let { it == "true" || it == "1" } ?: default
 
-            val secret = str("JWT_SECRET", DEV_SECRET)
+            val configuredSecret = env("JWT_SECRET")?.takeIf { it.isNotBlank() }
+            val secret = configuredSecret ?: localJwtSecret
 
             return Config(
+                jwtSecretGenerated = configuredSecret == null,
+                orderSavedCo2Kg = str("ORDER_SAVED_CO2_KG", "0").toFloat(),
                 port = str("PORT", "8080").toInt(),
                 // По умолчанию — файловый H2 в режиме совместимости с PostgreSQL:
                 // сервер поднимается на голой машине без докера. На проде
@@ -410,6 +426,7 @@ data class Config(
          * хоть один боевой канал, — иначе на прод легко уехать с подписью,
          * которая лежит в открытом репозитории.
          */
+        /** Старое небезопасное значение: сохраняется только для запрета при валидации. */
         const val DEV_SECRET = "dev-only-insecure-secret-change-me"
 
         /** Короткий секрет подбирается офлайн по любому выданному токену. */
@@ -473,6 +490,9 @@ data class Config(
     val adminPaths: AdminPaths get() = AdminPaths(adminPath)
 
     fun validate() {
+        require(orderSavedCo2Kg.isFinite() && orderSavedCo2Kg >= 0f) {
+            "ORDER_SAVED_CO2_KG должен быть конечным неотрицательным числом."
+        }
         require(appReviewEmail.isBlank() == appReviewCode.isBlank()) {
             "APP_REVIEW_EMAIL и APP_REVIEW_CODE должны быть заданы вместе."
         }
@@ -489,7 +509,7 @@ data class Config(
                 "(подбор кода входа получает в $serverInstances раз больше попыток). " +
                 "Перенеси RateLimiter в общее хранилище (Redis) перед горизонтальным масштабированием."
         }
-        require(!(isProduction && jwtSecret == DEV_SECRET)) {
+        require(!(isProduction && (jwtSecretGenerated || jwtSecret == DEV_SECRET))) {
             "JWT_SECRET не задан, а боевой режим включён. Сгенерируй: openssl rand -base64 36"
         }
         require(!(isProduction && jwtSecret.length < MIN_SECRET_LENGTH)) {
@@ -532,9 +552,8 @@ data class Config(
             "ADMIN_PASSWORD короче $MIN_ADMIN_PASSWORD_LENGTH символов. За админкой заказы " +
                 "с телефонами покупателей — такой пароль подберут. Сгенерируй: openssl rand -base64 18"
         }
-        require(!(adminEnabled && jwtSecret == DEV_SECRET)) {
-            "ADMIN_PASSWORD задан при отладочном JWT_SECRET: токен админки подписывался бы " +
-                "ключом из открытого репозитория, и пароль перестал бы что-либо значить."
+        require(!(adminEnabled && (jwtSecretGenerated || jwtSecret == DEV_SECRET))) {
+            "ADMIN_PASSWORD задан без постоянного безопасного JWT_SECRET. Задайте JWT_SECRET явно."
         }
         require(!(isProduction && seedOnStart)) {
             "SEED_ON_START=true в боевом режиме: витрина наполнится демо-заведениями, " +
@@ -546,9 +565,9 @@ data class Config(
         // сервере с обеими симуляциями — то есть ровно там, где боевые
         // требования и нужны: сервер стоял в интернете с полной базой
         // телефонов и без единой из них.
-        require(!(isPublicDeployment && jwtSecret == DEV_SECRET)) {
+        require(!(isPublicDeployment && (jwtSecretGenerated || jwtSecret == DEV_SECRET))) {
             "Сервер выставлен наружу (задан CORS_HOSTS или включена админка), а JWT_SECRET — " +
-                "отладочный ключ из открытого репозитория. Сгенерируй: openssl rand -base64 36"
+                "временный или небезопасный ключ. Сгенерируй: openssl rand -base64 36"
         }
         require(!(isPublicDeployment && jwtSecret.length < MIN_SECRET_LENGTH)) {
             "JWT_SECRET короче $MIN_SECRET_LENGTH символов на публичном сервере — " +

@@ -492,6 +492,7 @@ class OrderService(
             // Экономия считается от того, что человек заплатил на самом
             // деле — вместе со сбором, а не от одной цены бокса.
             it[savedMoney] = (listing.oldPrice - payment[Payments.amount]).coerceAtLeast(0)
+            it[savedCo2Kg] = config.orderSavedCo2Kg
             it[createdAt] = now
         }
 

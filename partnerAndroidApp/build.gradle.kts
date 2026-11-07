@@ -36,7 +36,7 @@ android {
         versionCode = 9
         versionName = "1.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "API_BASE_URL", "\"${config("PARTNER_API_BASE_URL") ?: "https://api.sarqytapp.com"}\"")
+        buildConfigField("String", "API_BASE_URL", "\"${config("PARTNER_API_BASE_URL") ?: providers.gradleProperty("sarqyt.productionApiBaseUrl").get()}\"")
     }
 
     signingConfigs {

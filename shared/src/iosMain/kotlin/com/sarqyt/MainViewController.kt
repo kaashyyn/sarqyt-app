@@ -19,7 +19,7 @@ fun MainViewController(): UIViewController {
     // На симуляторе хост-машина доступна как localhost.
     AppConfig.apiBaseUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("ApiBaseUrl") as? String
-            ?: "http://localhost:8080"
+            ?: ""
     AppConfig.kaspiPayUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("KaspiPayUrl") as? String ?: ""
     // Версию берём из бандла, а не из константы в коде: в Xcode её задаёт
@@ -38,6 +38,6 @@ fun MainViewController(): UIViewController {
 fun PartnerMainViewController(demoPage: Int = -1): UIViewController {
     AppConfig.apiBaseUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("ApiBaseUrl") as? String
-            ?: "https://api.sarqytapp.com"
+            ?: ""
     return ComposeUIViewController { PartnerRoot(demoPage = demoPage) }
 }

@@ -39,6 +39,7 @@ class OrderServiceTest {
         when (key) {
             "DATABASE_URL" -> "jdbc:h2:mem:test-${System.nanoTime()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1"
             "SEED_ON_START" -> "false"
+            "ORDER_SAVED_CO2_KG" -> "1.75"
             else -> null
         }
     }

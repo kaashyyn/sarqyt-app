@@ -151,8 +151,8 @@ fun main() {
     } else {
         log.warn("TELEGRAM_GATEWAY_TOKEN не задан: код входа пишется в лог сервера, а не пользователю.")
     }
-    if (config.jwtSecret == Config.DEV_SECRET) {
-        log.warn("JWT_SECRET не задан — подписываем отладочным ключом из репозитория. Только для разработки.")
+    if (config.jwtSecretGenerated) {
+        log.warn("JWT_SECRET не задан — используется случайный временный ключ. Сессии сбросятся после перезапуска. Только для разработки.")
     }
 
     embeddedServer(Netty, port = config.port, host = "0.0.0.0") {

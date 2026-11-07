@@ -29,7 +29,11 @@ kotlin {
     }
 
     sourceSets {
-        commonTest.dependencies { implementation(kotlin("test")) }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.ktor.client.mock)
+        }
         commonMain.dependencies {
             // Модели и контракт API общие с сервером и сайтом.
             api(project(":core"))

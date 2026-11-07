@@ -36,6 +36,7 @@ services:
       LATEST_IOS_APP_VERSION: ${LATEST_IOS_APP_VERSION:-}
       MIN_IOS_APP_VERSION: ${MIN_IOS_APP_VERSION:-}
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
+      ORDER_SAVED_CO2_KG: ${ORDER_SAVED_CO2_KG:-0}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       # Боевая интеграция Kaspi. Со включённым KASPI_ENABLED сервер
       # откажется стартовать без остальных четырёх значений — см. Config.validate.

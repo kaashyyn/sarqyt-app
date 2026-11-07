@@ -17,10 +17,10 @@ val localProps = Properties().apply {
 fun secret(key: String): String? = System.getenv(key) ?: localProps.getProperty(key)
 
 /** Адрес бэкенда для debug-сборок: с эмулятора хост-машина видна так. */
-val DEV_API_BASE_URL = "http://10.0.2.2:8080"
+val DEV_API_BASE_URL = providers.gradleProperty("sarqyt.androidDevApiBaseUrl").get()
 
 /** Боевой бэкенд. Подставляется в релиз, если API_BASE_URL не задан явно. */
-val PROD_API_BASE_URL = "https://api.sarqytapp.com"
+val PROD_API_BASE_URL = providers.gradleProperty("sarqyt.productionApiBaseUrl").get()
 
 // Конфиг подписи релиза: keystore.properties рядом с проектом либо env-переменные в CI.
 val keystoreProps = Properties().apply {
