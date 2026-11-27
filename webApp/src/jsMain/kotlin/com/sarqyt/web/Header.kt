@@ -19,7 +19,7 @@ import org.jetbrains.compose.web.dom.Text
 import org.w3c.dom.events.Event
 import org.w3c.dom.events.KeyboardEvent
 
-/** Google Play: приложение ещё не опубликовано, на сайте кнопка помечена «скоро». */
+/** Карточка Android-приложения в Google Play. */
 const val PLAY_URL = "https://play.google.com/store/apps/details?id=com.sarqytapp"
 const val APP_STORE_URL = "https://apps.apple.com/kz/app/sarqyt-app/id6803882511"
 

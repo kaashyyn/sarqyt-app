@@ -1,9 +1,18 @@
 package com.sarqyt.partner
 
+import androidx.lifecycle.ViewModelStore
 import com.sarqyt.api.ContractStatus
+import com.sarqyt.api.SavedPosition
 import com.sarqyt.model.ListingKind
 import com.sarqyt.model.OrderStatus
 import com.sarqyt.ui.AppConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlin.test.*
 
 class PartnerDemoTest {
@@ -13,12 +22,23 @@ class PartnerDemoTest {
         return PartnerViewModel(initialToken = null, preview = true)
     }
 
-    @Test fun signedOutStartsWithIntroduction() {
-        val state = PartnerViewModel(initialToken = null).state.value
-        assertNull(state.dashboard)
-        assertFalse(state.demo)
-        assertFalse(state.hasSavedSession)
-        assertFalse(state.loginOpen)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun signedOutStartsWithIntroduction() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val vm = PartnerViewModel(initialToken = null)
+            store.put("partner", vm)
+            runCurrent()
+            val state = vm.state.value
+            assertNull(state.dashboard)
+            assertFalse(state.demo)
+            assertFalse(state.hasSavedSession)
+            assertFalse(state.loginOpen)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test fun publicationEditingAndWithdrawalStayInDemo() {
@@ -36,6 +56,40 @@ class PartnerDemoTest {
         assertTrue(vm.state.value.demo)
         assertFalse(vm.state.value.loginOpen)
         assertFalse(vm.state.value.hasSavedSession)
+    }
+
+    @Test fun savedPositionKeepsSelectedPublicationDayWhenEditedAndInHistory() {
+        val vm = demo()
+        val position = SavedPosition("tomorrow", "Box", photoUrl = "https://example.invalid/photo.jpg",
+            price = 900, oldPrice = 1800, from = "09:00", to = "10:00")
+        vm.savePosition(position)
+        vm.publishPosition(position, 3, "2026-12-31")
+        val today = vm.state.value.dashboard!!.listings.last()
+        vm.publishPosition(position, 4, "2027-01-01")
+        val tomorrow = vm.state.value.dashboard!!.listings.last()
+        assertNotEquals(today.id, tomorrow.id)
+        assertEquals("01.01.2027, 09:00 – 10:00", tomorrow.pickupTime)
+        assertEquals(4, tomorrow.bagsTotal)
+        vm.updateListing(tomorrow, tomorrow.title, tomorrow.description, tomorrow.imageUrl,
+            tomorrow.price, tomorrow.oldPrice, 5, "09:30", "10:30")
+        assertEquals("01.01.2027, 09:30 – 10:30", vm.state.value.dashboard!!.listings.last().pickupTime)
+        vm.deletePosition(position.id)
+        vm.loadPublicationHistory()
+        val dates = vm.state.value.publicationHistory!!.entries.associate { it.listing.id to it.date }
+        assertEquals("2026-12-31", dates[today.id])
+        assertEquals("2027-01-01", dates[tomorrow.id])
+        assertEquals(2, vm.state.value.publicationRevision)
+    }
+
+    @Test fun invalidQuantityDoesNotClosePublicationDialog() {
+        val vm = demo()
+        val before = vm.state.value.dashboard!!.listings
+        val position = SavedPosition("box", "Box", photoUrl = "https://example.invalid/photo.jpg",
+            price = 900, oldPrice = 1800, from = "09:00", to = "10:00")
+        vm.publishPosition(position, 0, "2027-01-01")
+        assertEquals(before, vm.state.value.dashboard!!.listings)
+        assertEquals(0, vm.state.value.publicationRevision)
+        assertTrue(vm.state.value.error.isNotBlank())
     }
 
     @Test fun pickupRequiresAnActiveSampleAndResetRestoresIt() {

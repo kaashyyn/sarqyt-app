@@ -67,6 +67,15 @@ class ConfigTest {
         assertEquals(null, config.minAndroidAppVersion)
     }
 
+    @Test
+    fun `partner update settings are read separately`() {
+        val config = kaspiConfig("MIN_IOS_APP_VERSION" to "1.2.5", "MIN_PARTNER_IOS_APP_VERSION" to " 1.1.1 ",
+            "MIN_PARTNER_ANDROID_APP_VERSION" to "1.1.1")
+        assertEquals("1.1.1", config.minPartnerIosAppVersion)
+        assertEquals("1.1.1", config.minPartnerAndroidAppVersion)
+        assertEquals(null, config.latestPartnerAndroidAppVersion)
+    }
+
     // ── Kaspi ────────────────────────────────────────────────
     //
     // Включённая интеграция без реквизитов — сервер, который принимает

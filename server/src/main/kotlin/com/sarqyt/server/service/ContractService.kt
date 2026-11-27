@@ -31,6 +31,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.*
 
 private val log = LoggerFactory.getLogger("Contract")
 
@@ -71,7 +73,12 @@ class ContractService(
     private val documents: ContractDocument,
     private val verifier: CmsVerifier,
     private val email: EmailGateway?,
-) {
+    private val sigex: SigexClient? = null,
+) : AutoCloseable {
+    private val signingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val signingJobs = ConcurrentHashMap<String, Job>()
+
+    override fun close() { signingScope.cancel() }
 
     /** Текущий договор заведения — последний по времени. */
     fun contract(merchantId: String): ContractDto? = transaction {
@@ -87,7 +94,15 @@ class ContractService(
      * реквизитов нет, возвращается null: кабинет объясняет, чего не хватает.
      */
     fun ensure(merchantId: String): ContractDto? {
-        contract(merchantId)?.let { return it }
+        contract(merchantId)?.let { current ->
+            // Неподписанный договор старой редакции пересобираем: иначе
+            // партнёр подпишет текст, от которого мы уже отказались (так
+            // договоры до 20.09 продолжали показывать сбор 25%). Подписанный
+            // не трогаем — он в силе, пока не подписан новый.
+            val stale = current.status != ContractStatus.SIGNED &&
+                current.templateVersion != CONTRACT_TEMPLATE_VERSION
+            if (!stale) return current
+        }
         return runCatching { prepare(merchantId) }
             .getOrElse { failure ->
                 if (failure is ApiException && failure.status == 409) null else throw failure
@@ -181,10 +196,30 @@ class ContractService(
      * Сертификат с чужим ИИН — это подпись соседа под чужим договором:
      * математически безупречная и юридически пустая.
      */
-    fun sign(merchantId: String, cms: String, ip: String): ContractDto = transaction {
-        val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
-        accept(row, cms, ip)
+    fun sign(merchantId: String, cms: String, ip: String): ContractDto {
+        if (sigex == null) return transaction {
+            val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
+            accept(row, cms, ip)
+        }
+        val snapshot = transaction {
+            val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
+            if (row[Contracts.status] == ContractStatus.SIGNED) throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
+            Triple(row[Contracts.id], row[Contracts.document], row[Contracts.number])
+        }
+        val checked = verifyWithSigex(cms, snapshot.second, snapshot.third)
+        return transaction {
+            val row = Contracts.selectAll().where { Contracts.id eq snapshot.first }.forUpdate().first()
+            if (latest(merchantId)?.get(Contracts.id) != snapshot.first) {
+                throw ApiException(409, ErrorCode.VALIDATION, "Договор обновился. Подпишите новую редакцию.")
+            }
+            accept(row, cms, ip, checked)
+        }
     }
+
+    private fun verifyWithSigex(cms: String, pdf: ByteArray, number: String): SigexVerifiedSignature =
+        try { requireNotNull(sigex).verify(cms, pdf, "$number.pdf") }
+        catch (e: SigexUnavailable) { throw ApiException(503, ErrorCode.INTERNAL, e.message.orEmpty()) }
+        catch (e: SignatureRejected) { throw ApiException(400, ErrorCode.VALIDATION, e.message.orEmpty()) }
 
     /**
      * Проверить подпись и закрыть ею договор.
@@ -193,16 +228,20 @@ class ContractService(
      * NCALayer и с телефона через eGov mobile. Проверки одни и те же —
      * канал доставки подписи не делает её ни надёжнее, ни слабее.
      */
-    private fun accept(row: ResultRow, cms: String, ip: String): ContractDto {
+    private fun accept(row: ResultRow, cms: String, ip: String, checked: SigexVerifiedSignature? = null): ContractDto {
         if (row[Contracts.status] == ContractStatus.SIGNED) {
             throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
         }
 
-        if (!verifier.strict) {
+        if (sigex != null && checked == null) {
+            throw ApiException(503, ErrorCode.INTERNAL, "Подпись должна пройти проверку SIGEX")
+        }
+
+        if (checked == null && !verifier.strict) {
             throw ApiException(503, ErrorCode.INTERNAL, "Проверка ЭЦП временно недоступна. Обратитесь в поддержку.")
         }
 
-        val identity = runCatching { verifier.verify(cms, row[Contracts.document]) }
+        val identity = checked?.identity ?: runCatching { verifier.verify(cms, row[Contracts.document]) }
             .getOrElse { failure ->
                 if (failure is SignatureRejected) {
                     throw ApiException(400, ErrorCode.VALIDATION, failure.message.orEmpty())
@@ -241,7 +280,7 @@ class ContractService(
         val signedAt = identity.signedAt ?: Instant.now()
         Contracts.update({ Contracts.id eq row[Contracts.id] }) {
             it[status] = ContractStatus.SIGNED
-            it[signature] = java.util.Base64.getDecoder().decode(cms.trim())
+            it[signature] = checked?.cms ?: com.sarqyt.server.security.decodeCmsSignature(cms)
             it[Contracts.signedAt] = signedAt
             it[signerName] = identity.name
             it[signerIin] = identity.iin
@@ -249,6 +288,11 @@ class ContractService(
             it[signerCert] = identity.certPem
             it[chainVerified] = identity.chainVerified
             it[signedIp] = ip.take(45)
+            if (checked != null) {
+                it[sigexDocumentId] = checked.documentId
+                it[sigexSignId] = checked.signId
+                it[sigexEvidence] = checked.evidence
+            }
         }
 
         log.info(
@@ -277,7 +321,110 @@ class ContractService(
      * ссылки на один договор — это две возможности подписать его один раз,
      * и вторая всегда лишняя.
      */
-    fun startMobileSign(merchantId: String): MobileSignStartResponse = transaction {
+    fun startMobileSign(merchantId: String): MobileSignStartResponse {
+        if (sigex != null) return startSigexSign(merchantId)
+        return startLocalMobileSign(merchantId)
+    }
+
+    private fun startSigexSign(merchantId: String): MobileSignStartResponse {
+        val provider = requireNotNull(sigex)
+        val snapshot = transaction {
+            val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
+            if (row[Contracts.status] == ContractStatus.SIGNED) throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
+            row[Contracts.id] to row[Contracts.number]
+        }
+        val qr = try { provider.start("Договор Sarqyt ${snapshot.second}", "${config.publicSiteUrl}/partner") }
+        catch (e: SigexUnavailable) { throw ApiException(503, ErrorCode.INTERNAL, e.message.orEmpty()) }
+        catch (e: SignatureRejected) { throw ApiException(503, ErrorCode.INTERNAL, e.message.orEmpty()) }
+        val token = randomToken(32)
+        val retiredTokens = transaction {
+            val row = Contracts.selectAll().where { Contracts.id eq snapshot.first }.forUpdate().first()
+            if (row[Contracts.status] == ContractStatus.SIGNED || latest(merchantId)?.get(Contracts.id) != snapshot.first) {
+                throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан или обновился")
+            }
+            val previous = SignSessions.selectAll().where { SignSessions.contractId eq snapshot.first }
+                .map { it[SignSessions.token] }
+            SignSessions.deleteWhere { SignSessions.contractId eq snapshot.first }
+            SignSessions.insert {
+                it[SignSessions.token] = token
+                it[contractId] = snapshot.first
+                it[status] = MobileSignStatus.WAITING
+                it[createdAt] = Instant.now()
+                it[expiresAt] = qr.expiresAt
+                it[sigexDataUrl] = qr.dataUrl
+                it[sigexSignUrl] = qr.signUrl
+            }
+            previous
+        }
+        retiredTokens.forEach { signingJobs.remove(it)?.cancel() }
+        resumeSigexSign(token)
+        return MobileSignStartResponse(token, qr.mobileLink, "", ISO.format(qr.expiresAt), qr.qrPngBase64, qr.businessLink)
+    }
+
+    /** Polling after a server restart resumes the stored SIGEX exchange. */
+    private fun resumeSigexSign(token: String) {
+        synchronized(signingJobs) {
+            if (signingJobs[token]?.isActive == true) return
+            val job = signingScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val session = transaction {
+                        val row = liveSession(token)
+                        Triple(row[SignSessions.sigexDataUrl], row[SignSessions.sigexSignUrl], row[SignSessions.expiresAt])
+                    }
+                    val dataUrl = session.first ?: return@launch
+                    val signUrl = session.second ?: return@launch
+                    val payload = documentForMobile(token)
+                    coroutineScope {
+                        val sender = launch {
+                            retrySigex(token, session.third) { requireNotNull(sigex).sendData(dataUrl, payload) }
+                        }
+                        try {
+                            val cms = retrySigex(token, session.third) { requireNotNull(sigex).awaitSignature(signUrl) }
+                            sender.join()
+                            val number = transaction {
+                                val row = liveSession(token)
+                                Contracts.selectAll().where { Contracts.id eq row[SignSessions.contractId] }.first()[Contracts.number]
+                            }
+                            val pdf = Base64.getDecoder().decode(payload.documentsToSign.single().document.file.data)
+                            val checked = runInterruptible { verifyWithSigex(cms, pdf, number) }
+                            val signed = payload.copy(documentsToSign = listOf(payload.documentsToSign.single().copy(
+                                document = MgovFileWrapper(MgovFile(data = cms)))))
+                            completeMobileSignature(token, signed, "", checked)
+                        } finally { sender.cancel() }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    transaction {
+                        val session = SignSessions.selectAll().where { SignSessions.token eq token }.firstOrNull()
+                        if (session != null && session[SignSessions.status] == MobileSignStatus.WAITING) {
+                            if (!Instant.now().isBefore(session[SignSessions.expiresAt])) {
+                                SignSessions.update({ SignSessions.token eq token }) { it[status] = MobileSignStatus.EXPIRED }
+                            } else fail(token, when (e) {
+                                is ApiException, is SignatureRejected -> e.message.orEmpty()
+                                else -> "SIGEX временно недоступен. Начните подписание заново."
+                            })
+                        }
+                    }
+                } finally {
+                    synchronized(signingJobs) { signingJobs.remove(token) }
+                }
+            }
+            signingJobs[token] = job
+            job.start()
+        }
+    }
+
+    private suspend fun <T> retrySigex(token: String, expiresAt: Instant, block: () -> T): T {
+        while (Instant.now().isBefore(expiresAt)) {
+            currentCoroutineContext().ensureActive()
+            transaction { liveSession(token) }
+            try { return runInterruptible { block() } }
+            catch (e: SigexUnavailable) { delay(1_000) }
+        }
+        throw ApiException(410, ErrorCode.VALIDATION, "Ссылка устарела, начните подписание заново")
+    }
+
+    private fun startLocalMobileSign(merchantId: String): MobileSignStartResponse = transaction {
         val row = latest(merchantId) ?: throw ApiException(404, ErrorCode.VALIDATION, "Договор ещё не подготовлен")
         if (row[Contracts.status] == ContractStatus.SIGNED) {
             throw ApiException(409, ErrorCode.VALIDATION, "Договор уже подписан")
@@ -309,7 +456,13 @@ class ContractService(
     }
 
     /** Чем кончилось подписание с телефона. Кабинет спрашивает это раз в пару секунд. */
-    fun mobileSignStatus(merchantId: String, token: String): MobileSignStatusResponse = transaction {
+    fun mobileSignStatus(merchantId: String, token: String): MobileSignStatusResponse {
+        val answer = readMobileSignStatus(merchantId, token)
+        if (sigex != null && answer.status == MobileSignStatus.WAITING) resumeSigexSign(token)
+        return answer
+    }
+
+    private fun readMobileSignStatus(merchantId: String, token: String): MobileSignStatusResponse = transaction {
         val session = SignSessions.selectAll().where { SignSessions.token eq token }.limit(1).firstOrNull()
             ?: throw ApiException(404, ErrorCode.VALIDATION, "Подписание не найдено")
 
@@ -385,22 +538,29 @@ class ContractService(
      * и браузер. Ошибку запоминаем в процедуре — кабинет показывает её
      * человеку, который в этот момент смотрит на экран и ждёт.
      */
-    fun acceptMobileSignature(token: String, payload: MgovSignPayload, ip: String) {
+    fun acceptMobileSignature(token: String, payload: MgovSignPayload, ip: String) =
+        completeMobileSignature(token, payload, ip)
+
+    private fun completeMobileSignature(token: String, payload: MgovSignPayload, ip: String, checked: SigexVerifiedSignature? = null) {
         // Отказ сохраняется, а не выбрасывается наружу из транзакции:
         // исключение откатило бы вместе с собой и запись о причине,
         // и человек, который смотрит на экран кабинета, увидел бы вечное
         // «ждём подписи» вместо «подпись не подошла, потому что…».
         val failure = transaction {
             val session = liveSession(token)
-            val contract = Contracts.selectAll().where { Contracts.id eq session[SignSessions.contractId] }.first()
+            val contract = Contracts.selectAll().where { Contracts.id eq session[SignSessions.contractId] }.forUpdate().first()
 
+            if (latest(contract[Contracts.merchantId])?.get(Contracts.id) != contract[Contracts.id]) {
+                fail(token, "Договор обновился. Подпишите новую редакцию.")
+                return@transaction ApiException(409, ErrorCode.VALIDATION, "Договор обновился")
+            }
             val cms = payload.documentsToSign.firstOrNull()?.document?.file?.data
             if (cms.isNullOrBlank()) {
                 fail(token, "eGov mobile вернул пустую подпись")
                 return@transaction ApiException(400, ErrorCode.VALIDATION, "Пустая подпись")
             }
 
-            runCatching { accept(contract, cms, ip) }
+            runCatching { accept(contract, cms, ip, checked) }
                 .fold(
                     onSuccess = {
                         SignSessions.update({ SignSessions.token eq token }) {
@@ -423,7 +583,7 @@ class ContractService(
     private fun liveSession(token: String): ResultRow {
         val session = SignSessions.selectAll().where { SignSessions.token eq token }.limit(1).firstOrNull()
             ?: throw ApiException(404, ErrorCode.VALIDATION, "Ссылка недействительна")
-        if (session[SignSessions.status] == MobileSignStatus.SIGNED) {
+        if (session[SignSessions.status] != MobileSignStatus.WAITING) {
             throw ApiException(409, ErrorCode.VALIDATION, "По этой ссылке уже подписано")
         }
         if (Instant.now().isAfter(session[SignSessions.expiresAt])) {
@@ -526,5 +686,6 @@ class ContractService(
         signerName = this[Contracts.signerName],
         signerId = this[Contracts.signerBin].ifBlank { this[Contracts.signerIin] },
         chainVerified = this[Contracts.chainVerified],
+        sigexDocumentUrl = this[Contracts.sigexDocumentId].takeIf { it.isNotBlank() }?.let { "https://sigex.kz/show/?id=$it" }.orEmpty(),
     )
 }

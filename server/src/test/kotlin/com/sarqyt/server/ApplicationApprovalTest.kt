@@ -162,7 +162,7 @@ class ApplicationApprovalTest {
         val ownerPhone = transaction {
             Merchants.selectAll().where { Merchants.id eq approved.merchantId }.first()[Merchants.ownerPhone]
         }
-        assertEquals("+77001234567", ownerPhone, "без привязки владелец не войдёт по своему номеру")
+        assertEquals("+77001234567", ownerPhone, "телефон из заявки — контакт владельца")
     }
 
     @Test
@@ -199,16 +199,34 @@ class ApplicationApprovalTest {
     }
 
     @Test
-    fun `один номер не привязывается к двум заведениям`() {
+    fun `одна почта не привязывается к двум заведениям`() {
         admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
         val second = apply()
 
-        // Номер владельца уникален: иначе по нему нельзя понять, в чей
-        // кабинет пускать при входе с телефона.
+        // Почта владельца уникальна: иначе по ней нельзя понять, в чей
+        // кабинет пускать при входе.
         val e = assertFailsWith<ApiException> {
             admin.approveApplication(second.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
         }
         assertEquals(409, e.status)
+    }
+
+    @Test
+    fun `второй филиал с тем же телефоном и другой почтой подключается`() {
+        val first = admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        val second = admin.approveApplication(
+            apply(email = "branch2@example.com").id,
+            ApproveApplicationRequest(lat = 43.20, lng = 76.90),
+        )
+
+        // Входят по почте, телефон — только контакт: у филиалов одного
+        // владельца он общий, и второй не падает на уникальности номера.
+        val phones = transaction {
+            listOf(first.merchantId, second.merchantId).map { id ->
+                Merchants.selectAll().where { Merchants.id eq id }.first()[Merchants.ownerPhone]
+            }
+        }
+        assertEquals(listOf("+77001234567", "+77001234567"), phones)
     }
 
     @Test

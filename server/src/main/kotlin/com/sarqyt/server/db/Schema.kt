@@ -79,6 +79,22 @@ object Users : Table("users") {
      */
     val referralSource = varchar("referral_source", 20).default("")
 
+    /**
+     * Согласие на рекламные пуши («новый бокс рядом», рассылки из панели).
+     * Закон о рекламе требует предварительного согласия получателя, поэтому
+     * по умолчанию null — не согласен. Время ставится, когда человек сам
+     * включил тумблер «Новые боксы», и стирается, когда выключил.
+     */
+    val marketingPushAt = timestamp("marketing_push_at").nullable()
+
+    /**
+     * Какую редакцию условий и политики человек принял и когда — доказательство
+     * согласия на обработку ПДн (ст. 8 Закона о ПДн). Обновляется при каждом
+     * входе по коду: сноска «Продолжая, вы соглашаетесь…» стоит на экране входа.
+     */
+    val termsVersion = varchar("terms_version", 20).nullable()
+    val termsAcceptedAt = timestamp("terms_accepted_at").nullable()
+
     override val primaryKey = PrimaryKey(id)
 
     init {
@@ -224,14 +240,13 @@ object Merchants : Table("merchants") {
      */
     val loginCode = varchar("login_code", 32).nullable()
     /**
-     * Телефон владельца: по нему он входит в кабинет кодом из Telegram,
-     * не называя код заведения. Код один на всех и не отбирается у
-     * уволившегося кассира — телефон отбирается.
+     * Телефон владельца — только для связи. Входил он по нему, пока код
+     * шёл в Telegram; теперь вход по [ownerEmail].
      *
-     * Уникален: иначе по одному номеру нельзя было бы понять, в чей
-     * кабинет пускать.
+     * Не уникален: у двух филиалов одного владельца номер общий.
+     * Уникальность снимает [dropOwnerPhoneUnique].
      */
-    val ownerPhone = varchar("owner_phone", 20).nullable().uniqueIndex()
+    val ownerPhone = varchar("owner_phone", 20).nullable().index()
     /**
      * Почта владельца — то, чем стал [ownerPhone] после переезда с Telegram.
      * По ней приходит код входа в кабинет; телефон остаётся для связи.
@@ -654,6 +669,9 @@ object Contracts : Table("contracts") {
     val chainVerified = bool("chain_verified").default(false)
     /** С какого адреса пришла подпись — как и у заявки, для разбора спорных случаев. */
     val signedIp = varchar("signed_ip", 45).default("")
+    val sigexDocumentId = varchar("sigex_document_id", 100).default("")
+    val sigexSignId = integer("sigex_sign_id").nullable()
+    val sigexEvidence = text("sigex_evidence").default("")
     val createdAt = timestamp("created_at")
 
     override val primaryKey = PrimaryKey(id)
@@ -686,11 +704,40 @@ object SignSessions : Table("sign_sessions") {
     val createdAt = timestamp("created_at")
     val expiresAt = timestamp("expires_at")
 
+    /** SIGEX procedure URLs stay on the server and survive a restart. */
+    val sigexDataUrl = text("sigex_data_url").nullable()
+    val sigexSignUrl = text("sigex_sign_url").nullable()
+
     override val primaryKey = PrimaryKey(token)
 
     init {
         index(false, contractId)
     }
+}
+
+object MerchantPushTokens : Table("merchant_push_tokens") {
+    val merchantId = varchar("merchant_id", 36).references(Merchants.id)
+    val token = varchar("token", 255).uniqueIndex()
+    val platform = varchar("platform", 10)
+    val createdAt = timestamp("created_at")
+    /** Session that last registered this device; nullable for old registrations. */
+    val sessionId = varchar("session_id", 36).nullable()
+    override val primaryKey = PrimaryKey(merchantId, token)
+}
+
+object PushCampaigns : Table("push_campaigns") {
+    val id = varchar("id", 36)
+    val title = varchar("title", 100)
+    val body = varchar("body", 1000)
+    val audience = enumerationByName("audience", 16, com.sarqyt.api.PushAudience::class)
+    val status = enumerationByName("status", 16, com.sarqyt.api.PushCampaignStatus::class)
+    val createdAt = timestamp("created_at")
+    val recipients = text("recipients")
+    val devices = integer("devices")
+    val accepted = integer("accepted").default(0)
+    val failed = integer("failed").default(0)
+    val skipped = integer("skipped").default(0)
+    override val primaryKey = PrimaryKey(id)
 }
 
 object PushTokens : Table("push_tokens") {
@@ -700,6 +747,8 @@ object PushTokens : Table("push_tokens") {
     val token = varchar("token", 255)
     val platform = varchar("platform", 10).default("android")
     val createdAt = timestamp("created_at")
+    /** Session that last registered this device; nullable for old registrations. */
+    val sessionId = varchar("session_id", 36).nullable()
 
     override val primaryKey = PrimaryKey(userId, token)
 }
@@ -786,6 +835,24 @@ object ServerState : Table("server_state") {
 
     /** Ключ момента отзыва админских сессий. */
     const val ADMIN_REVOKED_AT = "admin_sessions_revoked_at"
+
+    /** Последний принятый шаг TOTP админки: один код — один вход. */
+    const val ADMIN_TOTP_LAST_STEP = "admin_totp_last_step"
+
+    /** Пост об обновлении уже заводился: удалённый не воскресает. */
+    const val NEWS_LAUNCH_SEEDED = "news_launch_seeded"
+}
+
+/** «Новости Sarqyt»: посты ленты на главной приложения. */
+object NewsPosts : Table("news_posts") {
+    val id = varchar("id", 80)
+    val title = varchar("title", 120)
+    val body = text("body")
+    val imageUrl = text("image_url").default("")
+    val published = bool("published").default(true)
+    /** Секунды с эпохи. */
+    val publishedAt = long("published_at")
+    override val primaryKey = PrimaryKey(id)
 }
 
 /**
@@ -905,11 +972,20 @@ object ReviewUploads : Table("review_uploads") {
     override val primaryKey = PrimaryKey(fileName)
 }
 
+/** Payload is versioned by the shared serializable SavedPosition contract. */
+object SavedPositions : Table("saved_positions") {
+    val merchantId = reference("merchant_id", Merchants.id)
+    val positionId = varchar("position_id", 80)
+    val payload = text("payload")
+    override val primaryKey = PrimaryKey(merchantId, positionId)
+}
+
 val ALL_TABLES = arrayOf(
+    SavedPositions,
     ReviewUploads,
     TelegramAlerts,
     Users, AuthCodes, LoginCodes, Merchants, Listings, Orders, Reviews, ReviewReports, Payments, Payouts, Contracts, SignSessions,
-    PushTokens, PushDeliveries, BannedIps, PartnerApplications, ServerState, Sessions,
-    ReferralCodes, ReferralClicks, ComingSoonVenues, SocialSnapshots,
+    MerchantPushTokens, PushCampaigns, PushTokens, PushDeliveries, BannedIps, PartnerApplications, ServerState, Sessions,
+    ReferralCodes, ReferralClicks, ComingSoonVenues, SocialSnapshots, NewsPosts,
     SupportTickets, SupportMessages,
 )

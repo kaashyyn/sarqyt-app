@@ -67,14 +67,6 @@ object LS : StyleSheet() {
         property("transition", "transform .18s ${Tok.ease},box-shadow .18s ${Tok.ease}")
     }
 
-    /** Магазин, где приложения ещё нет: виден, но не нажимается. */
-    val badgeSoon by style {
-        property("background", Tok.surface)
-        property("color", Tok.textMuted)
-        property("border-color", Tok.line)
-        property("cursor", "default")
-    }
-
     val badgeText by style {
         property("display", "flex")
         property("flex-direction", "column")
@@ -91,20 +83,6 @@ object LS : StyleSheet() {
         property("font-weight", "600")
         property("letter-spacing", ".02em")
         property("opacity", ".75")
-    }
-
-    val soonChip by style {
-        property("position", "absolute")
-        property("top", "-9px")
-        property("right", "-6px")
-        property("padding", "3px 9px")
-        property("border-radius", "999px")
-        property("background", "linear-gradient(120deg,${Tok.green500},${Tok.green300})")
-        property("color", "#04140F")
-        property("font-size", "10.5px")
-        property("font-weight", "800")
-        property("letter-spacing", ".06em")
-        property("text-transform", "uppercase")
     }
 
     // ── Телефон ──────────────────────────────────────────────
@@ -525,7 +503,7 @@ object LS : StyleSheet() {
     init {
         selector(".$rail:hover .$track") style { property("animation-play-state", "paused") }
 
-        selector(".$badge:not(.$badgeSoon):hover") style {
+        selector(".$badge:hover") style {
             property("transform", "translateY(-2px)")
             property("box-shadow", "0 14px 30px -16px rgba(16,185,129,.8)")
         }

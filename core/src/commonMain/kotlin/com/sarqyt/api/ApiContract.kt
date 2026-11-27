@@ -59,6 +59,8 @@ object Api {
         const val ONBOARDING = "$BASE_PATH/auth/onboarding"
         /** POST — отзывает все токены пользователя, не только текущий. */
         const val LOGOUT = "$BASE_PATH/auth/logout"
+        /** POST — revoke this authenticated session; safe to retry after another login. */
+        const val LOGOUT_SESSION = "$BASE_PATH/auth/logout-session"
         /** GET — профиль, DELETE — удаление аккаунта (требование Google Play). */
         const val ME = "$BASE_PATH/me"
 
@@ -89,6 +91,11 @@ object Api {
      */
     object ComingSoon {
         const val ROOT = "$BASE_PATH/coming-soon"
+    }
+
+    /** «Новости Sarqyt» на главной: опубликованные посты, свежие первыми. */
+    object News {
+        const val ROOT = "$BASE_PATH/news"
     }
 
     /**
@@ -168,11 +175,15 @@ object Api {
 
     /** Мерчант-сторона: кабинет заведения (BACKEND_TZ.md §4.7). */
     object Merchant {
+        const val PUSH_TOKEN = "$BASE_PATH/merchant/push/token"
         const val LOGIN = "$BASE_PATH/merchant/login"
         const val LOGOUT = "$BASE_PATH/merchant/logout"
+        const val LOGOUT_SESSION = "$BASE_PATH/merchant/logout-session"
         /** GET — состояние кабинета, DELETE — удаление кабинета владельцем (App Store 5.1.1(v)). */
         const val ME = "$BASE_PATH/merchant/me"
         const val LISTINGS = "$BASE_PATH/merchant/listings"
+        const val POSITIONS = "$BASE_PATH/merchant/positions"
+        const val PUBLICATION_HISTORY = "$BASE_PATH/merchant/publication-history"
         fun listing(id: Int) = "$LISTINGS/$id"
         const val ORDERS = "$BASE_PATH/merchant/orders"
         const val PICKUP = "$BASE_PATH/merchant/orders/pickup"
@@ -296,6 +307,10 @@ object Api {
 @Serializable
 data class ComingSoonResponse(val venues: List<com.sarqyt.model.ComingSoonVenue> = emptyList())
 
+/** Лента «Новости Sarqyt». Пустой список — блок на главной не показывается. */
+@Serializable
+data class NewsResponse(val posts: List<com.sarqyt.model.NewsPost> = emptyList())
+
 /**
  * Режим работы сервера. Клиент спрашивает его на старте, чтобы честно
  * подписать экран оплаты, а не догадываться по своей сборке.
@@ -317,6 +332,11 @@ data class ServerInfo(
     val minIosAppVersion: String? = null,
     val latestAndroidAppVersion: String? = null,
     val minAndroidAppVersion: String? = null,
+    /** Минимумы кабинета Sarqyt Partner: у него свои номера версий. Пусто — не требуем. */
+    val minPartnerIosAppVersion: String? = null,
+    val minPartnerAndroidAppVersion: String? = null,
+    /** Последняя версия Partner в Play: у Google нет публичного lookup, как у Apple. */
+    val latestPartnerAndroidAppVersion: String? = null,
     /**
      * Версия, ниже которой клиент дальше не пускают.
      *
@@ -423,9 +443,16 @@ object ErrorCode {
  *
  * @param platform `ios` или `android`: сервер шлёт через FCM на обе, но
  * формат уведомления у платформ разный.
+ * @param marketing согласие на рекламные пуши (новые боксы, рассылки).
+ * По умолчанию `false`: закон о рекламе требует предварительного согласия,
+ * и старые версии приложения, не знающие о поле, рекламы не получают.
  */
 @Serializable
-data class PushTokenRequest(val token: String, val platform: String = "")
+data class PushTokenRequest(val token: String, val platform: String = "", val marketing: Boolean = false)
+
+/** Optional token only identifies a legacy push registration, never the session to revoke. */
+@Serializable
+data class LogoutSessionRequest(val pushToken: String? = null)
 
 @Serializable
 data class RequestCodeRequest(val email: String)
@@ -890,7 +917,8 @@ data class MerchantOrderDto(
 data class MerchantStateResponse(
     val merchant: MerchantDto,
     val listings: List<Listing>,
-    val orders: List<MerchantOrderDto>
+    val orders: List<MerchantOrderDto>,
+    val positions: List<SavedPosition> = emptyList(),
 )
 
 @Serializable
@@ -1021,12 +1049,11 @@ data class ContractDto(
     /**
      * Проверена ли цепочка до корня НУЦ РК.
      *
-     * Отдельно от статуса: подпись бывает математически верной, но
-     * выпущенной не тем УЦ. Если корневые сертификаты на сервер не
-     * положены, подпись принимается, но этот признак остаётся ложным —
-     * и панель показывает, что цепочку никто не проверял.
+     * Доверие подтверждается SIGEX или локальной проверкой корней НУЦ.
+     * Новые подписи без подтверждения доверия не принимаются.
      */
-    val chainVerified: Boolean = false
+    val chainVerified: Boolean = false,
+    val sigexDocumentUrl: String = ""
 )
 
 /**
@@ -1059,7 +1086,9 @@ data class MobileSignStartResponse(
     /** Тот же диплинк картинкой — для случая «кабинет на компьютере». */
     val qrSvg: String,
     /** Когда процедура протухнет, ISO. */
-    val expiresAt: String
+    val expiresAt: String,
+    val qrPngBase64: String = "",
+    val businessDeeplink: String = ""
 )
 
 /** Чем кончилось подписание с телефона. */

@@ -1,0 +1,40 @@
+{
+  "date": "2026-10-06",
+  "device": "iPhone 17 Pro simulator",
+  "os": "iOS 26.5",
+  "logical_size": [
+    402,
+    874
+  ],
+  "version": "1.2.7",
+  "build": 41,
+  "venue": "Délice",
+  "source": "live public catalogue",
+  "test_result": "passed",
+  "tests": 1,
+  "failures": 0,
+  "checks": [
+    "search Délice and open venue",
+    "keyboard dismissed when venue opens",
+    "map button visible, width >= 300 pt",
+    "tap opens Safari",
+    "2GIS page contains Щепкина"
+  ],
+  "map_destination": "Улица Щепкина, 42 к2",
+  "coordinates": {
+    "lat": 43.207916,
+    "lng": 76.876856
+  },
+  "url": "https://2gis.kz/almaty/geo/76.876856,43.207916?m=76.876856%2C43.207916%2F17",
+  "fixes": [
+    "full-width 48 dp map button instead of wrapped text in narrow fact column",
+    "city and map viewport in 2GIS URL",
+    "clear search focus when opening venue"
+  ],
+  "limitations": [
+    "native installed 2GIS app not available in simulator; web fallback verified",
+    "displayed distance 7.6 km reflects simulator catalogue origin, not the user screenshot origin"
+  ],
+  "result_bundle": "/private/tmp/sarqyt-2gis-review-fixed-2.xcresult",
+  "reference": "https://help.2gis.ru/question/razrabotchikam-zapusk-ideystviya-vmobilnom-prilozhenii-cherez-deeplink"
+}

@@ -1,5 +1,12 @@
 package com.sarqyt.server.service
 
+import com.sarqyt.api.SavedPosition
+import com.sarqyt.api.PublishPositionRequest
+import com.sarqyt.api.PublicationHistoryEntry
+import com.sarqyt.api.PublicationHistoryResponse
+import com.sarqyt.server.db.SavedPositions
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.MerchantDto
 import com.sarqyt.api.MerchantOrderDto
@@ -21,7 +28,9 @@ import com.sarqyt.server.db.Listings
 import com.sarqyt.server.db.Merchants
 import com.sarqyt.server.db.Orders
 import com.sarqyt.server.db.PartnerApplications
+import com.sarqyt.server.db.Payments
 import com.sarqyt.server.db.Payouts
+import com.sarqyt.api.PaymentStatus
 import com.sarqyt.server.db.Sessions
 import com.sarqyt.server.db.Users
 import org.jetbrains.exposed.sql.*
@@ -138,6 +147,62 @@ class MerchantService(private val config: Config) {
         Sessions.deleteWhere { (Sessions.subjectType eq "merchant") and (Sessions.subjectId eq merchantId) }
     }
 
+    fun positions(merchantId: String): List<SavedPosition> = transaction {
+        SavedPositions.selectAll().where { SavedPositions.merchantId eq merchantId }
+            .map { Json.decodeFromString<SavedPosition>(it[SavedPositions.payload]) }
+            .sortedBy { it.title.lowercase() }
+    }
+
+    fun savePosition(merchantId: String, position: SavedPosition): SavedPosition = transaction {
+        if (!Regex("[a-zA-Z0-9-]{1,80}").matches(position.id) || position.title.trim().length !in 2..120 ||
+            position.description.length > 500 || position.price <= 0 || position.oldPrice <= position.price ||
+            position.photoUrl.isBlank() || position.photoUrl.length > 500) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Укажите название, фото и цену ниже обычной")
+        }
+        val time = Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")
+        if (!time.matches(position.from) || !time.matches(position.to) || position.from >= position.to) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Проверьте время выдачи")
+        }
+        val saved = position.copy(title = position.title.trim(), description = position.description.trim(), photoUrl = cleanPhotoUrl(position.photoUrl))
+        // Venue lock makes retrying the first save safe on all supported databases.
+        Merchants.selectAll().where { Merchants.id eq merchantId }.forUpdate().firstOrNull()
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Заведение не найдено")
+        val updated = SavedPositions.update({ (SavedPositions.merchantId eq merchantId) and (SavedPositions.positionId eq saved.id) }) {
+            it[payload] = Json.encodeToString(saved)
+        }
+        if (updated == 0) SavedPositions.insert {
+            it[SavedPositions.merchantId] = merchantId
+            it[positionId] = saved.id
+            it[payload] = Json.encodeToString(saved)
+        }
+        saved
+    }
+
+    fun deletePosition(merchantId: String, id: String) = transaction {
+        SavedPositions.deleteWhere { (SavedPositions.merchantId eq merchantId) and (positionId eq id) }
+        Unit
+    }
+
+    fun publishPosition(merchantId: String, id: String, request: PublishPositionRequest): Listing {
+        if (request.requestId.isBlank()) throw ApiException(400, ErrorCode.VALIDATION, "Нужен ключ публикации")
+        val position = positions(merchantId).firstOrNull { it.id == id }
+            ?: throw ApiException(404, ErrorCode.VALIDATION, "Сохранённая позиция не найдена")
+        return createListing(merchantId, position.description, position.price, position.oldPrice,
+            request.bags, request.date, position.from, position.to, position.kind, position.title,
+            position.photoUrl, request.requestId)
+    }
+
+    /** Includes withdrawn and expired publications; deleting a template never deletes these rows. */
+    fun publicationHistory(merchantId: String, before: Int? = null): PublicationHistoryResponse = transaction {
+        val rows = Listings.join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
+            .selectAll().where {
+                (Listings.merchantId eq merchantId) and (before?.let { Listings.id less it.toLong() } ?: Op.TRUE)
+            }.orderBy(Listings.id to SortOrder.DESC).limit(51).toList()
+        PublicationHistoryResponse(rows.take(50).map {
+            PublicationHistoryEntry(it.toListing(), it[Listings.pickupFrom].atZone(KZ_ZONE).toLocalDate().toString(), it[Listings.active])
+        }, if (rows.size > 50) rows[49][Listings.id].value.toInt() else null)
+    }
+
     /**
      * Боксы заведения в кабинете.
      *
@@ -166,6 +231,30 @@ class MerchantService(private val config: Config) {
             }
             .orderBy(Listings.pickupFrom to SortOrder.ASC)
             .map { it.toListing() }
+            .withReserved()
+    }
+
+    /**
+     * Проставить [Listing.bagsReserved] — сколько боксов держат живые платежи.
+     *
+     * Без этого кабинет считал брошенную оплату продажей: 3 выставлено,
+     * один купили, второй покупатель открыл оплату — и «осталось 1»
+     * выглядело как ошибка остатка, хотя через несколько минут бокс
+     * возвращался на витрину сам.
+     */
+    private fun List<Listing>.withReserved(): List<Listing> {
+        if (isEmpty()) return this
+        val count = Payments.listingId.count()
+        val reserved = Payments.select(Payments.listingId, count)
+            .where { (Payments.listingId inList map { it.id.toLong() }) and (Payments.status eq PaymentStatus.PENDING) }
+            .groupBy(Payments.listingId)
+            .associate { it[Payments.listingId] to it[count].toInt() }
+        return map { listing ->
+            val held = reserved[listing.id.toLong()] ?: 0
+            // Не больше, чем реально снято с витрины: старые PENDING без
+            // резерва не должны уводить «продано» в минус.
+            listing.copy(bagsReserved = held.coerceAtMost((listing.bagsTotal - listing.bagsLeft).coerceAtLeast(0)))
+        }
     }
 
     /**
@@ -389,6 +478,7 @@ class MerchantService(private val config: Config) {
             .selectAll().where { Listings.id eq listingId }
             .limit(1)
             .map { it.toListing() }
+            .withReserved()
             .first()
     }
 

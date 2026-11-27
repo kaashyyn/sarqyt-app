@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Verified Docker rollback image names in two deployment reports"
+condition = "AND"
+paths = ['''(^|/)(docs/partner-fix-2026-09-21/README\.md|store/play/partner-release-2026-09-25/README\.md)$''']
+regexTarget = "match"
+regexes = ['''sarqyt-api:before-partner-202609(21|25)`''']

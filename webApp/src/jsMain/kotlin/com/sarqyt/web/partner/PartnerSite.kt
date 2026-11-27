@@ -47,7 +47,7 @@ fun PartnerSite() {
     val scope = rememberCoroutineScope()
     val api = remember { WebApi() }
     val store = remember { PartnerStore(api, scope) }
-    var route by remember { mutableStateOf(if (window.location.hash == "#login") Route.LOGIN else Route.JOIN) }
+    var route by remember { mutableStateOf(if (window.location.hash == "#login" || store.hasSavedSession) Route.LOGIN else Route.JOIN) }
     var theme by remember { mutableStateOf(localStorage["sq.theme"] ?: "dark") }
 
     LaunchedEffect(theme) {

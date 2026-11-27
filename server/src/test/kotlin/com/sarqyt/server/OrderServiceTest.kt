@@ -311,6 +311,23 @@ class OrderServiceTest {
     }
 
     @Test
+    fun `кабинет отличает неоплаченный резерв от продажи`() {
+        buy()
+        val pending = orders.initPayment(userId, listingId)
+
+        val held = merchants.listings(shopId).single()
+        assertEquals(0, held.bagsLeft)
+        assertEquals(1, held.bagsSold, "оплачен только один бокс")
+        assertEquals(1, held.bagsReserved, "второй ждёт оплаты, а не продан")
+
+        assertTrue(orders.cancelPayment(userId, pending.paymentId))
+        val released = merchants.listings(shopId).single()
+        assertEquals(1, released.bagsLeft)
+        assertEquals(1, released.bagsSold)
+        assertEquals(0, released.bagsReserved)
+    }
+
+    @Test
     fun `повторный отказ не возвращает бокс дважды`() {
         val intent = orders.initPayment(userId, listingId)
         assertTrue(orders.cancelPayment(userId, intent.paymentId))

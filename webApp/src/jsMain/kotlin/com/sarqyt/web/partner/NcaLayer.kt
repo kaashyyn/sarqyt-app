@@ -47,7 +47,7 @@ object NcaLayer {
     /** Ссылка на установку — единственное, что можно предложить, если его нет. */
     const val INSTALL_URL = "https://pki.gov.kz/ncalayer/"
 
-    /** NCALayer не отвечает: не установлен или не запущен. */
+    /** Браузер не смог подключиться: запуск программы, TLS или разрешения браузера. */
     class NotRunning : Exception("NCALayer не отвечает")
 
     /** Человек закрыл окно выбора ключа. Это не ошибка, а отказ. */
@@ -67,8 +67,17 @@ object NcaLayer {
     suspend fun signCms(documentBase64: String): String = suspendCancellableCoroutine { cont ->
         val socket = WebSocket(URL)
         var answered = false
+        val connectTimer = window.setTimeout({
+            if (!answered) {
+                answered = true
+                cont.resumeWithException(NotRunning())
+                runCatching { socket.close() }
+            }
+        }, 10_000)
 
         socket.onopen = {
+            window.clearTimeout(connectTimer)
+            if (!answered) {
             val request = buildJsonObject {
                 put("module", JsonPrimitive("kz.gov.pki.knca.basics"))
                 put("method", JsonPrimitive("sign"))
@@ -107,32 +116,45 @@ object NcaLayer {
                 )
             }
             socket.send(request.toString())
+            }
         }
 
         socket.onmessage = { event ->
             if (!answered) {
-                answered = true
                 val text = event.asDynamic().data as? String
                 runCatching { parse(text.orEmpty()) }
-                    .onSuccess { cont.resume(it) }
-                    .onFailure { cont.resumeWithException(it) }
+                    .onSuccess { signature ->
+                        // NCALayer first sends its version, independently of our
+                        // request. Only the following signing result completes it.
+                        if (signature != null) {
+                            answered = true
+                            cont.resume(signature)
+                            socket.close()
+                        }
+                    }
+                    .onFailure {
+                        answered = true
+                        cont.resumeWithException(it)
+                        socket.close()
+                    }
+            }
+            Unit
+        }
+
+        // WebSocket errors do not distinguish a stopped application from
+        // TLS, CSP or browser local-network permission failures.
+        socket.onerror = {
+            window.clearTimeout(connectTimer)
+            if (!answered) {
+                answered = true
+                cont.resumeWithException(NotRunning())
                 socket.close()
             }
             Unit
         }
 
-        // Ошибка сокета означает ровно одно: NCALayer не слушает порт.
-        // Отличить «не установлен» от «не запущен» браузер не даёт,
-        // и человеку это различие всё равно ничего не меняет.
-        socket.onerror = {
-            if (!answered) {
-                answered = true
-                cont.resumeWithException(NotRunning())
-            }
-            Unit
-        }
-
         socket.onclose = {
+            window.clearTimeout(connectTimer)
             if (!answered) {
                 answered = true
                 cont.resumeWithException(NotRunning())
@@ -140,18 +162,27 @@ object NcaLayer {
             Unit
         }
 
-        cont.invokeOnCancellation { runCatching { socket.close() } }
+        cont.invokeOnCancellation {
+            window.clearTimeout(connectTimer)
+            answered = true
+            runCatching { socket.close() }
+        }
     }
 
     /**
-     * Ответ NCALayer.
+     * Ответ NCALayer. null означает служебное приветствие, а не подпись.
      *
      * Успех — `{"status":true,"body":{"result":"<base64>"}}`; поля `result`
      * может не быть вовсе — это и означает «человек закрыл окно». Ошибка
      * приходит как `{"status":false,"message":…}`.
      */
-    private fun parse(raw: String): String {
+    private fun parse(raw: String): String? {
         val json = Json.parseToJsonElement(raw).jsonObject
+        val greeting = json["result"] as? JsonObject
+        val version = greeting?.get("version") as? JsonPrimitive
+        if ("status" !in json && version?.isString == true && !version.content.isBlank()) {
+            return null
+        }
         val ok = json["status"]?.jsonPrimitive?.contentOrNull?.toBoolean() ?: false
         if (!ok) {
             val message = json["message"]?.jsonPrimitive?.contentOrNull

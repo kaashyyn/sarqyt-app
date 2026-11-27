@@ -196,6 +196,9 @@ internal fun ResultRow.toListing(): Listing = Listing(
     // вчерашние боксы сами, не дожидаясь ответа каталога.
     expiresAt = this[Listings.pickupTo].epochSecond,
     startsAt = this[Listings.pickupFrom].epochSecond,
+    // Кто продавец по закону: реквизиты заведения из договора.
+    sellerName = this[Merchants.payoutName],
+    sellerBin = this[Merchants.payoutBin],
 )
 
 /**

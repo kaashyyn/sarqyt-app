@@ -830,6 +830,24 @@ private fun ListingRow(
                 },
             )
         }
+        // Неоплаченный резерв отдельно от продаж: брошенная оплата иначе
+        // выглядит как бокс, пропавший из остатка.
+        if (!closed && l.bagsReserved > 0) {
+            Span({
+                classes(PS.sub)
+                attr("title", t(
+                    "Покупатель начал оплату. Если не оплатит, бокс вернётся на витрину сам.",
+                    "Сатып алушы төлемді бастады. Төлемесе, бокс витринаға өзі қайтады.",
+                    "A buyer started paying. If they don't pay, the box returns to sale automatically.",
+                ))
+            }) {
+                Text(t(
+                    "продано ${l.bagsSold} · ждут оплаты ${l.bagsReserved}",
+                    "сатылды ${l.bagsSold} · төлем күтуде ${l.bagsReserved}",
+                    "sold ${l.bagsSold} · awaiting payment ${l.bagsReserved}",
+                ))
+            }
+        }
 
         // «Изменить» стоит перед «Снять»: до сих пор исправить опечатку
         // в цене можно было только снятием, а вместе с боксом с витрины

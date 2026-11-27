@@ -19,9 +19,11 @@ import com.sarqyt.server.security.constantTimeEquals
 import com.sarqyt.server.security.hmacSha256
 import com.sarqyt.server.security.numericCode
 import com.sarqyt.server.security.RateLimiter
+import com.sarqyt.server.security.Totp
 import com.sarqyt.server.security.randomToken
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNull
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.minus
@@ -49,7 +51,7 @@ private const val MAX_ATTEMPTS = 5
 private const val RESEND_COOLDOWN_SECONDS = 60L
 
 /**
- * Попыток ввода кода на один адрес за сутки — по всем кодам вместе.
+ * Попыток ввода кода на адрес, назначение и сетевой источник за сутки.
  *
  * Пять попыток на код не останавливают перебор сами по себе: код можно
  * запрашивать заново раз в минуту, и за сутки набегает семь тысяч
@@ -66,16 +68,28 @@ private const val MAX_DAILY_ATTEMPTS = 20
  */
 private const val CODE_LENGTH = 6
 
+/**
+ * Редакция условий использования и политики конфиденциальности, под которой
+ * сейчас стоит сноска на экране входа. Меняется вместе с датой редакции
+ * в `webApp/.../terms.html` и `privacy.html`.
+ */
+const val LEGAL_TERMS_VERSION = "2026-11-12"
+
 class AuthService(
     private val config: Config,
     /** null — почта не подключена, код остаётся в логе сервера. */
     private val email: EmailGateway? = EmailGateway.fromConfig(config),
 ) {
+    enum class CodePurpose { USER, PARTNER, ADMIN }
+
+    private fun codeIdentity(address: String, purpose: CodePurpose): String =
+        if (purpose == CodePurpose.USER) address
+        else "${purpose.name.lowercase()}:${hmacSha256(config.codeHmacKey, address)}"
 
     private val algorithm: Algorithm = Algorithm.HMAC256(config.jwtSecret)
 
     /**
-     * Суточный лимит попыток на адрес. В памяти, как и остальные лимиты:
+     * Суточный лимит по адресу, назначению кода и IP. В памяти, как и остальные лимиты:
      * инстанс один, а перезапуск возвращает перебору не больше двадцати
      * попыток.
      */
@@ -98,7 +112,7 @@ class AuthService(
      * отменялось ближайшим деплоем.
      */
     @Volatile
-    private var adminSessionsRevokedAt: Instant? = loadAdminRevokedAt()
+    private var adminSessionsRevokedAt: Instant? = if (config.adminEnabled) loadAdminRevokedAt() else null
 
     /**
      * Когда мы последний раз записали присутствие каждого пользователя.
@@ -107,15 +121,13 @@ class AuthService(
      */
     private val lastTouch = ConcurrentHashMap<String, Instant>()
 
-    private fun loadAdminRevokedAt(): Instant? = runCatching {
-        transaction {
+    private fun loadAdminRevokedAt(): Instant? = transaction {
             ServerState.selectAll()
                 .where { ServerState.key eq ServerState.ADMIN_REVOKED_AT }
                 .limit(1)
                 .map { Instant.parse(it[ServerState.value]) }
                 .firstOrNull()
-        }
-    }.getOrNull()
+    }
 
     /**
      * Проверка пароля админки.
@@ -133,6 +145,76 @@ class AuthService(
     }
 
     /**
+     * Отпечаток текущего секрета TOTP для claim токена.
+     *
+     * Сменил секрет (потерял телефон) — все выданные под старым токены
+     * перестают приниматься сразу, без отдельного «выйти везде».
+     * Сам секрет в токен не попадает: только HMAC от него.
+     */
+    private fun adminTotpFingerprint(): String =
+        hmacSha256(config.codeHmacKey, "admin-totp:${config.adminTotpSecret}").take(32)
+
+    /**
+     * Токен админки выдан под тем вторым фактором, что настроен сейчас.
+     * Без второго фактора проверять нечего.
+     */
+    fun isAdminMfaClaimValid(mfa: Boolean?, totp: String?, email: String?): Boolean = when {
+        config.adminTotpEnabled -> mfa == true && constantTimeEquals(totp, adminTotpFingerprint())
+        config.adminMfaEmail.isNotBlank() -> mfa == true && email == config.adminMfaEmail
+        else -> true
+    }
+
+    /**
+     * Проверка кода из приложения-аутентификатора.
+     *
+     * Код живёт до полутора минут (окно ±1 шаг), и без учёта уже
+     * принятых его можно было бы подсмотреть через плечо и войти вторым.
+     * Поэтому запоминаем последний принятый шаг в базе — переживает
+     * перезапуск — и всё, что не новее его, отбиваем.
+     *
+     * Неверный код после верного пароля — значит, пароль у кого-то есть.
+     * Об этом сразу пишем в Telegram, а не ждём, пока набежит лимит.
+     */
+    fun verifyAdminTotp(code: String, ip: String, now: Instant = Instant.now()) {
+        check(config.adminTotpEnabled)
+        val step = Totp.matchStep(config.adminTotpSecret, code, now.epochSecond)
+        if (step == null) {
+            log.warn("Неверный код TOTP админки после верного пароля")
+            if (adminTotpAlerts.tryAcquire("admin")) {
+                transaction {
+                    queueTelegramAlert(
+                        config,
+                        "admin_totp_failed",
+                        "⚠️ Вход в админку: пароль верный, код из аутентификатора — нет. " +
+                            "Если это не вы — смените ADMIN_PASSWORD. Сеть: ${ip.take(45)}",
+                    )
+                }
+            }
+            throw ApiException(400, ErrorCode.INVALID_CODE, "Неверный код из приложения")
+        }
+        val accepted = transaction {
+            val last = ServerState.selectAll()
+                .where { ServerState.key eq ServerState.ADMIN_TOTP_LAST_STEP }
+                .forUpdate()
+                .limit(1)
+                .map { it[ServerState.value].toLongOrNull() }
+                .firstOrNull()
+            if (last != null && step <= last) return@transaction false
+            ServerState.upsert {
+                it[key] = ServerState.ADMIN_TOTP_LAST_STEP
+                it[value] = step.toString()
+            }
+            true
+        }
+        if (!accepted) {
+            throw ApiException(400, ErrorCode.INVALID_CODE, "Этот код уже использован — дождитесь следующего")
+        }
+    }
+
+    /** Одно оповещение о неверном TOTP в 10 минут: не заваливать чат при переборе. */
+    private val adminTotpAlerts = RateLimiter(1, Duration.ofMinutes(10), "")
+
+    /**
      * Отправка кода входа. Канал — почта: Telegram Gateway требует
      * предоплаты через Fragment, который в Казахстане недоступен, а письмо
      * доходит до любого человека и ничего не стоит.
@@ -145,15 +227,16 @@ class AuthService(
      * уходит в лог сервера: достать его оттуда можно, спросив API за чужой
      * адрес — нет.
      */
-    fun requestCode(rawEmail: String): String? {
+    fun requestCode(rawEmail: String, purpose: CodePurpose = CodePurpose.USER): String? {
         val address = normalizeEmail(rawEmail)
+        val identity = codeIdentity(address, purpose)
         val now = Instant.now()
-        val isAppReview = address == config.appReviewEmail && config.appReviewCode.isNotBlank()
+        val isAppReview = purpose == CodePurpose.USER && address == config.appReviewEmail && config.appReviewCode.isNotBlank()
         val code = if (isAppReview) config.appReviewCode else numericCode(CODE_LENGTH)
 
         transaction {
             val existing = LoginCodes.selectAll()
-                .where { LoginCodes.identity eq address }
+                .where { LoginCodes.identity eq identity }
                 .limit(1)
                 .firstOrNull()
             if (existing != null) {
@@ -171,8 +254,8 @@ class AuthService(
             }
 
             LoginCodes.upsert {
-                it[identity] = address
-                it[codeHash] = hmacSha256(config.codeHmacKey, "$address:$code")
+                it[LoginCodes.identity] = identity
+                it[codeHash] = hmacSha256(config.codeHmacKey, "$identity:$code")
                 it[expiresAt] = now.plus(CODE_TTL_MINUTES, ChronoUnit.MINUTES)
                 it[attempts] = 0
                 it[createdAt] = now
@@ -183,7 +266,7 @@ class AuthService(
         // похода в чужой API незачем, их у пула считанные штуки.
         // App Review не должен зависеть от доступа к внешнему почтовому ящику:
         // постоянный код хранится только в окружении и указан ревьюеру в ASC.
-        if (!isAppReview) deliver(address, code)
+        if (!isAppReview) deliver(address, code, identity)
 
         return if (config.smsCodeInResponse) code else null
     }
@@ -192,7 +275,7 @@ class AuthService(
      * Доставка. Неудача стирает выданный код: он всё равно никому не ушёл,
      * а живой человек не должен ждать минуту кулдауна из-за нашей ошибки.
      */
-    private fun deliver(address: String, code: String) {
+    private fun deliver(address: String, code: String, identity: String) {
         val gateway = email
         if (gateway == null) {
             // Код печатаем только там, где его и так отдают в ответе API, —
@@ -216,7 +299,7 @@ class AuthService(
             is EmailGateway.Outcome.Sent -> Unit
 
             is EmailGateway.Outcome.BadAddress -> {
-                forgetCode(address)
+                forgetCode(identity)
                 log.info("Провайдер не принял адрес {}: {}", maskEmail(address), outcome.reason)
                 throw ApiException(
                     400,
@@ -226,7 +309,7 @@ class AuthService(
             }
 
             is EmailGateway.Outcome.Failed -> {
-                forgetCode(address)
+                forgetCode(identity)
                 log.error("Код для {} не доставлен: {}", maskEmail(address), outcome.reason)
                 throw ApiException(
                     503,
@@ -243,9 +326,9 @@ class AuthService(
     }
 
     /** Проверка кода. Возвращает пользователя и признак «создан только что». */
-    fun verify(rawEmail: String, code: String): Pair<UserProfile, Boolean> {
+    fun verify(rawEmail: String, code: String, source: String = "service"): Pair<UserProfile, Boolean> {
         val address = normalizeEmail(rawEmail)
-        consumeCode(address, code)
+        consumeCode(address, code, source = source)
         return findOrCreateUser(address)
     }
 
@@ -258,43 +341,66 @@ class AuthService(
      * вместе с исключением «Неверный код»: в базе всегда оставался ноль,
      * и лимит в пять попыток на код не действовал вовсе.
      */
-    fun consumeCode(rawEmail: String, code: String) {
+    fun consumeCode(
+        rawEmail: String,
+        code: String,
+        purpose: CodePurpose = CodePurpose.USER,
+        source: String = "service",
+    ) {
         val address = normalizeEmail(rawEmail)
-        if (!dailyAttempts.tryAcquire(address)) {
-            if (bruteforceAlerts.tryAcquire(address)) {
+        val identity = codeIdentity(address, purpose)
+        // A caller cannot spend another person's daily budget before any code
+        // exists. Budgets are also scoped to the trusted network source so an
+        // attacker does not impose a day-long lock on the mailbox owner.
+        val exists = transaction { LoginCodes.selectAll().where { LoginCodes.identity eq identity }.limit(1).any() }
+        if (!exists) throw ApiException(400, ErrorCode.INVALID_CODE, "Код не запрашивали или он уже использован")
+        val attemptKey = hmacSha256(config.codeHmacKey, "$identity:${source.take(45)}")
+        if (!dailyAttempts.tryAcquire(attemptKey)) {
+            if (bruteforceAlerts.tryAcquire(attemptKey)) {
                 log.warn("Суточный лимит попыток ввода кода исчерпан для {}", maskEmail(address))
                 transaction {
                     queueTelegramAlert(
                         config,
                         "login_bruteforce",
                         "⚠️ Похоже на перебор кода входа: $MAX_DAILY_ATTEMPTS попыток за сутки " +
-                            "для ${maskEmail(address)}. Вход на этот адрес закрыт до завтра.",
+                            "для ${maskEmail(address)} с одного адреса сети. Ограничен источник попыток.",
                     )
                 }
             }
             throw ApiException(
                 429,
                 ErrorCode.TOO_MANY_REQUESTS,
-                "Слишком много попыток входа на этот адрес. Попробуйте завтра или напишите в поддержку.",
+                "Слишком много попыток с этой сети. Попробуйте позже или обратитесь в поддержку.",
             )
         }
-        transaction { checkCode(address, code) }?.let { throw it }
-        dailyAttempts.reset(address)
-        bruteforceAlerts.reset(address)
+        transaction { checkCode(identity, code) }?.let { throw it }
+        dailyAttempts.reset(attemptKey)
+        bruteforceAlerts.reset(attemptKey)
     }
 
     private fun findOrCreateUser(address: String): Pair<UserProfile, Boolean> = transaction {
         val existing = Users.selectAll().where { Users.email eq address }.limit(1).firstOrNull()
+        val now = Instant.now()
         if (existing != null) {
-            Users.update({ Users.email eq address }) { it[lastSeenAt] = Instant.now() }
+            Users.update({ Users.email eq address }) {
+                it[lastSeenAt] = now
+                // Вход по коду идёт под сноской об условиях — это и есть принятие
+                // действующей редакции. Время пишем только при смене редакции.
+                if (existing[Users.termsVersion] != LEGAL_TERMS_VERSION) {
+                    it[termsVersion] = LEGAL_TERMS_VERSION
+                    it[termsAcceptedAt] = now
+                }
+            }
             existing.toProfile() to false
         } else {
             val id = UUID.randomUUID().toString()
             Users.insert {
                 it[Users.id] = id
                 it[Users.email] = address
-                it[createdAt] = Instant.now()
-                it[lastSeenAt] = Instant.now()
+                it[createdAt] = now
+                it[lastSeenAt] = now
+                it[termsVersion] = LEGAL_TERMS_VERSION
+                it[termsAcceptedAt] = now
             }
             UserProfile(email = address) to true
         }
@@ -391,6 +497,8 @@ class AuthService(
         userId: String,
         subjectType: String = "user",
         device: DeviceInfo = DeviceInfo.UNKNOWN,
+        merchantOwnerEmail: String? = null,
+        adminMfa: Boolean = false,
     ): String {
         val now = Instant.now()
         val expires = when (subjectType) {
@@ -425,6 +533,19 @@ class AuthService(
             .withIssuer(config.jwtIssuer)
             .withClaim("sub", userId)
             .withClaim("typ", subjectType)
+            .apply {
+                if (subjectType == "merchant" && merchantOwnerEmail != null) {
+                    withClaim("owner_email", normalizeEmail(merchantOwnerEmail))
+                }
+                if (subjectType == "admin" && adminMfa) {
+                    withClaim("admin_mfa", true)
+                    if (config.adminTotpEnabled) {
+                        withClaim("admin_totp", adminTotpFingerprint())
+                    } else {
+                        withClaim("admin_email", config.adminMfaEmail)
+                    }
+                }
+            }
             // Идентификатор устройства. У токенов, выданных до появления
             // таблицы сессий, claim нет — они остаются действительными
             // до своего exp и гасятся только оптовым отзывом. Иначе
@@ -598,6 +719,48 @@ class AuthService(
         issuedAt != null && issuedAt.isAfter(revokedAt)
     }
 
+    /** A delayed offline logout must never revoke a session created by a later login. */
+    fun logoutSession(subjectType: String, subjectId: String, deviceId: String?, issuedAt: Instant?, pushToken: String? = null) = transaction {
+        require(subjectType == "user" || subjectType == "merchant")
+        if (pushToken != null && pushToken.length > 255) throw ApiException(400, ErrorCode.VALIDATION, "Некорректный push-токен")
+        if (deviceId != null) {
+            revokeSession(subjectType, subjectId, deviceId)
+            if (subjectType == "user") {
+                PushTokens.deleteWhere { (PushTokens.userId eq subjectId) and (PushTokens.sessionId eq deviceId) }
+            } else {
+                val pushes = com.sarqyt.server.db.MerchantPushTokens
+                pushes.deleteWhere { (pushes.merchantId eq subjectId) and (pushes.sessionId eq deviceId) }
+            }
+        } else {
+            // Legacy tokens have no per-device row. Move the cutoff only forward,
+            // and only to the signed issue time, never to the time this retry arrived.
+            val cutoff = issuedAt?.takeUnless { it.isAfter(Instant.now()) }
+                ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Сессия недействительна")
+            if (subjectType == "merchant") {
+                Merchants.update({ (Merchants.id eq subjectId) and
+                    (Merchants.sessionsRevokedAt.isNull() or (Merchants.sessionsRevokedAt less cutoff)) }) {
+                    it[sessionsRevokedAt] = cutoff
+                }
+            } else {
+                Users.update({ (Users.id eq subjectId) and
+                    (Users.sessionsRevokedAt.isNull() or (Users.sessionsRevokedAt less cutoff)) }) {
+                    it[sessionsRevokedAt] = cutoff
+                }
+            }
+            Sessions.update({ (Sessions.subjectType eq subjectType) and (Sessions.subjectId eq subjectId) and
+                (Sessions.issuedAt lessEq cutoff) and Sessions.revokedAt.isNull() }) { it[revokedAt] = Instant.now() }
+        }
+        if (pushToken != null) {
+            if (subjectType == "user") {
+                PushTokens.deleteWhere { (PushTokens.userId eq subjectId) and (PushTokens.token eq pushToken) and PushTokens.sessionId.isNull() }
+            } else {
+                val pushes = com.sarqyt.server.db.MerchantPushTokens
+                pushes.deleteWhere { (pushes.merchantId eq subjectId) and (pushes.token eq pushToken) and pushes.sessionId.isNull() }
+            }
+        }
+        Unit
+    }
+
     /** Выход со всех устройств. */
     fun revokeSessions(subjectType: String, subjectId: String) = transaction {
         val now = Instant.now()
@@ -669,7 +832,14 @@ class AuthService(
      * вошёл другой аккаунт, прежний владелец рассылку на это устройство
      * теряет — иначе ему продолжали бы приходить чужие уведомления.
      */
-    fun registerPushToken(userId: String, token: String, platform: String) = transaction {
+    fun registerPushToken(
+        userId: String,
+        token: String,
+        platform: String,
+        session: String? = null,
+        marketing: Boolean = false,
+    ) = transaction {
+        lockPushSession("user", userId, session)
         val clean = token.trim()
         if (clean.isEmpty() || clean.length > 255) {
             throw ApiException(400, ErrorCode.VALIDATION, "Некорректный push-токен")
@@ -681,9 +851,26 @@ class AuthService(
             it[PushTokens.userId] = userId
             it[PushTokens.token] = clean
             it[PushTokens.platform] = kind
+            it[PushTokens.sessionId] = session
             it[createdAt] = Instant.now()
         }
+        // Согласие на рекламные пуши — отдельный тумблер в приложении. Старые
+        // версии поле не присылают: для них это «нет», рекламы они не получат.
+        val consentAt = Users.selectAll().where { Users.id eq userId }.limit(1).firstOrNull()?.get(Users.marketingPushAt)
+        if (marketing && consentAt == null) {
+            Users.update({ Users.id eq userId }) { it[marketingPushAt] = Instant.now() }
+        } else if (!marketing && consentAt != null) {
+            Users.update({ Users.id eq userId }) { it[marketingPushAt] = null }
+        }
         Unit
+    }
+
+    private fun lockPushSession(subjectType: String, subjectId: String, session: String?) {
+        if (session == null) return
+        val row = Sessions.selectAll().where { Sessions.id eq session }.forUpdate().singleOrNull()
+        if (row == null || row[Sessions.subjectType] != subjectType || row[Sessions.subjectId] != subjectId || row[Sessions.revokedAt] != null) {
+            throw ApiException(401, ErrorCode.UNAUTHORIZED, "Сессия недействительна")
+        }
     }
 
     /** Выход на одном устройстве: пуши на него больше не идут. */
@@ -695,6 +882,35 @@ class AuthService(
     /** Выход со всех устройств гасит и рассылку на все устройства. */
     fun clearPushTokens(userId: String) = transaction {
         PushTokens.deleteWhere { PushTokens.userId eq userId }
+        Unit
+    }
+
+    fun registerMerchantPushToken(merchantId: String, token: String, platform: String, session: String? = null) = transaction {
+        lockPushSession("merchant", merchantId, session)
+        val clean = token.trim()
+        val kind = platform.trim().lowercase()
+        if (clean.isEmpty() || clean.length > 255 || kind !in setOf("ios", "android"))
+            throw ApiException(400, ErrorCode.VALIDATION, "Некорректный push-токен или платформа")
+        com.sarqyt.server.db.MerchantPushTokens.deleteWhere { com.sarqyt.server.db.MerchantPushTokens.token eq clean }
+        com.sarqyt.server.db.MerchantPushTokens.insert {
+            it[com.sarqyt.server.db.MerchantPushTokens.merchantId] = merchantId
+            it[com.sarqyt.server.db.MerchantPushTokens.token] = clean
+            it[com.sarqyt.server.db.MerchantPushTokens.platform] = kind
+            it[com.sarqyt.server.db.MerchantPushTokens.sessionId] = session
+            it[createdAt] = Instant.now()
+        }
+        Unit
+    }
+
+    fun unregisterMerchantPushToken(merchantId: String, token: String) = transaction {
+        com.sarqyt.server.db.MerchantPushTokens.deleteWhere {
+            (com.sarqyt.server.db.MerchantPushTokens.merchantId eq merchantId) and (com.sarqyt.server.db.MerchantPushTokens.token eq token.trim())
+        }
+        Unit
+    }
+
+    fun clearMerchantPushTokens(merchantId: String) = transaction {
+        com.sarqyt.server.db.MerchantPushTokens.deleteWhere { com.sarqyt.server.db.MerchantPushTokens.merchantId eq merchantId }
         Unit
     }
 

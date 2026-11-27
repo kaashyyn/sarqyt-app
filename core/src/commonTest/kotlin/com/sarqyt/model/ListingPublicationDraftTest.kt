@@ -21,4 +21,13 @@ class ListingPublicationDraftTest {
         val first = draft.prepare(body)
         assertNotEquals(first.requestId, draft.prepare(body.copy(bags = 10)).requestId)
     }
+
+    @Test fun changingPickupDayCreatesNewPublicationAndRetryKeepsSelectedDay() {
+        val draft = ListingPublicationDraft()
+        val today = draft.prepare(body)
+        val tomorrow = draft.prepare(body.copy(date = "2026-09-23"))
+        assertEquals("2026-09-23", tomorrow.date)
+        assertNotEquals(today.requestId, tomorrow.requestId)
+        assertEquals(tomorrow, draft.prepare(body.copy(date = "2026-09-23")))
+    }
 }

@@ -9,6 +9,7 @@ import org.jetbrains.compose.web.dom.Button
 import org.jetbrains.compose.web.dom.Div
 import org.jetbrains.compose.web.dom.H1
 import org.jetbrains.compose.web.dom.H2
+import org.jetbrains.compose.web.dom.Img
 import org.jetbrains.compose.web.dom.P
 import org.jetbrains.compose.web.dom.Section
 import org.jetbrains.compose.web.dom.Span
@@ -45,6 +46,10 @@ fun ContractScreen(store: PartnerStore) {
             )
         }
 
+        store.contractError?.let { message ->
+            PartnerLoadError(message, store.contractLoading) { store.loadContract() }
+            return@Section
+        }
         if (contract == null) {
             Div({ classes(PS.card, PS.sectionGap) }) {
                 H2({ classes(PS.h2) }) {
@@ -127,11 +132,18 @@ fun ContractScreen(store: PartnerStore) {
                     Button({
                         classes(PS.btn, PS.btnGhost)
                         onClick { store.downloadSignature() }
-                    }) { Text(t("Скачать подпись (.p7s)", "Қолтаңбаны жүктеу (.p7s)", "Download signature (.p7s)")) }
+                    }) { Text(t("Скачать подписанный документ (.p7s)", "Қол қойылған құжатты жүктеу (.p7s)", "Download signed document (.p7s)")) }
+                    if (contract.sigexDocumentUrl.isNotBlank()) {
+                        A(href = contract.sigexDocumentUrl, attrs = {
+                            classes(PS.btn, PS.btnGhost)
+                            attr("target", "_blank")
+                            attr("rel", "noopener noreferrer")
+                        }) { Text(t("Открыть в SIGEX", "SIGEX-те ашу", "Open in SIGEX")) }
+                    }
                 } else {
                     Button({
                         classes(PS.btn, PS.btnPrimary)
-                        if (store.signing) attr("disabled", "")
+                        if (store.signing || store.mobileSignStarting || store.mobileSign != null) attr("disabled", "")
                         onClick { store.signContract() }
                     }) {
                         Text(
@@ -143,8 +155,25 @@ fun ContractScreen(store: PartnerStore) {
                     // обычно планшет и телефон, а не компьютер с NCALayer.
                     Button({
                         classes(PS.btn, PS.btnPrimary)
+                        if (store.signing || store.mobileSignStarting || store.mobileSign != null) attr("disabled", "")
                         onClick { store.startMobileSign() }
                     }) { Text(t("Подписать с телефона", "Телефоннан қол қою", "Sign from a phone")) }
+                }
+            }
+
+            if (store.signing) {
+                Button({ classes(PS.btn, PS.btnGhost); onClick { store.cancelDesktopSign() } }) {
+                    Text(t("Отмена", "Болдырмау", "Cancel"))
+                }
+            }
+
+            if (signed) {
+                P({ classes(PS.sub); style { property("margin-top", "12px") } }) {
+                    Text(t(
+                        "Файл .p7s содержит договор и вашу ЭЦП. PDF по кнопке «Скачать договор» — для чтения, без изображения подписи. Для просмотра закрытого документа в SIGEX войдите там через ЭЦП подписанта.",
+                        ".p7s файлы шарт пен сіздің ЭЦҚ-ңызды қамтиды. «Шартты жүктеу» түймесіндегі PDF оқуға арналған, қолтаңба суреті жоқ. SIGEX-тегі жабық құжатты көру үшін қол қоюшының ЭЦҚ-сымен кіріңіз.",
+                        "The .p7s file contains the contract and your digital signature. Download contract provides a readable PDF without a signature image. To view the private document in SIGEX, sign in there with the signer's digital signature."
+                    ))
                 }
             }
 
@@ -153,29 +182,37 @@ fun ContractScreen(store: PartnerStore) {
                     P({ classes(PS.sub) }) {
                         Text(
                             t(
-                                "Отсканируйте код камерой телефона — откроется eGov mobile с этим договором. " +
+                                "Отсканируйте код в eGov mobile или eGov Business, чтобы подписать этот договор. " +
                                     "Если кабинет открыт на самом телефоне, нажмите кнопку ниже.",
-                                "Кодты телефон камерасымен сканерлеңіз — осы шартпен eGov mobile ашылады. " +
+                                "Осы шартқа қол қою үшін кодты eGov mobile немесе eGov Business арқылы сканерлеңіз. " +
                                     "Кабинет телефонда ашық болса, төмендегі түймені басыңыз.",
-                                "Scan the code with your phone camera — eGov mobile opens with this contract. " +
+                                "Scan the code in eGov mobile or eGov Business to sign this contract. " +
                                     "If the dashboard is already on your phone, use the button below.",
                             ),
                         )
                     }
 
-                    // QR приходит готовым SVG с сервера — тем же кодом, что
-                    // рисует код выдачи. Второй рисовалки в бандле не нужно.
-                    Div({
-                        classes(PS.qrBox)
-                        ref { el ->
-                            el.innerHTML = session.qrSvg
-                            onDispose { }
+                    if (session.qrPngBase64.isNotBlank()) {
+                        Div({ classes(PS.qrBox) }) {
+                            Img(src = "data:image/png;base64,${session.qrPngBase64}", alt = "QR eGov", attrs = {
+                                style { property("width", "240px"); property("height", "240px") }
+                            })
                         }
-                    })
+                    } else {
+                        Div({
+                            classes(PS.qrBox)
+                            ref { el -> el.innerHTML = session.qrSvg; onDispose { } }
+                        })
+                    }
 
                     Div({ classes(PS.formActions) }) {
                         A(href = session.deeplink, attrs = { classes(PS.btn, PS.btnPrimary) }) {
                             Text(t("Открыть eGov mobile", "eGov mobile ашу", "Open eGov mobile"))
+                        }
+                        if (session.businessDeeplink.isNotBlank()) {
+                            A(href = session.businessDeeplink, attrs = { classes(PS.btn, PS.btnGhost) }) {
+                                Text(t("Открыть eGov Business", "eGov Business ашу", "Open eGov Business"))
+                            }
                         }
                         Button({
                             classes(PS.btn, PS.btnGhost)

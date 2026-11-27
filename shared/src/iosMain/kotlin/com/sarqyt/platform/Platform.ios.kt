@@ -136,6 +136,18 @@ actual fun shareFile(bytes: ByteArray, fileName: String, mimeType: String) {
     controller.presentViewController(share, animated = true, completion = null)
 }
 
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+actual fun shareText(text: String) {
+    val controller = topController() ?: return
+    val share = UIActivityViewController(listOf(text), null)
+    share.popoverPresentationController?.let { popover ->
+        popover.sourceView = controller.view
+        popover.sourceRect = controller.view.bounds
+        popover.permittedArrowDirections = 0uL
+    }
+    controller.presentViewController(share, animated = true, completion = null)
+}
+
 actual fun loadPartnerLanguage(): String = NSUserDefaults.standardUserDefaults.stringForKey("partner.language") ?: "RU"
 
 actual fun savePartnerLanguage(value: String) {

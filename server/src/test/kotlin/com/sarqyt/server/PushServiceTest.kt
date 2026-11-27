@@ -55,12 +55,13 @@ class PushServiceTest {
         }
     }
 
-    private fun user(id: String, city: String, token: String) {
+    private fun user(id: String, city: String, token: String, marketing: Boolean = true) {
         Users.insert {
             it[Users.id] = id
             it[email] = "$id@example.kz"
             it[Users.city] = city
             it[createdAt] = Instant.now()
+            if (marketing) it[marketingPushAt] = Instant.now()
         }
         PushTokens.insert {
             it[userId] = id
@@ -110,6 +111,16 @@ class PushServiceTest {
         assertEquals(setOf("tok-asan", "tok-maria"), sender.sent.map { it.first }.toSet())
         assertEquals("paul", sender.sent.first().second["merchantId"])
         assertEquals("new_listing", sender.sent.first().second["type"])
+    }
+
+    @Test
+    fun `без согласия на рекламу пуш о новом боксе не уходит`() {
+        transaction { user("dana", "almaty", "tok-dana", marketing = false) }
+        val sender = RecordingSender()
+
+        PushService(sender, clock = { noon }).deliverNewListing(listing("paul"))
+
+        assertTrue("tok-dana" !in sender.sent.map { it.first }, "Пуш о боксе — реклама: только по согласию")
     }
 
     @Test
@@ -165,6 +176,22 @@ class PushServiceTest {
 
         val left = transaction { PushTokens.selectAll().map { it[PushTokens.token] }.toSet() }
         assertEquals(setOf("tok-asan", "tok-erlan"), left)
+    }
+
+    @Test
+    fun `expired listings are never announced`() {
+        val sender = RecordingSender()
+        assertEquals(0, PushService(sender, clock = { noon.plus(Duration.ofDays(1)) }).deliverNewListing(listing("paul")))
+        assertTrue(sender.sent.isEmpty())
+    }
+
+    @Test
+    fun `one sender exception does not stop other recipients`() {
+        val sender = PushSender { token, _, _, _ ->
+            if (token == "tok-asan") throw IllegalStateException("network")
+            SendResult.OK
+        }
+        assertEquals(1, PushService(sender, clock = { noon }).deliverNewListing(listing("paul")))
     }
 
     @Test

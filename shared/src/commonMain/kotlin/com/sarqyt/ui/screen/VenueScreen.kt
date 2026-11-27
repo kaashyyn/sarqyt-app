@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +51,8 @@ import com.sarqyt.ui.i18n.boxTitle
 import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.SarqytReadableWidth
 import com.sarqyt.ui.theme.*
+import com.sarqyt.ui.icons.SqUi
+import androidx.compose.ui.draw.shadow
 
 /**
  * Страница заведения: всё, что оно выставило, и кто оно такое.
@@ -82,29 +86,22 @@ fun VenueScreen(
     reviewReports: ReviewReportState = ReviewReportState(),
     modifier: Modifier = Modifier,
 ) {
-    val isDark = LocalDarkTheme.current
-    val surface = if (isDark) DarkCard else SlateCard
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val subtle = if (isDark) DarkTextLight else SlateTextLight
-    val border = if (isDark) DarkBorder else SlateBorder
-
-    val distance = remember(venue.lat, venue.lng, origin) {
-        haversine(origin.lat, origin.lng, venue.lat, venue.lng)
-    }
+    val distanceKm = remember(venue.lat, venue.lng, origin) { distanceKm(origin, venue) }
     // Город приходит идентификатором («almaty»), а показывать надо название.
     val cityName = remember(venue.city) {
         City.ALL.find { it.id == venue.city }?.name ?: venue.city
     }
     val usualTime = remember(listings) { usualPickupStart(listings) }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(venue.venueKey) { focusManager.clearFocus(force = true) }
 
     var showReviews by remember { mutableStateOf(false) }
     val count = reviews?.count ?: venue.reviewCount
+    val rating = reviews?.rating?.takeIf { (reviews.count) > 0 } ?: venue.rating
+    val hasBoxes = listings.any { !it.soldOut }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(if (isDark) DarkBackground else SlateBackground)) {
-        // Планшет — не большой телефон. Шапка во всю ширину, растянутая
-        // на 1200 pt ландшафта, превращается в приплюснутую полосу, поэтому
-        // на широком экране фото становится карточкой в той же колонке.
+    BoxWithConstraints(modifier.fillMaxSize().background(Color.White)) {
+        // Планшет — не большой телефон: фото садится карточкой в колонку.
         val wide = maxWidth >= WideScreen
         LazyColumn(Modifier.fillMaxSize()) {
             item {
@@ -118,69 +115,73 @@ fun VenueScreen(
                 )
             }
 
-            // Три факта одной полосой, как в макете: оценка, где, когда.
+            // Три факта одной полосой: оценка, где, когда.
             readableItem {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .then(if (wide) Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)) else Modifier)
-                        .background(surface)
-                        .padding(vertical = 12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = Sq.Gutter, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Оценка без отзывов — значение по умолчанию в базе,
                     // а не мнение покупателей; выдавать его за рейтинг нельзя.
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { showReviews = true }.padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(6.dp)).background(if (count > 0) SarqytGreenDark else (if (isDark) DarkSurfaceAlt else Color(0xFFF1F5F9))).padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(SqIcons.Star, null, tint = if (count > 0) Color.White else muted, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (count > 0) venue.rating.formatOneDecimal() else "—", color = if (count > 0) Color.White else muted, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                        Text(
-                            if (count > 0) t("$count отзывов ›", "$count пікір ›", "$count reviews ›") else t("Нет отзывов", "Пікір жоқ", "No reviews"),
-                            color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    FactDivider(border)
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { openMap(venue.lat, venue.lng, venue.name) }.padding(vertical = 4.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(t("$distance км", "$distance км", "$distance km"), color = onSurface, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-                        Text(venue.address.ifBlank { cityName }, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    }
-                    FactDivider(border)
-                    Column(Modifier.weight(1f).padding(vertical = 4.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            if (listings.any { !it.soldOut }) t("Есть боксы", "Бокс бар", "Boxes out") else t("Разобрали", "Сатылып кетті", "All gone"),
-                            color = if (listings.any { !it.soldOut }) sarqytAccent() else muted,
-                            fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
-                        )
-                        Text(
-                            usualTime?.let { t("Выдача с $it", "$it бастап", "Pickup from $it") } ?: t("Выдача вечером", "Кешке беріледі", "Evening pickup"),
-                            color = muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
+                    VenueFact(
+                        modifier = Modifier.weight(1f),
+                        onClick = { showReviews = true },
+                        top = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(SqUi.Star, null, tint = if (count > 0) Sq.Star else Sq.Muted, modifier = Modifier.size(18.dp))
+                                Text(
+                                    if (count > 0) formatRating(rating) else t("Новое", "Жаңа", "New"),
+                                    color = Sq.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        },
+                        bottom = if (count > 0) t("$count отзывов ›", "$count пікір ›", "$count reviews ›") else t("Нет отзывов", "Пікір жоқ", "No reviews"),
+                    )
+                    FactDivider()
+                    VenueFact(
+                        modifier = Modifier.weight(1f),
+                        onClick = { openMap(venue.lat, venue.lng, venue.name) },
+                        top = { Text(distanceLabel(distanceKm), color = Sq.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                        bottom = venue.address.ifBlank { cityName },
+                    )
+                    FactDivider()
+                    VenueFact(
+                        modifier = Modifier.weight(1f),
+                        onClick = null,
+                        top = {
+                            Text(
+                                if (hasBoxes) t("Есть боксы", "Бокс бар", "Boxes out") else t("Разобрали", "Сатылып кетті", "All gone"),
+                                color = if (hasBoxes) Sq.GreenText else Sq.Muted,
+                                fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        bottom = usualTime?.let { t("Выдача с $it", "$it бастап", "Pickup from $it") } ?: t("Выдача вечером", "Кешке беріледі", "Evening pickup"),
+                    )
                 }
             }
 
             readableItem {
-                SectionTitle(
+                SqMapButton(venue, Modifier.padding(horizontal = Sq.Gutter).fillMaxWidth())
+            }
+
+            readableItem {
+                HomeSectionTitle(
                     if (listings.isEmpty()) t("Боксов сейчас нет", "Қазір бокс жоқ", "No boxes right now")
-                    else t("Доступные сюрприз-боксы", "Қолжетімді тосынсый бокстар", "Available surprise boxes"),
-                    onSurface,
+                    else t("Доступные боксы", "Қолжетімді бокстар", "Available boxes"),
+                    onAll = null,
                 )
             }
 
             items(listings, key = { it.id }) { listing ->
                 Readable {
-                    VenueListingCard(listing = listing, isDark = isDark, onClick = { onListingClick(listing) })
+                    BoxOfDayCard(
+                        listing = listing,
+                        venueImage = venue.imageUrl.takeIf { it.isNotBlank() },
+                        distance = null,
+                        width = null,
+                        onClick = { onListingClick(listing) },
+                        modifier = Modifier.padding(horizontal = Sq.Gutter, vertical = 6.dp),
+                    )
                 }
             }
 
@@ -192,7 +193,6 @@ fun VenueScreen(
                     hasBoxes = listings.isNotEmpty(),
                     isAlerted = isAlerted,
                     onAlertToggle = onAlertToggle,
-                    isDark = isDark,
                 )
             }
 
@@ -200,10 +200,10 @@ fun VenueScreen(
                 ReviewsSection(
                     reviews = reviews,
                     loading = reviewsLoading,
-                    isDark = isDark,
+                    isDark = false,
                     onReport = onReportReview,
                     reportState = reviewReports,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    modifier = Modifier.padding(horizontal = Sq.Gutter, vertical = 16.dp),
                 )
             }
 
@@ -215,17 +215,39 @@ fun VenueScreen(
         VenueReviewsSheet(
             reviews = reviews,
             loading = reviewsLoading,
-            isDark = isDark,
             onReport = onReportReview,
-                    reportState = reviewReports,
+            reportState = reviewReports,
             onDismiss = { showReviews = false },
         )
     }
 }
 
+/** Один факт в полосе под шапкой: крупное значение и подпись под ним. */
 @Composable
-private fun FactDivider(color: Color) {
-    Box(Modifier.width(1.dp).height(34.dp).background(color))
+private fun VenueFact(
+    modifier: Modifier,
+    onClick: (() -> Unit)?,
+    top: @Composable () -> Unit,
+    bottom: String,
+) {
+    Column(
+        modifier
+            .clip(Sq.Shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        top()
+        Text(
+            bottom, color = Sq.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun FactDivider() {
+    Box(Modifier.width(1.dp).height(34.dp).background(Sq.Divider))
 }
 
 /** Отзывы по нажатию на оценку — отдельной шторкой, не пролистывая страницу. */
@@ -234,7 +256,6 @@ private fun FactDivider(color: Color) {
 private fun VenueReviewsSheet(
     reviews: MerchantReviews?,
     loading: Boolean,
-    isDark: Boolean,
     onReport: (String) -> Unit,
     onDismiss: () -> Unit,
     reportState: ReviewReportState = ReviewReportState(),
@@ -242,78 +263,21 @@ private fun VenueReviewsSheet(
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = if (isDark) DarkCard else SlateCard,
+        shape = Sq.SheetShape,
+        containerColor = Color.White,
+        scrimColor = Sq.Scrim,
     ) {
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = sqSheetHeight(0.85f))) {
             item {
                 ReviewsSection(
                     reviews = reviews,
                     loading = loading,
-                    isDark = isDark,
+                    isDark = false,
                     onReport = onReport,
                     reportState = reportState,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
+                    modifier = Modifier.padding(start = Sq.Gutter, end = Sq.Gutter, bottom = 32.dp),
                 )
             }
-        }
-    }
-}
-
-/** Карточка бокса как в макете: фото с остатком, название, окно выдачи и цена. */
-@Composable
-private fun VenueListingCard(listing: Listing, isDark: Boolean, onClick: () -> Unit) {
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val subtle = if (isDark) DarkTextLight else SlateTextLight
-    Column(
-        Modifier
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (isDark) DarkCard else SlateCard)
-            .border(1.dp, if (isDark) DarkBorder else SlateBorder, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Box(Modifier.fillMaxWidth().height(150.dp)) {
-            AsyncImage(
-                model = listing.imageUrl,
-                contentDescription = listing.headline,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (listing.soldOut) Color(0xFFF1F5F9) else Color(0xFFFEF3C7))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    if (listing.soldOut) t("Разобрали", "Сатылып кетті", "All gone") else t("Осталось ${listing.bagsLeft}", "${listing.bagsLeft} қалды", "${listing.bagsLeft} left"),
-                    color = if (listing.soldOut) SlateTextMuted else Color(0xFF166534),
-                    fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
-                )
-            }
-        }
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(listing.boxTitle(), color = onSurface, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${listing.pickupLabel()} • ${t("Самовывоз", "Өзі алып кету", "Pickup")}",
-                    color = muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            // Цена бокса — та же, что на карточке в ленте; итог со сбором
-            // называют карточка бокса и экран оплаты.
-            if (listing.oldPrice > 0) {
-                Text("${listing.oldPrice.formatTenge()} ₸", color = subtle, fontSize = 13.sp, textDecoration = TextDecoration.LineThrough)
-                Spacer(Modifier.width(6.dp))
-            }
-            Text("${listing.price.formatTenge()} ₸", color = sarqytAccent(), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
 }
@@ -322,12 +286,11 @@ private fun VenueListingCard(listing: Listing, isDark: Boolean, onClick: () -> U
 private val WideScreen = 700.dp
 
 /**
- * Шапка страницы: фото заведения с его названием.
+ * Шапка страницы: фото заведения, его логотип и название.
  *
- * На телефоне — во всю ширину экрана, край в край: так это выглядит
- * в любом приложении с карточкой места. На планшете тот же приём даёт
- * широкую низкую полосу, поэтому фото садится в карточку читаемой
- * ширины — с полями, скруглением и отступом от статус-бара.
+ * На телефоне — во всю ширину, край в край; на планшете фото садится
+ * в карточку читаемой ширины. Кнопки — белые кружки редизайна, как на
+ * фото в карточке товара.
  */
 @Composable
 private fun VenueHero(
@@ -338,59 +301,55 @@ private fun VenueHero(
     onBack: () -> Unit,
     onToggleFavourite: () -> Unit,
 ) {
-    val shape = if (wide) RoundedCornerShape(28.dp) else RoundedCornerShape(0.dp)
+    val shape = if (wide) Sq.CardShape else RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
     val frame = if (wide) {
         Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp).height(300.dp)
     } else {
-        Modifier.height(230.dp)
+        Modifier.height(260.dp)
     }
     Readable {
-        Box(Modifier.fillMaxWidth().then(frame).clip(shape)) {
+        Box(Modifier.fillMaxWidth().then(frame).clip(shape).background(Sq.Field)) {
             AsyncImage(
                 model = venue.imageUrl,
                 contentDescription = venue.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            // Затемнение сверху и снизу: сверху под ним лежат кнопки,
-            // снизу — название. На светлом кадре белое по белому пропадает.
+            // Затемнение снизу: на светлом кадре белое название пропадает.
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, Color.Black.copy(alpha = 0.75f)),
+                        listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.7f)),
                     ),
                 ),
             )
-            // На телефоне шапка уходит под статус-бар, и отступ нужен самим
-            // кнопкам; на планшете его уже взяла на себя рамка карточки.
             val topInset = if (wide) Modifier else Modifier.statusBarsPadding()
-            RoundIconButton(
-                icon = SqIcons.ArrowBack,
+            HeroButton(
+                icon = { com.sarqyt.ui.theme.SqChevron(rotation = -90f, tint = Sq.Ink) },
                 description = t("Назад", "Артқа", "Back"),
                 onClick = onBack,
-                modifier = Modifier.align(Alignment.TopStart).then(topInset).padding(14.dp),
+                modifier = Modifier.align(Alignment.TopStart).then(topInset).padding(12.dp),
             )
-            RoundIconButton(
-                icon = if (isFavourite) SqIcons.Favorite else SqIcons.FavoriteBorder,
+            HeroButton(
+                icon = {
+                    Icon(
+                        if (isFavourite) SqUi.Heart else SqUi.HeartOutline, null,
+                        tint = if (isFavourite) Sq.Red else Sq.Ink, modifier = Modifier.size(20.dp),
+                    )
+                },
                 description = if (isFavourite) {
                     t("Убрать из избранного", "Таңдаулыдан алу", "Remove from favourites")
                 } else {
                     t("В избранное", "Таңдаулыға", "Add to favourites")
                 },
-                tint = if (isFavourite) Color(0xFFFF7257) else Color.White,
                 onClick = onToggleFavourite,
-                modifier = Modifier.align(Alignment.TopEnd).then(topInset).padding(14.dp),
+                modifier = Modifier.align(Alignment.TopEnd).then(topInset).padding(12.dp),
             )
             Row(
-                Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 16.dp),
+                Modifier.align(Alignment.BottomStart).padding(horizontal = Sq.Gutter, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.size(52.dp).clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AsyncImage(model = venue.imageUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                }
+                SqVenueAvatar(venue.name, venue.imageUrl.takeIf { it.isNotBlank() }, size = 52.dp, ring = 3.dp)
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
@@ -398,15 +357,14 @@ private fun VenueHero(
                         color = Color.White,
                         fontSize = 24.sp,
                         lineHeight = 28.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         "${venue.category.title()} · $cityName",
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 14.sp,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
@@ -415,13 +373,28 @@ private fun VenueHero(
     }
 }
 
+/** Белая круглая кнопка на фото — как «закрыть» и «сердечко» в карточке товара. */
+@Composable
+private fun HeroButton(
+    icon: @Composable () -> Unit,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .size(40.dp)
+            .shadow(6.dp, CircleShape)
+            .clip(CircleShape)
+            .background(Color.White)
+            .clickable(onClickLabel = description, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { icon() }
+}
+
 /**
  * Содержимое страницы в колонке читаемой ширины по центру окна.
- *
- * Во всю ширину идёт только фото-шапка. Строка бокса, растянутая на
- * планшете в ландшафте на 1200 pt, превращается в название слева, цену
- * справа и метр пустоты между ними — читать её глазами приходится в два
- * захода.
+ * Во всю ширину идёт только фото-шапка.
  */
 @Composable
 private fun Readable(content: @Composable () -> Unit) {
@@ -432,39 +405,6 @@ private fun Readable(content: @Composable () -> Unit) {
 
 private fun LazyListScope.readableItem(content: @Composable () -> Unit) {
     item { Readable(content) }
-}
-
-@Composable
-private fun SectionTitle(text: String, color: Color) {
-    Text(
-        text,
-        color = color,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
-    )
-}
-
-@Composable
-private fun RoundIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color = Color.White,
-) {
-    Box(
-        modifier = modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            // Тёмная подложка, а не голая иконка: фото у заведений разные,
-            // и белая стрелка на светлом кадре пропадает совсем.
-            .background(Color(0xFF0B1F18).copy(alpha = 0.62f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(20.dp))
-    }
 }
 
 /**
@@ -482,21 +422,17 @@ private fun VenueAlertCard(
     hasBoxes: Boolean,
     isAlerted: Boolean,
     onAlertToggle: () -> Unit,
-    isDark: Boolean,
 ) {
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
     Column(
         modifier = Modifier
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = Sq.Gutter, vertical = 12.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (isDark) DarkSurfaceAlt else SarqytGreenExtraLight)
-            .border(1.dp, sarqytAccent().copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+            .clip(Sq.CardShape)
+            .background(Sq.Mint)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(SqIcons.Schedule, null, tint = sarqytAccent(), modifier = Modifier.size(20.dp))
+            Icon(SqUi.Clock, null, tint = Sq.Green, modifier = Modifier.size(20.dp))
             Text(
                 if (usualTime != null) {
                     t(
@@ -513,45 +449,29 @@ private fun VenueAlertCard(
                         "This venue puts boxes out closer to the evening",
                     )
                 },
-                color = onSurface,
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = Sq.Ink,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = SqMedium,
             )
         }
         Spacer(Modifier.height(12.dp))
         if (isAlerted) {
-            OutlinedButton(
+            SqButton(
+                t("Уведомления включены", "Хабарламалар қосулы", "Alerts on"),
                 onClick = onAlertToggle,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, sarqytAccent().copy(alpha = 0.55f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = sarqytAccent()),
-            ) {
-                Icon(SqIcons.Notifications, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    t("Уведомления включены", "Хабарламалар қосулы", "Alerts on"),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                )
-            }
+                icon = SqUi.Bell,
+                container = Color.White,
+                content = Sq.GreenText,
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
-            Button(
+            SqButton(
+                t("Уведомить меня", "Маған хабарлау", "Notify me"),
                 onClick = onAlertToggle,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen),
-            ) {
-                Icon(SqIcons.NotificationsNone, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    t("Уведомить меня", "Маған хабарлау", "Notify me"),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                )
-            }
+                icon = SqUi.Bell,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         Text(
             t(
@@ -559,9 +479,9 @@ private fun VenueAlertCard(
                 "Мекеме жаңа бокс қойғанда және қолданба ашық болғанда хабарлаймыз.",
                 "We'll tell you when a new box appears while the app is open.",
             ),
-            color = muted,
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
+            color = Sq.Muted,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             modifier = Modifier.padding(top = 8.dp),
         )
     }

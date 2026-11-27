@@ -6,7 +6,7 @@
 # Отдача должна совпадать с webApp/Dockerfile.
 # ─────────────────────────────────────────────────────────────
 # Стабильная ветка: 1.27 больше не получает исправлений безопасности.
-FROM nginx:1.30-alpine
+FROM nginx:1.30.7-alpine
 
 COPY webApp/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/prebuilt/web/ /usr/share/nginx/html/

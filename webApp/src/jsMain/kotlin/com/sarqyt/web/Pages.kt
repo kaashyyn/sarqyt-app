@@ -525,12 +525,12 @@ private fun HowPage() {
                     ),
                 t("Нужно ли приложение?", "Қосымша керек пе?", "Do I need the app?") to
                     t(
-                        "Да, бронирование и оплата работают только в приложении. Для iPhone оно уже в App Store, " +
-                            "версия для Android скоро появится в Google Play.",
-                        "Иә, брондау мен төлем тек қосымшада істейді. iPhone үшін ол App Store-да бар, " +
-                            "Android нұсқасы жақында Google Play-де шығады.",
-                        "Yes, reserving and paying work only in the app. The iPhone version is on the App Store, " +
-                            "and the Android version is coming soon to Google Play.",
+                        "Да, бронирование и оплата работают только в приложении. Для iPhone — App Store, " +
+                            "для Android — Google Play.",
+                        "Иә, брондау мен төлем тек қосымшада істейді. iPhone үшін — App Store, " +
+                            "Android үшін — Google Play.",
+                        "Yes, reserving and paying work only in the app. For iPhone — the App Store, " +
+                            "for Android — Google Play.",
                     ),
                 t("Можно вернуть деньги?", "Ақшаны қайтаруға бола ма?", "Can I get a refund?") to
                     t(

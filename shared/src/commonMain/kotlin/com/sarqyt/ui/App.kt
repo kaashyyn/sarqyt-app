@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
@@ -42,6 +43,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sarqyt.referral.Referrals
 import com.sarqyt.ui.icons.SqIcons
+import com.sarqyt.ui.icons.SqUi
+import com.sarqyt.platform.shareText
+import androidx.compose.ui.draw.shadow
 import com.sarqyt.ui.screen.*
 import com.sarqyt.ui.i18n.LocalLang
 import com.sarqyt.ui.i18n.t
@@ -62,8 +66,6 @@ import com.sarqyt.model.Gender
 import com.sarqyt.platform.rememberSarqytViewModel
 import com.sarqyt.platform.SarqytBackHandler
 import com.sarqyt.platform.pickPhoto
-import com.sarqyt.ui.screen.OrderConfirmedScreen
-import com.sarqyt.ui.screen.NearbyVenue
 import com.sarqyt.ui.screen.distanceKm
 import com.sarqyt.model.usualPickupStart
 import com.sarqyt.platform.BiometricAuth
@@ -116,11 +118,10 @@ fun SarqytRoot() {
         }
     }
 
-    val darkTheme = when (uiState.themeMode) {
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-        ThemeMode.SYSTEM -> false
-    }
+    // Макет редизайна ноября 2026 нарисован только в светлой теме, и
+    // экраны собраны под неё: белые листы, зелёная шапка. Тёмная тема
+    // вернётся, когда её нарисуют, — настройка в хранилище сохранена.
+    val darkTheme = false
 
     // Язык раздаётся всему дереву отсюда: строка сама решает, на каком
     // языке ей показаться, и прокидывать его через каждый экран не нужно.
@@ -129,7 +130,7 @@ fun SarqytRoot() {
         if (!splash.finished) {
             // Не строим тяжёлое дерево витрины под непрозрачной заставкой:
             // это заметно сокращает работу CPU/GPU на холодном старте обеих ОС.
-            SarqytSplash(splash)
+            SarqytSplash(splash, artwork = { BrandSplash() })
         } else {
             // Вход больше не стоит на входной двери, поэтому экраны кладём в Box:
             // AuthScreen приходит поверх работающего приложения и уходит, не
@@ -142,39 +143,48 @@ fun SarqytRoot() {
                     }
                 })
             } else when (uiState.appStage) {
-                AppStage.ONBOARDING -> OnboardingScreen(
+                AppStage.ONBOARDING -> PersonalDataScreen(
                     initialFirstName = uiState.user.firstName,
                     initialPhone = uiState.user.phone,
                     // Код блогера, который приложение уже узнало само:
-                    // из ссылки или из Play. Есть — поле промокода
-                    // не показывается, спрашивать нечего.
+                    // из ссылки или из Play. Есть — поле промокода не показываем.
                     knownReferral = Referrals.pending.collectAsStateWithLifecycle().value?.code.orEmpty(),
                     onReferralCode = viewModel::submitReferralCode,
-                    onComplete = viewModel::completeOnboarding,
-                    onSkip = viewModel::skipOnboarding
+                    onComplete = { first, last, age, phone -> viewModel.completeOnboarding(first, last, null, age, phone) },
+                    onSkip = viewModel::skipOnboarding,
                 )
                 // Гость и вошедший видят одно и то же приложение: разница
                 // только в том, что часть действий попросит войти.
                 AppStage.GUEST, AppStage.MAIN -> SarqytApp(viewModel)
             }
 
-            uiState.authPrompt?.let { prompt ->
-                AuthScreen(
+            // Приветствие с котом — гостю при каждом запуске, пока вход не открыт.
+            if (uiState.appStage == AppStage.GUEST && !uiState.welcomeSeen && uiState.authPrompt == null) {
+                WelcomeScreen(
+                    onSignIn = {
+                        viewModel.markWelcomeSeen()
+                        viewModel.promptAuth(AuthPrompt.PROFILE)
+                    },
+                    onBrowse = viewModel::markWelcomeSeen,
+                )
+            }
+
+            uiState.authPrompt?.let {
+                SignInScreen(
                     isLoading = uiState.isAuthLoading,
                     codeSent = uiState.codeSent,
                     devCode = uiState.devCode,
                     errorMessage = uiState.errorMessage,
                     onRequestCode = viewModel::requestCode,
                     onVerify = viewModel::verifyCode,
-                    onChangePhone = viewModel::resetCodeEntry,
-                    reason = prompt.reasonText(),
+                    onBack = viewModel::resetCodeEntry,
                     onDismiss = viewModel::dismissAuthPrompt,
                 )
-                // Вход приходит поверх работающего приложения, и «назад»
-                // должен возвращать туда, откуда он позван. Обработчик
-                // объявлен последним из полноэкранных слоёв, поэтому
-                // перехватывает нажатие раньше вкладок и страницы заведения.
-                SarqytBackHandler { viewModel.dismissAuthPrompt() }
+                // Вход лежит поверх приложения, и «назад» возвращает туда,
+                // откуда он позван: с кода — к адресу, с адреса — в приложение.
+                SarqytBackHandler {
+                    if (uiState.codeSent) viewModel.resetCodeEntry() else viewModel.dismissAuthPrompt()
+                }
             }
 
             }
@@ -211,40 +221,19 @@ fun SarqytRoot() {
 private fun BiometricLockScreen(onUnlock: () -> Unit) {
     Box(Modifier.fillMaxSize().sarqytBackground(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-            Box(Modifier.size(84.dp).clip(CircleShape).background(SarqytGreen.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                Icon(SqIcons.Shield, contentDescription = null, tint = sarqytAccent(), modifier = Modifier.size(42.dp))
+            Box(Modifier.size(84.dp).clip(CircleShape).background(Sq.Green.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                Icon(SqIcons.Shield, contentDescription = null, tint = Sq.GreenText, modifier = Modifier.size(42.dp))
             }
             Spacer(Modifier.height(20.dp))
-            Text(t("Sarqyt защищён", "Sarqyt қорғалған", "Sarqyt is protected"), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Text(t("Sarqyt защищён", "Sarqyt қорғалған", "Sarqyt is protected"), fontSize = 26.sp, fontWeight = SqMedium)
             Spacer(Modifier.height(8.dp))
             Text(t("Подтвердите личность, чтобы открыть билеты", "Билеттерді ашу үшін жеке басыңызды растаңыз", "Verify your identity to open tickets"), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Spacer(Modifier.height(28.dp))
-            Button(onClick = onUnlock, colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text(t("Разблокировать", "Құлыпты ашу", "Unlock"), color = Color.White, fontWeight = FontWeight.Bold)
+            Button(onClick = onUnlock, colors = ButtonDefaults.buttonColors(containerColor = Sq.Green), shape = Sq.Shape, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                Text(t("Разблокировать", "Құлыпты ашу", "Unlock"), color = Color.White, fontWeight = SqMedium)
             }
         }
     }
-}
-
-/** Подпись «зачем вход» на экране входа. Одна строка на каждое действие, которое упирается в аккаунт. */
-@Composable
-@ReadOnlyComposable
-private fun AuthPrompt.reasonText(): String = when (this) {
-    AuthPrompt.ORDER -> t(
-        "Чтобы забронировать бокс и получить билет, нужен аккаунт — просмотр витрины остаётся свободным.",
-        "Боксты брондап, билет алу үшін аккаунт қажет — витринаны қарау еркін.",
-        "An account is needed to reserve a box and get your ticket — browsing stays open.",
-    )
-    AuthPrompt.TICKETS -> t(
-        "Билеты привязаны к аккаунту: войдите, чтобы увидеть свои заказы и коды выдачи.",
-        "Билеттер аккаунтқа байланысты: тапсырыстар мен беру кодтарын көру үшін кіріңіз.",
-        "Tickets belong to your account: sign in to see your orders and pickup codes.",
-    )
-    AuthPrompt.PROFILE -> t(
-        "Войдите, чтобы синхронизировать заказы и статистику спасений.",
-        "Тапсырыстар мен статистиканы синхрондау үшін кіріңіз.",
-        "Sign in to sync your orders and savings stats.",
-    )
 }
 
 @Composable
@@ -260,12 +249,12 @@ private fun StorageNoticeDialog(onAccept: () -> Unit) {
         ),
     ) { text ->
         PrivacyFeature(SqIcons.Shield, t("Без рекламных трекеров", "Жарнамалық трекерлерсіз", "No advertising trackers"), text)
-        PrivacyFeature(SqIcons.CheckCircle, t("Данные остаются на устройстве", "Деректер құрылғыда қалады", "Data stays on your device"), text)
+        PrivacyFeature(SqIcons.CheckCircle, t("База данных — в Казахстане", "Дерекқор — Қазақстанда", "Database stored in Kazakhstan"), text)
         PrivacyFeature(SqIcons.ConfirmationNumber, t("Код выдачи доступен без сети", "Беру коды интернетсіз қолжетімді", "Pickup code works offline"), text)
         Spacer(Modifier.height(14.dp))
         NoticeButton(t("Понятно", "Түсінікті", "Got it"), onAccept)
         TextButton(onClick = { uriHandler.openUri("https://sarqytapp.com/privacy") }) {
-            Text(t("Политика конфиденциальности", "Құпиялық саясаты", "Privacy policy"), color = SarqytGreen)
+            Text(t("Политика конфиденциальности", "Құпиялық саясаты", "Privacy policy"), color = Sq.Green)
         }
     }
 }
@@ -308,9 +297,9 @@ private fun NoticeCard(
     actions: @Composable ColumnScope.(text: Color) -> Unit,
 ) {
     val isDark = LocalDarkTheme.current
-    val card = if (isDark) DarkCard else Color(0xFFFFFEFA)
-    val text = if (isDark) DarkText else Color(0xFF08251C)
-    val muted = if (isDark) DarkTextMuted else Color(0xFF5E625F)
+    val card = if (isDark) DarkCard else Color.White
+    val text = if (isDark) DarkText else Sq.Ink
+    val muted = if (isDark) DarkTextMuted else Sq.Muted
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -330,8 +319,8 @@ private fun NoticeCard(
             ) {
                 Box(Modifier.width(54.dp).height(5.dp).clip(CircleShape).background(muted.copy(alpha = 0.25f)))
                 Spacer(Modifier.height(16.dp))
-                Box(Modifier.size(58.dp).clip(CircleShape).background(SarqytGreen.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(28.dp))
+                Box(Modifier.size(58.dp).clip(CircleShape).background(Sq.Green.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = Sq.Green, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -362,22 +351,22 @@ private fun NoticeButton(label: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(18.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = SarqytGreen),
+        shape = Sq.Shape,
+        colors = ButtonDefaults.buttonColors(containerColor = Sq.Green),
     ) {
-        Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color.White, fontSize = 17.sp, fontWeight = SqMedium)
     }
 }
 
 @Composable
 private fun PrivacyFeature(icon: ImageVector, label: String, textColor: Color) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(18.dp))
-            .border(1.dp, SarqytGreen.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(Sq.Shape)
+            .border(1.dp, Sq.Green.copy(alpha = 0.13f), Sq.Shape)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = SarqytGreen, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = Sq.Green, modifier = Modifier.size(22.dp))
         Text(label, color = textColor, fontSize = 14.sp, modifier = Modifier.padding(start = 14.dp))
     }
 }
@@ -387,79 +376,66 @@ private fun PrivacyFeature(icon: ImageVector, label: String, textColor: Color) {
 private fun SarqytApp(viewModel: SarqytViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // Пока приложение не на экране (человек ушёл платить в Kaspi или
-    // свернул его), модель не опрашивает сервер об оплате. Вернулись —
-    // спрашиваем сразу же, не дожидаясь очередного круга.
-
     // Гость видит всё, кроме того, что физически привязано к аккаунту:
     // билетов, оформления заказа и личных данных в профиле.
     val isGuest = uiState.isGuest
 
-    var currentTab by remember { mutableStateOf(Tab.FEED) }
-    // С любой вкладки «назад» ведёт на витрину — она здесь главный экран.
-    // На самой витрине обработчик выключен, и нажатие уходит системе:
-    // свернуть приложение с главного экрана — ровно то, чего человек ждёт.
+    var currentTab by rememberSaveable { mutableStateOf(Tab.FEED) }
+    // С любой вкладки «назад» ведёт на главную. На самой главной нажатие
+    // уходит системе — свернуть приложение с главного экрана.
     SarqytBackHandler(enabled = currentTab != Tab.FEED) { currentTab = Tab.FEED }
-    var showProfile by remember { mutableStateOf(false) }
+
+    var showSupport by rememberSaveable { mutableStateOf(false) }
+    var showMap by rememberSaveable { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var searchAutoFocus by remember { mutableStateOf(true) }
+    var searchMode by remember { mutableStateOf(SearchMode.ALL) }
     var showFilters by remember { mutableStateOf(false) }
     var catalogFilter by remember { mutableStateOf(CatalogFilter()) }
-    // Чат с поддержкой — отдельный экран поверх профиля, как и сам профиль
-    // поверх витрины: это разговор, и место в шторке ему мало.
-    var showSupport by remember { mutableStateOf(false) }
-    var ticketToOpen by remember { mutableStateOf<String?>(null) }
-    // Оплаченный заказ, для которого показываем «Заказ оформлен!».
-    var confirmedOrderId by remember { mutableStateOf<String?>(null) }
-    var paidOrderToAnnounce by remember { mutableStateOf<String?>(null) }
+    var quickFilter by rememberSaveable { mutableStateOf<QuickFilter?>(null) }
+    var openOrderId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Оплата прошла — поверх приложения экран «Заказ оформлен».
+    var orderPlaced by rememberSaveable { mutableStateOf(false) }
 
-    // Sheet states
     var showDetailSheet by remember { mutableStateOf(false) }
-    var showPaymentSheet by remember { mutableStateOf(false) }
+    var showCheckout by remember { mutableStateOf(false) }
     var showCitySheet by remember { mutableStateOf(false) }
     var showSessionsSheet by remember { mutableStateOf(false) }
+    var returnToCheckoutAfterAuth by remember { mutableStateOf(false) }
     val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val paymentSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val checkoutSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val citySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sessionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showNotifications by remember { mutableStateOf(false) }
-    val notificationsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showCart by remember { mutableStateOf(false) }
-    var returnToCartAfterAuth by remember { mutableStateOf(false) }
-    LaunchedEffect(uiState.authPrompt) {
-        if (uiState.authPrompt == null && returnToCartAfterAuth) {
-            showCart = true
-            returnToCartAfterAuth = false
-        }
-    }
-    val cartSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val reviewSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // Show detail when listing selected
-    LaunchedEffect(uiState.selectedListing) {
-        if (uiState.selectedListing != null) {
-            showDetailSheet = true
-            showPaymentSheet = false
+    // Гостя отправили входить с «Оформить заказ» — после входа
+    // возвращаем его ровно туда, а не на главную.
+    LaunchedEffect(uiState.authPrompt, uiState.appStage) {
+        if (uiState.authPrompt == null && returnToCheckoutAfterAuth && !uiState.isGuest) {
+            currentTab = Tab.CART
+            showCheckout = true
+            returnToCheckoutAfterAuth = false
+        } else if (uiState.authPrompt == null && uiState.isGuest) {
+            returnToCheckoutAfterAuth = false
         }
     }
 
-    // Оплата подтвердилась — закрываем шторку и уводим к заказу с кодом
-    // выдачи. Раньше это делалось сразу по нажатию «Оплатить», то есть
-    // до того, как деньги дошли.
+    LaunchedEffect(uiState.selectedListing) {
+        if (uiState.selectedListing != null) showDetailSheet = true
+    }
+
+    // Оплата подтвердилась: закрываем оформление и показываем «Заказ
+    // оформлен». Пауза — чтобы «Заказ оплачен!» успели прочитать.
     LaunchedEffect(uiState.orderPlacedEvent) {
-        uiState.orderPlacedEvent?.let { orderId ->
-            showPaymentSheet = false
-            showCart = false
-            // Успех должен успеть считаться глазом, а не мелькнуть между
-            // закрытием Kaspi и мгновенным переходом к QR билета.
+        uiState.orderPlacedEvent?.let {
+            showCheckout = false
             delay(1_250)
-            currentTab = Tab.ORDERS
-            confirmedOrderId = orderId
+            orderPlaced = true
             viewModel.consumeOrderPlaced()
         }
     }
 
-    // Оплата по ссылке: QR-платёж открывается в Kaspi, дальше человек
-    // платит сам, а мы ждём подтверждения. Шторку при этом не закрываем —
-    // в неё возвращаются из Kaspi, и на ней видно, что оплата ещё идёт.
+    // Оплата по ссылке: QR-платёж открывается в Kaspi, а мы ждём подтверждения.
     val uriHandler = LocalUriHandler.current
     LaunchedEffect(uiState.checkoutUrlEvent) {
         uiState.checkoutUrlEvent?.let { url ->
@@ -468,32 +444,14 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         }
     }
 
-    // Error snackbar
     val snackbarHostState = remember { SnackbarHostState() }
-    val paymentConfirmedText = t(
-        "Заказ оплачен — билет готов",
-        "Тапсырыс төленді — билет дайын",
-        "Order paid — your ticket is ready",
-    )
-    LaunchedEffect(paidOrderToAnnounce) {
-        if (paidOrderToAnnounce != null) {
-            snackbarHostState.showSnackbar(paymentConfirmedText)
-            paidOrderToAnnounce = null
-        }
-    }
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let {
             snackbarHostState.showSnackbar(it)
             viewModel.clearError()
         }
     }
-    val reviewSentText = t(
-        "Спасибо! Отзыв опубликован",
-        "Рахмет! Пікір жарияланды",
-        "Thank you! Your review is published",
-    )
-    // Заказ закрылся сканированием — человек должен увидеть подтверждение
-    // словами, а не только сменой статуса в билете, который он уже закрыл.
+    val reviewSentText = t("Спасибо! Отзыв опубликован", "Рахмет! Пікір жарияланды", "Thank you! Your review is published")
     val pickupDoneText = t("Заказ выдан — приятного аппетита!", "Тапсырыс берілді — ас болсын!", "Order collected — enjoy your meal!")
     LaunchedEffect(uiState.pickupConfirmedAt) {
         if (uiState.pickupConfirmedAt != null) {
@@ -508,149 +466,56 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         }
     }
 
-    confirmedOrderId?.let { orderId ->
-        SarqytBackHandler { confirmedOrderId = null }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            OrderConfirmedScreen(
-                orderId = orderId,
-                order = uiState.orders.firstOrNull { it.id == orderId },
-                onShowOnMap = {
-                    uiState.orders.firstOrNull { it.id == orderId }?.listing?.let { listing ->
-                        com.sarqyt.platform.openMap(listing.lat, listing.lng, listing.name)
-                    }
-                },
-                onHome = { confirmedOrderId = null; currentTab = Tab.FEED },
-                modifier = Modifier.widthIn(max = SarqytReadableWidth),
-            )
-        }
-        return
+    // ── Данные для экранов ──
+    val lang = LocalLang.current
+    val venueImages = remember(uiState.venues) {
+        uiState.venues.filter { it.imageUrl.isNotBlank() }.associate { it.id to it.imageUrl }
     }
-
-    if (showSupport) {
-        SarqytBackHandler {
-            showSupport = false
-            viewModel.closeSupport()
-        }
-        // Опрос переписки прекращается вместе с экраном: держать его
-        // открытым в фоне значит спрашивать сервер каждые пять секунд
-        // ради чата, который никто не смотрит.
-        DisposableEffect(Unit) { onDispose { viewModel.closeSupport() } }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            SupportScreen(
-                thread = uiState.supportThread,
-                isLoading = uiState.supportLoading,
-                isSending = uiState.supportSending,
-                onSend = viewModel::sendSupportMessage,
-                onBack = {
-                    showSupport = false
-                    viewModel.closeSupport()
-                },
-                modifier = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight(),
-            )
-        }
-        return
+    // Каталог после фильтров шторки и плитки на главной. Поиск сужает
+    // его ещё и строкой — но только пока открыт экран поиска.
+    val catalog = remember(
+        uiState.listings, uiState.selectedCategory, uiState.query, uiState.favourites,
+        uiState.favouritesOnly, lang, catalogFilter, uiState.origin, quickFilter,
+    ) {
+        val base = catalogFilter.apply(uiState.visibleListings { category -> category.title(lang) }, uiState.origin)
+        val quick = quickFilter
+        if (quick == null) base else base.filter { quick.matches(it, uiState::isFavourite) }
     }
-
-    if (showProfile) {
-        SarqytBackHandler { showProfile = false }
-        Scaffold(bottomBar = { SarqytBottomNav(Tab.PROFILE, uiState.activeOrderCount) { if (it != Tab.PROFILE) { showProfile = false; currentTab = it } } }, containerColor = MaterialTheme.colorScheme.background) { profilePadding ->
-        Box(Modifier.padding(profilePadding).fillMaxSize(), contentAlignment = Alignment.TopCenter) { ProfileScreen(
-            user = uiState.user,
-            avatar = uiState.avatar,
-            onPickAvatar = { pickPhoto(onResult = { bytes, _ -> viewModel.setAvatar(bytes) }) },
-            onSaveProfile = viewModel::updateProfile,
-            selectedCity = uiState.selectedCity,
-            onCityClick = { showCitySheet = true },
-            language = uiState.language,
-            onLanguageChange = viewModel::setLanguage,
-            orders = uiState.orders,
-            totalSavedMoney = uiState.totalSavedMoney,
-            totalSavedCo2 = uiState.totalSavedCo2,
-            themeMode = uiState.themeMode,
-            notificationsEnabled = uiState.notificationsOn,
-            biometricEnabled = uiState.biometricEnabled,
-            biometricAvailable = BiometricAuth.kind() != BiometricKind.NONE,
-            biometricLabel = when (BiometricAuth.kind()) {
-                BiometricKind.FACE -> "Face ID"
-                BiometricKind.FINGERPRINT -> "Touch ID"
-                else -> t("Биометрия", "Биометрия", "Biometrics")
-            },
-            onThemeModeChange = viewModel::setThemeMode,
-            onNotificationsChange = viewModel::setNotificationsEnabled,
-            onBiometricChange = viewModel::setBiometricEnabled,
-            isGuest = isGuest,
-            onSignIn = { viewModel.promptAuth(AuthPrompt.PROFILE) },
-            onOpenOrders = {
-                showProfile = false
-                currentTab = Tab.ORDERS
-            },
-            supportUnread = uiState.supportUnread,
-            onOpenSupport = {
-                // Гостю модель сама предложит вход и вернёт false —
-                // открывать пустой чат, в котором некому ответить, нельзя.
-                if (viewModel.openSupport()) {
-                    showProfile = false
-                    showSupport = true
-                }
-            },
-            onOpenSessions = {
-                // Грузим по открытию, а не на старте приложения: экран
-                // смотрят редко, а запрос стоит как любой другой.
-                viewModel.loadSessions()
-                showSessionsSheet = true
-            },
-            onLogout = {
-                showProfile = false
-                viewModel.logout()
-            },
-            onDeleteAccount = {
-                showProfile = false
-                viewModel.deleteAccount()
-            },
-            onBack = { showProfile = false },
-            modifier = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight(),
-        ) }
-        }
-        // Шторка города живёт и здесь: выбор города переехал из шапки
-        // в профиль, а профиль — отдельный экран, который выходит из
-        // composable раньше, чем доходит очередь до шторок ниже.
-        if (showCitySheet) {
-            CityBottomSheet(
-                selectedCity = uiState.selectedCity,
-                sheetState = citySheetState,
-                onUseLocation = { viewModel.locateNow(); showCitySheet = false },
-                onCitySelect = { city ->
-                    viewModel.selectCity(city)
-                    showCitySheet = false
-                },
-                onDismiss = { showCitySheet = false },
+    val hasLocation = uiState.userLocation != null
+    val homeVenues = remember(uiState.venues, uiState.listings, uiState.origin, hasLocation) {
+        val byVenue = uiState.listings.groupBy { it.merchantId }
+        val venues = uiState.venues.map { venue ->
+            val own = byVenue[venue.id].orEmpty()
+            val live = own.filter { !it.soldOut }
+            HomeVenue(
+                id = venue.id,
+                name = venue.name,
+                logoUrl = venue.imageUrl,
+                coverUrl = live.firstOrNull { it.imageUrl.isNotBlank() }?.imageUrl ?: venue.imageUrl,
+                category = venue.category,
+                rating = venue.rating,
+                reviewCount = venue.reviewCount,
+                lat = venue.lat,
+                lng = venue.lng,
+                anyListing = live.firstOrNull() ?: own.firstOrNull() ?: venue.asProfile(),
+                boxesLeft = live.sumOf { it.bagsLeft.coerceAtLeast(0) },
             )
         }
-        // Так же, как шторка города: профиль выходит из composable раньше,
-        // чем доходит очередь до шторок ниже по файлу.
-        if (showSessionsSheet) {
-            SessionsBottomSheet(
-                sessions = uiState.sessions,
-                isLoading = uiState.isSessionsLoading,
-                sheetState = sessionsSheetState,
-                onDismiss = { showSessionsSheet = false },
-                onRevoke = { id ->
-                    viewModel.revokeSession(id)
-                    // Отозвали текущую — ViewModel разлогинит, и профиль
-                    // закроется сам. Шторку закрываем в любом случае:
-                    // подтверждение уже получено, держать её незачем.
-                    showSessionsSheet = false
-                },
+        // С боксами — первыми. Дальше ближние, а без геолокации — по
+        // оценке: расстояние до центра города ничего не говорит.
+        if (hasLocation) {
+            nearbyAvailableFirst(venues, uiState.origin, { it.anyListing.copy(lat = it.lat, lng = it.lng) }, { it.boxesLeft > 0 })
+        } else {
+            venues.sortedWith(
+                compareBy<HomeVenue> { it.boxesLeft <= 0 }
+                    .thenByDescending { if (it.reviewCount > 0) it.rating else 0f }
+                    .thenByDescending { it.reviewCount },
             )
-        }
-        return
+        }.take(20)
     }
+    val address = uiState.userAddress ?: uiState.selectedCity.title()
 
-    // Страница заведения въезжает и уезжает, как слайд в презентации:
-    // она сдвигает вкладки целиком, а не ложится поверх них. 0 — страница
-    // на месте, 1 — за правым краем. Страница рисуется по [shownVenue],
-    // а не по состоянию модели: после closeVenue её ещё надо довезти
-    // до края, прежде чем убрать.
+    // Страница заведения въезжает справа поверх вкладок.
     val venueSlide = remember { Animatable(1f) }
     val slideScope = rememberCoroutineScope()
     var shownVenue by remember { mutableStateOf<com.sarqyt.model.Listing?>(null) }
@@ -666,191 +531,333 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         }
     }
 
-    SarqytBackground {
-    Scaffold(
-        modifier = Modifier.graphicsLayer {
-            // Вкладки уходят влево, пока страница заведения въезжает справа.
-            if (shownVenue != null) translationX = -(1f - venueSlide.value) * size.width
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            // У заказов в макете своя шапка «Мои заказы» — город и поиск там лишние.
-            if (currentTab != Tab.ORDERS) SarqytTopBar(
-                user = uiState.user,
-                unreadCount = uiState.activeOrderCount + uiState.newBoxNotifications.size,
-                // На вкладке билетов поля нет: искать там нечего — свои
-                // заказы человек и так видит списком, а обещать поиск,
-                // который ничего не меняет на экране, нельзя.
-                showSearch = currentTab != Tab.ORDERS,
-                cityName = uiState.selectedCity.title(),
-                address = uiState.userAddress,
-                locating = uiState.locatingUser,
-                radiusKm = catalogFilter.radiusKm,
-                onCityClick = { showCitySheet = true },
-                onFilterClick = { showFilters = true },
-                filterActive = catalogFilter.isActive,
-                query = uiState.query,
-                onQueryChange = viewModel::setQuery,
-                cartCount = uiState.cartCount,
-                onCartClick = { showCart = true },
-                onNotificationsClick = { showNotifications = true },
-                onProfileClick = { showProfile = true },
-                updateAvailable = uiState.availableUpdate != null,
-                onUpdateClick = viewModel::showUpdate,
-            )
-        },
-        bottomBar = {
-            SarqytBottomNav(
-                // «Заведения» — часть «Обзора»: подсвечиваем его, а не пустоту.
-                currentTab = if (currentTab == Tab.VENUES) Tab.FEED else currentTab,
-                orderCount = uiState.activeOrderCount,
-                // Вкладка «Билеты» открывается и гостю: она сама объясняет,
-                // что здесь появится, и предлагает войти кнопкой. Выталкивать
-                // с вкладки экраном входа — грубее и читается как запрет.
-                onTabSelect = { if (it == Tab.PROFILE) showProfile = true else currentTab = it }
-            )
-        },
-        // Фон рисуется под всем экраном, поэтому Scaffold своей заливки
-        // не кладёт: иначе свечение оказалось бы под ней и не было видно.
-        containerColor = Color.Transparent,
-    ) { innerPadding ->
-        BoxWithConstraints(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-            val readable = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight().align(Alignment.TopCenter)
-            // Поиск сверху сужает и витрину, и карту: искать заведение и
-            // видеть на карте все остальные — значит искать дважды.
-            // Названия категорий берём на языке интерфейса, чтобы
-            // «bakery» находило выпечку при включённом English.
-            val lang = LocalLang.current
-            val visibleListings = remember(
-                uiState.listings,
-                uiState.selectedCategory,
-                uiState.query,
-                uiState.favourites,
-                uiState.favouritesOnly,
-                lang, catalogFilter, uiState.origin,
-            ) {
-                catalogFilter.apply(uiState.visibleListings { category -> category.title(lang) }, uiState.origin)
-            }
-            // Список приходит с сервера и правится в админке. Обещание
-            // «скоро» сервер снимает сам, как только заведение одобрили
-            // и оно приехало в каталог: иначе оно висело бы рядом
-            // с собственной живой карточкой.
-            val comingSoon = uiState.comingSoon
-            when (currentTab) {
-                Tab.FEED -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                    isRefreshing = uiState.isLoading,
-                    // Обещания перечитываем вместе с витриной: строку могли
-                    // снять в панели минуту назад, и держать её до
-                    // перезапуска приложения незачем.
-                    onRefresh = { viewModel.loadListings(); viewModel.loadComingSoon() },
-                    modifier = readable,
-                ) { FeedScreen(
-                    listings = visibleListings,
-                    selectedCategory = uiState.selectedCategory,
-                    query = uiState.query,
-                    isLoading = uiState.isLoading,
-                    origin = uiState.origin,
-                    hasLocation = uiState.userLocation != null,
-                    locating = uiState.locatingUser,
-                    favourites = uiState.favourites,
-                    favouritesOnly = uiState.favouritesOnly,
-                    savedMoney = uiState.totalSavedMoney,
-                    savedCo2 = uiState.totalSavedCo2,
-                    onCategorySelect = viewModel::selectCategory,
-                    onListingClick = { viewModel.selectListing(it) },
-                    onToggleFavourite = viewModel::toggleFavourite,
-                    onToggleFavouritesOnly = { viewModel.setFavouritesOnly(!uiState.favouritesOnly) },
-                    onUseLocation = viewModel::useMyLocation,
-                    onAddToCart = {
-                        viewModel.addToCart(it)
-                        showCart = true
-                    },
-                    onMapClick = { currentTab = Tab.MAP },
-                    onRetry = { viewModel.loadListings() },
-                    onVenuesClick = { currentTab = Tab.VENUES },
-                    radiusKm = catalogFilter.radiusKm,
-                    nextRadiusKm = listOf(1, 3, 5, 10).firstOrNull { step -> step > (catalogFilter.radiusKm ?: Int.MAX_VALUE) },
-                    onIncreaseRadius = {
-                        val current = catalogFilter.radiusKm
-                        catalogFilter = catalogFilter.copy(radiusKm = listOf(1, 3, 5, 10).firstOrNull { step -> current != null && step > current })
-                    },
-                    nearbyVenues = remember(uiState.venues, uiState.listings, uiState.origin) {
-                        uiState.venues
-                            .sortedBy { distanceKm(uiState.origin, it.asProfile()) }
-                            .take(10)
-                            .map { venue ->
-                                val own = uiState.listings.filter { it.merchantId == venue.id }
-                                NearbyVenue(venue, soldOut = own.none { !it.soldOut }, nextBoxAt = usualPickupStart(own))
-                            }
-                    },
-                    onVenueClick = { viewModel.openVenue(it) },
-                    comingSoon = comingSoon,
-                    notifyOn = uiState.notificationsOn,
-                    onNotify = { viewModel.setNotificationsEnabled(!uiState.notificationsOn) },
-                    filtersActive = catalogFilter.isActive,
-                    onShowVenues = { currentTab = Tab.VENUES },
-                    modifier = Modifier.fillMaxSize(),
-                ) }
-                Tab.VENUES -> {
-                    // Список собирается из той же выдачи, что видит витрина:
-                    // выбранный город, категория и строка поиска действуют
-                    // и здесь. Иначе поиск «пекарня» находил бы её на витрине
-                    // и не находил на вкладке, которая как раз про заведения.
-                    val venues = remember(uiState.venues, uiState.listings, uiState.query, uiState.selectedCategory, uiState.favourites, uiState.favouritesOnly, lang) {
-                        val profiles = uiState.copy(listings = uiState.venues.map { it.asProfile() })
-                            .visibleListings { category -> category.title(lang) }
-                        if (uiState.venues.isEmpty()) VenueCard.from(visibleListings)
-                        else VenueCard.fromProfiles(profiles, uiState.listings)
+    val shareCartText = t("Смотри, что я нашёл в Sarqyt", "Sarqyt-тан не таптым, қара", "Look what I found on Sarqyt")
+    val inviteText = t(
+        "Спасаю еду со скидкой до 70% в Sarqyt — присоединяйся: https://sarqytapp.com",
+        "Sarqyt-та тағамды 70%-ға дейін жеңілдікпен құтқарамын — қосыл: https://sarqytapp.com",
+        "I rescue food at up to 70% off with Sarqyt — join me: https://sarqytapp.com",
+    )
+    val sortLabel = when (catalogFilter.sort) {
+        CatalogSort.POPULAR -> t("Сортировка", "Сұрыптау", "Sort")
+        CatalogSort.RATING -> t("По рейтингу", "Рейтингі", "Rating")
+        CatalogSort.PRICE_ASC -> t("Дешевле", "Арзанырақ", "Cheapest")
+        CatalogSort.PRICE_DESC -> t("Дороже", "Қымбатырақ", "Priciest")
+        CatalogSort.DISTANCE -> t("Ближе", "Жақынырақ", "Nearest")
+    }
+
+    fun openSearch(sort: CatalogSort?, focus: Boolean) {
+        if (sort != null) catalogFilter = catalogFilter.copy(sort = sort)
+        searchMode = SearchMode.ALL
+        searchAutoFocus = focus
+        showSearch = true
+    }
+    fun closeSearch() {
+        showSearch = false
+        viewModel.setQuery("")
+    }
+
+    // Вкладку заказов открыли — перечитываем: статус мог смениться на
+    // кассе, пока человек смотрел витрину. Раньше это делал свайп вниз
+    // на старом экране заказов.
+    LaunchedEffect(currentTab) {
+        if (currentTab == Tab.ORDERS && !isGuest) viewModel.refreshOrders()
+        // Новости — при каждом возвращении на главную: так пост из админки
+        // доходит до уже запущенного приложения, как и обещает админка.
+        if (currentTab == Tab.FEED) viewModel.loadNews()
+    }
+    if (uiState.phoneRequired) {
+        PhoneRequiredDialog(
+            initial = uiState.user.phone,
+            onSave = viewModel::savePhoneAndRetry,
+            onDismiss = viewModel::dismissPhoneRequired,
+        )
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.White)) {
+        Scaffold(
+            modifier = Modifier.graphicsLayer {
+                if (shownVenue != null) translationX = -(1f - venueSlide.value) * size.width
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                SarqytBottomNav(
+                    currentTab = currentTab,
+                    orderCount = uiState.activeOrderCount,
+                    cartCount = uiState.cartCount,
+                    onTabSelect = { currentTab = it },
+                )
+            },
+            containerColor = Color.White,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { innerPadding ->
+            BoxWithConstraints(Modifier.padding(innerPadding).fillMaxSize()) {
+                val readable = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight().align(Alignment.TopCenter)
+                when (currentTab) {
+                    Tab.FEED -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                        isRefreshing = uiState.isLoading && uiState.listings.isNotEmpty(),
+                        onRefresh = { viewModel.loadListings(); viewModel.loadComingSoon(); viewModel.loadNews() },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        HomeScreen(
+                            listings = catalog,
+                            venueImages = venueImages,
+                            venues = homeVenues,
+                            news = uiState.news,
+                            comingSoon = uiState.comingSoon,
+                            origin = uiState.origin,
+                            hasLocation = hasLocation,
+                            address = address,
+                            locating = uiState.locatingUser,
+                            isLoading = uiState.isLoading,
+                            quickFilter = quickFilter,
+                            notifyOn = uiState.notificationsOn,
+                            onAddressClick = { showCitySheet = true },
+                            onSearchClick = { openSearch(null, focus = true) },
+                            onQuickFilter = { quickFilter = it },
+                            onListingClick = { viewModel.selectListing(it) },
+                            onSeeAll = { section ->
+                                openSearch(
+                                    if (section == HomeSection.NEARBY) CatalogSort.DISTANCE else CatalogSort.POPULAR,
+                                    focus = false,
+                                )
+                            },
+                            onVenueClick = { viewModel.openVenue(it) },
+                            onMapClick = { showMap = true },
+                            onNotify = { viewModel.setNotificationsEnabled(true) },
+                        )
                     }
-                    VenuesScreen(
-                        venues = venues,
-                        origin = uiState.origin,
-                        comingSoon = comingSoon,
-                        isLoading = uiState.isLoading,
-                        favourites = uiState.favourites,
-                        onVenueClick = { viewModel.openVenue(it) },
-                        onToggleFavourite = viewModel::toggleFavourite,
-                        onShowBoxes = { currentTab = Tab.FEED },
+                    Tab.ORDERS -> MyOrdersScreen(
+                        orders = uiState.orders,
+                        venueImages = venueImages,
+                        isGuest = isGuest,
+                        reviewsByOrder = uiState.reviewsByOrder,
+                        onSignIn = { viewModel.promptAuth(AuthPrompt.TICKETS) },
+                        onOpen = { openOrderId = it.id },
+                        onRepeat = { order ->
+                            val current = uiState.listings.firstOrNull { it.id == order.listing.id && !it.soldOut }
+                                ?: uiState.listings.firstOrNull { it.venueKey == order.listing.venueKey && !it.soldOut }
+                            if (current != null) {
+                                viewModel.addToCart(current)
+                                currentTab = Tab.CART
+                            } else {
+                                currentTab = Tab.FEED
+                                openSearch(null, focus = false)
+                                viewModel.setQuery(order.listing.name)
+                            }
+                        },
+                        onReview = viewModel::startReview,
+                        onBrowse = { currentTab = Tab.FEED },
+                        modifier = readable,
+                    )
+                    Tab.CART -> CartScreen(
+                        lines = uiState.cart,
+                        total = uiState.cartTotal,
+                        venueImages = venueImages,
+                        onSetQty = viewModel::setCartQty,
+                        onClear = viewModel::clearCart,
+                        onShare = {
+                            val lines = uiState.cart.joinToString("\n") { "• ${it.listing.title.ifBlank { it.listing.name }} — ${it.listing.name}" }
+                            shareText("$shareCartText:\n$lines\nhttps://sarqytapp.com")
+                        },
+                        onOpenListing = { viewModel.selectListing(it) },
+                        onCheckout = {
+                            if (isGuest) {
+                                returnToCheckoutAfterAuth = true
+                                viewModel.promptAuth(AuthPrompt.ORDER)
+                            } else {
+                                showCheckout = true
+                            }
+                        },
+                        onBrowse = { currentTab = Tab.FEED },
+                        modifier = readable,
+                    )
+                    Tab.PROFILE -> AccountScreen(
+                        user = uiState.user,
+                        isGuest = isGuest,
+                        orders = uiState.orders,
+                        totalSavedMoney = uiState.totalSavedMoney,
+                        language = uiState.language,
+                        selectedCity = uiState.selectedCity,
+                        notificationsEnabled = uiState.notificationsOn,
+                        newBoxPushEnabled = uiState.newBoxPushEnabled,
+                        biometricAvailable = BiometricAuth.kind() != BiometricKind.NONE,
+                        biometricEnabled = uiState.biometricEnabled,
+                        biometricLabel = when (BiometricAuth.kind()) {
+                            BiometricKind.FACE -> "Face ID"
+                            BiometricKind.FINGERPRINT -> "Touch ID"
+                            else -> t("биометрии", "биометрия", "biometrics")
+                        },
+                        supportUnread = uiState.supportUnread,
+                        updateAvailable = uiState.availableUpdate != null,
+                        onUpdate = viewModel::showUpdate,
+                        onSignIn = { viewModel.promptAuth(AuthPrompt.PROFILE) },
+                        onSaveProfile = viewModel::updateProfile,
+                        onNotificationsChange = viewModel::setNotificationsEnabled,
+                        onNewBoxPushChange = viewModel::setNewBoxPushEnabled,
+                        onBiometricChange = viewModel::setBiometricEnabled,
+                        onLanguageChange = viewModel::setLanguage,
+                        onCityClick = { showCitySheet = true },
+                        onOpenSupport = { if (viewModel.openSupport()) showSupport = true },
+                        onOpenSessions = {
+                            viewModel.loadSessions()
+                            showSessionsSheet = true
+                        },
+                        onInvite = { shareText(inviteText) },
+                        onLogout = {
+                            currentTab = Tab.FEED
+                            viewModel.logout()
+                        },
+                        onDeleteAccount = {
+                            currentTab = Tab.FEED
+                            viewModel.deleteAccount()
+                        },
                         modifier = readable,
                     )
                 }
-                Tab.PROFILE -> Unit
-                Tab.MAP -> MapScreen(
-                    listings = visibleListings,
-                    onListingClick = { viewModel.selectListing(it) }
-                )
-                Tab.ORDERS -> OrdersScreen(
-                    orders = uiState.orders,
-                    onBrowse = { currentTab = Tab.VENUES },
-                    onSupport = { if (viewModel.openSupport()) showSupport = true },
-                    onCart = { showCart = true },
-                    cartCount = uiState.cartCount,
-                    cart = uiState.cart,
-                    onRepeat = { order ->
-                        val current = uiState.listings.firstOrNull { it.id == order.listing.id && !it.soldOut }
-                        if (current != null) { viewModel.addToCart(current); showCart = true }
-                        else { currentTab = Tab.FEED; viewModel.setQuery(order.listing.name) }
+                // Про связь говорим только тогда, когда её нет.
+                ConnectionBanner(uiState.connectionStatus)
+                // Окно оплаты свернули, а платёж ещё ждёт денег — плашка
+                // возвращает к нему: там номер для счёта и отмена.
+                if (uiState.paymentFlow == PaymentFlow.IDLE && (uiState.awaitingPayment || uiState.pendingInvoice != null || uiState.checkout != null)) {
+                    PendingPaymentPill(
+                        onClick = viewModel::reopenPaymentStatus,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                    )
+                }
+            }
+        }
+
+        // ── Полноэкранные слои поверх вкладок ──
+        // Слои, а не ранний выход из функции: шторки ниже (карточка товара,
+        // оформление) должны открываться и над поиском, и над картой.
+        shownVenue?.let { venue ->
+            SarqytBackHandler(enabled = uiState.selectedVenue != null) { viewModel.closeVenue() }
+            val venueListings = remember(uiState.listings, venue.venueKey) { uiState.venueListings(venue.venueKey) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationX = venueSlide.value * size.width }
+                    .background(Color.White)
+                    .swipeBackFromLeftEdge(venueSlide, slideScope, enabled = uiState.selectedVenue != null) {
+                        viewModel.closeVenue()
                     },
-                    onScanPickupQr = viewModel::scanPickupQr,
-                    onRefresh = viewModel::refreshOrders,
-                    ticketToOpen = ticketToOpen,
-                    onTicketOpened = { ticketToOpen = null },
-                    isGuest = isGuest,
-                    onSignIn = { viewModel.promptAuth(AuthPrompt.TICKETS) },
-                    reviewsByOrder = uiState.reviewsByOrder,
-                    onReview = viewModel::startReview,
-                    modifier = readable,
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                VenueScreen(
+                    venue = venue,
+                    listings = venueListings,
+                    origin = uiState.origin,
+                    reviews = uiState.venueReviews,
+                    reviewsLoading = uiState.venueReviewsLoading,
+                    isFavourite = uiState.isFavourite(venue),
+                    isAlerted = uiState.isVenueAlerted(venue.venueKey),
+                    onBack = viewModel::closeVenue,
+                    onListingClick = { viewModel.selectListing(it) },
+                    onToggleFavourite = { viewModel.toggleFavourite(venue) },
+                    onAlertToggle = { viewModel.toggleVenueAlert(venue.venueKey) },
+                    onReportReview = viewModel::reportReview,
+                    reviewReports = uiState.reviewReports,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
 
-            // Про связь говорим только тогда, когда её нет. Постоянная
-            // надпись «на связи» сообщала ровно то, что человек и так
-            // видит по работающему экрану, и занимала место в шапке.
-            ConnectionBanner(uiState.connectionStatus)
+        if (showSearch && shownVenue == null) {
+            SarqytBackHandler { closeSearch() }
+            SearchScreen(
+                query = uiState.query,
+                onQueryChange = viewModel::setQuery,
+                listings = catalog,
+                venueImages = venueImages,
+                origin = uiState.origin,
+                hasLocation = uiState.userLocation != null,
+                mode = searchMode,
+                onModeChange = { searchMode = it },
+                filtersActive = catalogFilter.copy(sort = CatalogSort.POPULAR).isActive,
+                onOpenFilters = { showFilters = true },
+                onOpenSort = { showFilters = true },
+                sortLabel = sortLabel,
+                autoFocus = searchAutoFocus,
+                onListingClick = { viewModel.selectListing(it) },
+                onVenueClick = { viewModel.openVenue(it) },
+                onClose = { closeSearch() },
+            )
+        }
+
+        if (showMap && shownVenue == null) {
+            SarqytBackHandler { showMap = false }
+            Box(Modifier.fillMaxSize().background(Color.White)) {
+                MapScreen(listings = catalog, onListingClick = { viewModel.selectListing(it) })
+                Box(
+                    Modifier
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                        .size(40.dp)
+                        .shadow(8.dp, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .clickable { showMap = false },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SqChevron(rotation = -90f, tint = Sq.Ink)
+                }
+            }
+        }
+
+        openOrderId?.let { id ->
+            val order = uiState.orders.firstOrNull { it.id == id }
+            if (order == null) {
+                LaunchedEffect(id) { openOrderId = null }
+            } else {
+                SarqytBackHandler { openOrderId = null }
+                ActiveOrderScreen(
+                    order = order,
+                    venueImage = venueImages[order.listing.merchantId],
+                    onBack = { openOrderId = null },
+                    onSupport = { if (viewModel.openSupport()) showSupport = true },
+                    onScanVenueQr = viewModel::scanPickupQr,
+                )
+            }
+        }
+
+        if (orderPlaced) {
+            val goToOrders = {
+                orderPlaced = false
+                currentTab = Tab.ORDERS
+            }
+            SarqytBackHandler { goToOrders() }
+            OrderPlacedScreen(
+                orders = uiState.orders.filter { it.status == com.sarqyt.model.OrderStatus.ACTIVE },
+                venueImages = venueImages,
+                onClose = goToOrders,
+                onOpenOrders = goToOrders,
+            )
+        }
+
+        if (showSupport) {
+            SarqytBackHandler {
+                showSupport = false
+                viewModel.closeSupport()
+            }
+            // Опрос переписки прекращается вместе с экраном.
+            DisposableEffect(Unit) { onDispose { viewModel.closeSupport() } }
+            Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.TopCenter) {
+                SupportScreen(
+                    thread = uiState.supportThread,
+                    isLoading = uiState.supportLoading,
+                    isSending = uiState.supportSending,
+                    onSend = viewModel::sendSupportMessage,
+                    onBack = {
+                        showSupport = false
+                        viewModel.closeSupport()
+                    },
+                    modifier = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight(),
+                )
+            }
         }
     }
-    }
 
+    // ── Шторки ──
     if (showFilters) {
         CatalogFilterSheet(
             value = catalogFilter,
@@ -861,83 +868,60 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         )
     }
 
-    // Страница заведения ложится поверх вкладок непрозрачным экраном.
-    //
-    // Именно поверх, а не вместо: шторки корзины, оплаты и карточки бокса
-    // объявлены ниже по файлу, и вернуть их из composable раньше — как
-    // сделано для профиля — значит оставить страницу без кнопки
-    // «Забронировать», работающей до конца.
-    shownVenue?.let { venue ->
-        // Страница лежит поверх вкладок, и «назад» закрывает её, а не
-        // приложение. Объявлена ниже обработчика вкладок, поэтому
-        // перехватывает нажатие первой.
-        SarqytBackHandler(enabled = uiState.selectedVenue != null) { viewModel.closeVenue() }
-        val venueListings = remember(uiState.listings, venue.venueKey) {
-            uiState.venueListings(venue.venueKey)
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer { translationX = venueSlide.value * size.width }
-                .sarqytBackground()
-                // Тяга от левого края возвращает к списку — привычный
-                // на iOS жест, которого у Compose-слоя своего нет.
-                .swipeBackFromLeftEdge(venueSlide, slideScope, enabled = uiState.selectedVenue != null) {
-                    viewModel.closeVenue()
-                },
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            VenueScreen(
-                venue = venue,
-                listings = venueListings,
-                origin = uiState.origin,
-                reviews = uiState.venueReviews,
-                reviewsLoading = uiState.venueReviewsLoading,
-                isFavourite = uiState.isFavourite(venue),
-                isAlerted = uiState.isVenueAlerted(venue.venueKey),
-                onBack = viewModel::closeVenue,
-                onListingClick = { viewModel.selectListing(it) },
-                onToggleFavourite = { viewModel.toggleFavourite(venue) },
-                onAlertToggle = { viewModel.toggleVenueAlert(venue.venueKey) },
-                onReportReview = viewModel::reportReview,
-                reviewReports = uiState.reviewReports,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-
-    if (showCart) {
-        CartBottomSheet(
-            lines = uiState.cart,
-            total = uiState.cartTotal,
-            checkout = uiState.checkout,
-            sheetState = cartSheetState,
-            demoMode = uiState.paymentsSimulated,
-            onSetQty = viewModel::setCartQty,
-            onRemove = viewModel::removeFromCart,
-            onClear = viewModel::clearCart,
-            onCheckout = {
-                if (isGuest) {
-                    showCart = false
-                    returnToCartAfterAuth = true
-                    viewModel.promptAuth(AuthPrompt.ORDER)
-                } else viewModel.checkoutCart()
+    if (showDetailSheet && uiState.selectedListing != null) {
+        val listing = uiState.selectedListing!!
+        ItemSheet(
+            listing = listing,
+            venueImage = venueImages[listing.merchantId],
+            isFavourite = uiState.isFavourite(listing),
+            inCart = uiState.cart.firstOrNull { it.listing.id == listing.id }?.qty ?: 0,
+            reviews = uiState.venueReviews,
+            sheetState = detailSheetState,
+            onDismiss = {
+                showDetailSheet = false
+                viewModel.selectListing(null)
             },
-            onDismiss = { showCart = false },
+            onAddToCart = { quantity ->
+                showDetailSheet = false
+                viewModel.selectListing(null)
+                viewModel.addToCart(listing, quantity)
+                // Добавили — показываем корзину: следующий шаг всё равно там.
+                showSearch = false
+                showMap = false
+                viewModel.closeVenue()
+                currentTab = Tab.CART
+            },
+            onToggleFavourite = { viewModel.toggleFavourite(listing) },
+            onOpenVenue = {
+                showDetailSheet = false
+                viewModel.openVenue(listing)
+                viewModel.selectListing(null)
+            },
         )
     }
 
-    if (showNotifications) {
-        NotificationsBottomSheet(
-            orders = uiState.orders,
-            newBoxes = uiState.newBoxNotifications.filter { it.city == uiState.selectedCity.id && !it.isExpiredAt(com.sarqyt.platform.nowEpochSeconds()) },
-            notificationsEnabled = uiState.notificationsOn,
-            sheetState = notificationsSheetState,
-            onDismiss = { showNotifications = false },
-            onOpenOrders = {
-                showNotifications = false
-                currentTab = Tab.ORDERS
-            }
+    if (showCheckout && uiState.cart.isNotEmpty()) {
+        CheckoutSheet(
+            lines = uiState.cart,
+            venueImages = venueImages,
+            checkout = uiState.checkout,
+            demoMode = uiState.paymentsSimulated,
+            sheetState = checkoutSheetState,
+            onPay = viewModel::checkoutCart,
+            onDismiss = { showCheckout = false },
+        )
+    }
+
+    uiState.reviewTarget?.let { order ->
+        ReviewBottomSheet(
+            order = order,
+            sending = uiState.reviewSending,
+            photoUrl = uiState.reviewPhotoUrl,
+            photoUploading = uiState.reviewPhotoUploading,
+            onPickPhoto = viewModel::pickReviewPhoto,
+            onDismiss = viewModel::dismissReview,
+            onSubmit = viewModel::submitReview,
+            sheetState = reviewSheetState,
         )
     }
 
@@ -952,101 +936,29 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         )
     }
 
-    // Detail bottom sheet
-    if (showDetailSheet && uiState.selectedListing != null) {
-        DetailBottomSheet(
-            listing = uiState.selectedListing!!,
-            isFavourite = uiState.isFavourite(uiState.selectedListing!!),
-            reviews = uiState.venueReviews,
-            reviewsLoading = uiState.venueReviewsLoading,
-            sheetState = detailSheetState,
-            onDismiss = {
-                showDetailSheet = false
-                viewModel.selectListing(null)
-            },
-            onReserve = {
-                showDetailSheet = false
-                // Карточку и цену гость видит целиком; аккаунт нужен ровно
-                // на шаг брони — дальше идут деньги и билет на конкретного человека.
-                if (isGuest) viewModel.promptAuth(AuthPrompt.ORDER) else showPaymentSheet = true
-            },
-            onAddToCart = { quantity ->
-                val listing = uiState.selectedListing!!
-                showDetailSheet = false
-                viewModel.selectListing(null)
-                viewModel.addToCart(listing, quantity)
-                showCart = true
-            },
-            onToggleFavourite = { viewModel.toggleFavourite(uiState.selectedListing!!) },
-            onOpenVenue = {
-                // Шторка уходит, выбор бокса снимается: на странице заведения
-                // этот бокс — одна строка списка среди прочих, и оставленный
-                // выбор открыл бы шторку обратно поверх только что открытой
-                // страницы. Вернуться в неё можно нажатием на ту же строку.
-                showDetailSheet = false
-                viewModel.openVenue(uiState.selectedListing!!)
-                viewModel.selectListing(null)
-            },
-            onReportReview = viewModel::reportReview,
-                reviewReports = uiState.reviewReports,
-        )
-    }
-
-    // Окно отзыва: открывается с карточки прошлого заказа и живёт
-    // само по себе — витрина и оплата к нему отношения не имеют.
-    uiState.reviewTarget?.let { order ->
-        ReviewBottomSheet(
-            order = order,
-            sending = uiState.reviewSending,
-            photoUrl = uiState.reviewPhotoUrl,
-            photoUploading = uiState.reviewPhotoUploading,
-            onPickPhoto = viewModel::pickReviewPhoto,
-            onDismiss = viewModel::dismissReview,
-            onSubmit = viewModel::submitReview,
-            sheetState = reviewSheetState,
-        )
-    }
-
-    // Payment bottom sheet
-    if (showPaymentSheet && uiState.selectedListing != null) {
-        PaymentBottomSheet(
-            listing = uiState.selectedListing!!,
-            isLoading = uiState.isPaymentLoading,
-            // Признак приходит с сервера: он решает, симулировать ли оплату,
-            // а не клиент по наличию ссылки в своей сборке.
-            demoMode = uiState.paymentsSimulated,
-            pendingInvoice = uiState.pendingInvoice,
-            onCancelPayment = viewModel::cancelPayment,
-            sheetState = paymentSheetState,
-            onPay = {
-                // Резерв бокса, платёж и создание заказа целиком на сервере:
-                // заказ появляется только после подтверждённой оплаты.
-                //
-                // Шторка здесь больше не закрывается: в ручном режиме
-                // счёт выставляет человек, и закрыть экран сразу значило бы
-                // спрятать номер, на который придёт счёт. Закроется сама,
-                // когда сервер подтвердит оплату (orderPlacedEvent).
-                viewModel.placeOrder(uiState.selectedListing!!.id)
-            },
-            onDismiss = {
-                showPaymentSheet = false
-                viewModel.dismissPendingInvoice()
-                viewModel.selectListing(null)
-            }
-        )
-    }
-
-    // City bottom sheet
     if (showCitySheet) {
         CityBottomSheet(
             selectedCity = uiState.selectedCity,
             sheetState = citySheetState,
-                onUseLocation = { viewModel.locateNow(); showCitySheet = false },
+            onUseLocation = { viewModel.locateNow(); showCitySheet = false },
             onCitySelect = { city ->
                 viewModel.selectCity(city)
                 showCitySheet = false
             },
-            onDismiss = { showCitySheet = false }
+            onDismiss = { showCitySheet = false },
+        )
+    }
+
+    if (showSessionsSheet) {
+        SessionsBottomSheet(
+            sessions = uiState.sessions,
+            isLoading = uiState.isSessionsLoading,
+            sheetState = sessionsSheetState,
+            onDismiss = { showSessionsSheet = false },
+            onRevoke = { id ->
+                viewModel.revokeSession(id)
+                showSessionsSheet = false
+            },
         )
     }
 }
@@ -1074,24 +986,24 @@ private fun PaymentStatusDialog(
             modifier = Modifier
                 .widthIn(max = 320.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(if (LocalDarkTheme.current) DarkCard else Color(0xFFFFFEFA))
+                .background(Color.White)
                 .padding(horizontal = 28.dp, vertical = 30.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 Modifier.size(82.dp).clip(CircleShape)
-                    .background(SarqytGreen.copy(alpha = 0.12f)),
+                    .background(Sq.Green.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (isSuccess) {
-                    Icon(SqIcons.CheckCircle, null, tint = SarqytGreen, modifier = Modifier.size(46.dp))
+                    Icon(SqIcons.CheckCircle, null, tint = Sq.Green, modifier = Modifier.size(46.dp))
                 } else {
                     CircularProgressIndicator(
                         modifier = Modifier.size(46.dp),
-                        color = SarqytGreen,
+                        color = Sq.Green,
                         strokeWidth = 4.dp,
                     )
-                    Icon(SqIcons.ConfirmationNumber, null, tint = SarqytGreen, modifier = Modifier.size(22.dp))
+                    Icon(SqIcons.ConfirmationNumber, null, tint = Sq.Green, modifier = Modifier.size(22.dp))
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -1099,7 +1011,7 @@ private fun PaymentStatusDialog(
                 if (isSuccess) t("Заказ оплачен!", "Тапсырыс төленді!", "Payment complete!")
                 else t("Проверяем оплату", "Төлемді тексеріп жатырмыз", "Checking your payment"),
                 fontSize = 21.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = SqMedium,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
@@ -1113,7 +1025,7 @@ private fun PaymentStatusDialog(
                     )
                     else -> t("Вернитесь сюда после Kaspi — билет появится автоматически.", "Kaspi-ден кейін осында оралыңыз — билет автоматты түрде пайда болады.", "Return here after Kaspi — your ticket will appear automatically.")
                 },
-                color = if (LocalDarkTheme.current) DarkTextMuted else SlateTextMuted,
+                color = Sq.Muted,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -1123,21 +1035,21 @@ private fun PaymentStatusDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (LocalDarkTheme.current) DarkSurfaceAlt else SlateBackground)
+                        .clip(Sq.Shape)
+                        .background(Sq.Field)
                         .padding(vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         invoice.phone,
                         fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = SqMedium,
                     )
                     Text(
                         "${invoice.amount} ${invoice.currencySymbol}",
-                        color = if (LocalDarkTheme.current) DarkTextMuted else SlateTextMuted,
+                        color = Sq.Muted,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = SqMedium,
                     )
                 }
             }
@@ -1149,14 +1061,14 @@ private fun PaymentStatusDialog(
                         "${progress.total} ішінен ${progress.done + 1}-бокс",
                         "Box ${progress.done + 1} of ${progress.total}",
                     ),
-                    color = sarqytAccent(),
+                    color = Sq.GreenText,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = SqMedium,
                 )
             }
             if (!isSuccess) {
                 TextButton(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp)) {
-                    Text(t("Свернуть", "Жию", "Minimize"), color = SarqytGreen, fontWeight = FontWeight.Bold)
+                    Text(t("Свернуть", "Жию", "Minimize"), color = Sq.Green, fontWeight = SqMedium)
                 }
                 // Передумал — бокс возвращается на витрину сразу, а не когда
                 // истечёт срок QR. Свернуть и отменить — разные вещи:
@@ -1164,8 +1076,8 @@ private fun PaymentStatusDialog(
                 TextButton(onClick = onCancelPayment, enabled = !cancelling) {
                     Text(
                         t("Отменить оплату", "Төлемнен бас тарту", "Cancel payment"),
-                        color = if (LocalDarkTheme.current) DarkTextMuted else SlateTextMuted,
-                        fontWeight = FontWeight.Bold,
+                        color = Sq.Muted,
+                        fontWeight = SqMedium,
                     )
                 }
             }
@@ -1173,187 +1085,11 @@ private fun PaymentStatusDialog(
     }
 }
 
-/**
- * Шапка: знак слева, колокольчик и профиль справа.
- *
- * Города и надписи «на связи» здесь больше нет. Статус связи повторял
- * то, что человек и так видит по работающему экрану, а выбор города
- * переехал в профиль: его меняют раз в жизни, а место в шапке он занимал
- * постоянно — рядом со знаком, то есть на самом видном месте экрана.
- */
-@Composable
-private fun SarqytTopBar(
-    user: UserProfile,
-    unreadCount: Int,
-    showSearch: Boolean,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    cartCount: Int,
-    onCartClick: () -> Unit,
-    onNotificationsClick: () -> Unit,
-    onProfileClick: () -> Unit,
-    updateAvailable: Boolean,
-    onUpdateClick: () -> Unit,
-    cityName: String,
-    radiusKm: Int?,
-    onCityClick: () -> Unit,
-    onFilterClick: () -> Unit,
-    filterActive: Boolean = false,
-    /** Улица и дом, если геопозиция взята и платформа назвала адрес. */
-    address: String? = null,
-    /** Идёт поиск точки — подпись говорит об этом, а не молчит. */
-    locating: Boolean = false,
-) {
-    Surface(color = MaterialTheme.colorScheme.background) {
-        Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = SarqytReadableWidth).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onCityClick).padding(vertical = 6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(SqIcons.LocationOn, null, tint = sarqytAccent(), modifier = Modifier.size(18.dp))
-                            Text(
-                                if (address != null) "$cityName, $address" else cityName,
-                                color = sarqytAccent(), fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp).weight(1f, fill = false),
-                            )
-                            Text("⌄", color = sarqytAccent())
-                        }
-                        Text(if (locating) t("Определяем местоположение…", "Орналасқан жер анықталуда…", "Finding your location…") else if (radiusKm == null && address != null) t("Рядом с вами", "Сіздің жаныңызда", "Near you") else if (radiusKm == null) t("Выбрать местоположение", "Орналасқан жерді таңдау", "Choose location") else t("в радиусе $radiusKm км", "$radiusKm км радиуста", "within $radiusKm km"), fontSize = 11.sp, color = SlateTextMuted, modifier = Modifier.padding(start = 24.dp))
-                    }
-                    IconButton(onClick = onNotificationsClick) { BadgedBox(badge = { if (unreadCount > 0) Badge() }) { Icon(SqIcons.NotificationsNone, t("Уведомления", "Хабарламалар", "Notifications"), tint = SlateTextMuted, modifier = Modifier.size(20.dp)) } }
-                    IconButton(onClick = onCartClick) { BadgedBox(badge = { if (cartCount > 0) Badge { Text(cartCount.toString()) } }) { Icon(SqIcons.ShoppingCart, t("Корзина", "Себет", "Cart"), tint = sarqytAccent(), modifier = Modifier.size(20.dp)) } }
-                }
-                if (showSearch) SearchBar(query, onQueryChange, onFilterClick = onFilterClick, filterActive = filterActive, modifier = Modifier.padding(top = 6.dp))
-                if (updateAvailable) TextButton(onClick = onUpdateClick) { Text(t("Обновить приложение", "Қолданбаны жаңарту", "Update app")) }
-            }
-        }
-    }
-}
-
-/**
- * Панель поиска в шапке — та же, что и на сайте: одно поле на всё, где
- * ищут глазами, — заведение, блюдо, улицу.
- *
- * Своё поле, а не `TextField` из Material: тому нужна метка и подчёркивание,
- * а здесь нужна таблетка ровно такой же формы, как круглые кнопки рядом.
- */
-@Composable
-private fun SearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onFilterClick: () -> Unit,
-    filterActive: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    val isDark = LocalDarkTheme.current
-    val text = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val shape = RoundedCornerShape(12.dp)
-    val keyboard = LocalSoftwareKeyboardController.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(shape)
-            .background(if (isDark) DarkSurfaceAlt else SlateBackground)
-            .border(1.dp, sarqytAccent().copy(alpha = if (query.isBlank()) 0.18f else 0.5f), shape)
-            .padding(start = 16.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            SqIcons.Search,
-            contentDescription = null,
-            tint = muted,
-            modifier = Modifier.size(20.dp),
-        )
-        Box(
-            modifier = Modifier.weight(1f).padding(start = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    t("Поиск еды и заведений", "Тағам мен мекемелерді іздеу", "Search food and venues"),
-                    color = muted,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = TextStyle(color = text, fontSize = 15.sp),
-                cursorBrush = SolidColor(sarqytAccent()),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                // Искать по мере набора уже нечего — выдача обновляется на
-                // каждую букву. Кнопка на клавиатуре просто убирает её
-                // с экрана, чтобы стали видны найденные карточки.
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        // Кнопка фильтров: векторная иконка вместо размытой картинки и лёгкое
-        // сжатие при нажатии вместо круглой ряби Material во всю высоту поля.
-        // Включённый фильтр видно по зелёной кнопке: иначе суженная выдача
-        // выглядит как «боксов мало», и человек не догадывается, что сам её сузил.
-        val filterInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        val filterPressed by filterInteraction.collectIsPressedAsState()
-        val filterScale by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (filterPressed) 0.88f else 1f,
-            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 600f),
-            label = "filter-press",
-        )
-        val filterBg by androidx.compose.animation.animateColorAsState(
-            targetValue = if (filterActive) SarqytGreenDark else Color.Transparent,
-            label = "filter-bg",
-        )
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .graphicsLayer { scaleX = filterScale; scaleY = filterScale }
-                .clip(RoundedCornerShape(10.dp))
-                .background(filterBg)
-                .clickable(interactionSource = filterInteraction, indication = null, onClick = onFilterClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                SqIcons.Tune,
-                contentDescription = t("Фильтры", "Сүзгілер", "Filters"),
-                tint = if (filterActive) Color.White else muted,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        if (query.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        onQueryChange("")
-                        keyboard?.hide()
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    SqIcons.Close,
-                    contentDescription = t("Очистить поиск", "Іздеуді тазалау", "Clear search"),
-                    tint = muted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-}
-
-enum class Tab(val icon: ImageVector, val selectedIcon: ImageVector) {
-    FEED(SqIcons.Explore, SqIcons.Explore),
-    // Заведения стоят между витриной и картой намеренно: это тот же город,
-    // только сгруппированный по тем, кто спасает еду, а не по самой еде.
-    VENUES(SqIcons.Storefront, SqIcons.Storefront),
-    MAP(SqIcons.LocationOn, SqIcons.LocationOn),
-    ORDERS(SqIcons.ShoppingBasket, SqIcons.ShoppingBasket),
-    PROFILE(SqIcons.Person, SqIcons.Person)
+enum class Tab(val icon: ImageVector) {
+    FEED(SqUi.Compass),
+    ORDERS(SqUi.Orders),
+    CART(SqUi.Basket),
+    PROFILE(SqUi.User),
 }
 
 /** Подпись вкладки. Не в самом enum: перевод бывает только внутри composable. */
@@ -1361,77 +1097,63 @@ enum class Tab(val icon: ImageVector, val selectedIcon: ImageVector) {
 @ReadOnlyComposable
 private fun Tab.label(): String = when (this) {
     Tab.FEED -> t("Обзор", "Шолу", "Discover")
-    Tab.VENUES -> t("Заведения", "Мекемелер", "Venues")
-    Tab.MAP -> t("Карты", "Карта", "Maps")
     Tab.ORDERS -> t("Заказы", "Тапсырыстар", "Orders")
+    Tab.CART -> t("Корзина", "Себет", "Cart")
     Tab.PROFILE -> t("Профиль", "Профиль", "Profile")
 }
 
+/**
+ * Нижняя навигация макета: иконка 24 dp и подпись 12 Medium. Активная —
+ * чёрная, остальные серые #9CA4AF; плашки-индикатора Material нет.
+ * У корзины — число товаров, у заказов — точка, пока есть активный.
+ */
 @Composable
 private fun SarqytBottomNav(
     currentTab: Tab,
     orderCount: Int,
-    onTabSelect: (Tab) -> Unit
+    cartCount: Int,
+    onTabSelect: (Tab) -> Unit,
 ) {
-    val isDark = LocalDarkTheme.current
-    // Та же приподнятая подложка, что и у шапки: панель должна читаться
-    // как отдельный слой над лентой, а не как её продолжение. Цвет лежит
-    // на Surface во всю ширину, а сами вкладки — в колонке той же ширины,
-    // что лента: на iPad в ландшафте три иконки иначе расходятся по краям
-    // экрана и перестают читаться как одна панель.
-    Surface(
-        color = if (isDark) DarkBackgroundElevated else SlateCard,
-        shadowElevation = 0.dp,
-    ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-    val side = ((maxWidth - SarqytReadableWidth) / 2).coerceAtLeast(0.dp)
-    NavigationBar(
-        containerColor = Color.Transparent,
-        tonalElevation = 0.dp,
-        // Системный отступ снизу даёт navigationBarsPadding(). Свои отступы
-        // NavigationBar начиная с Compose 1.8 на iOS добавлял поверх, и меню
-        // висело над полосой пустоты высотой в зону «домой».
-        windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
-        modifier = Modifier.navigationBarsPadding().padding(horizontal = side)
-    ) {
-        listOf(Tab.FEED, Tab.ORDERS, Tab.MAP, Tab.PROFILE).forEach { tab ->
-            val selected = tab == currentTab
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onTabSelect(tab) },
-                icon = {
+    Column(Modifier.fillMaxWidth().background(Color.White)) {
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFFF1F1F1)))
+        Row(
+            Modifier
+                .navigationBarsPadding()
+                .widthIn(max = SarqytReadableWidth)
+                .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 6.dp),
+        ) {
+            Tab.entries.forEach { tab ->
+                val selected = tab == currentTab
+                val tint = if (selected) Sq.Ink else Sq.Muted
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                        ) { onTabSelect(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     BadgedBox(
                         badge = {
-                            if (tab == Tab.ORDERS && orderCount > 0) {
-                                Badge(containerColor = Color(0xFFEF4444))
+                            when {
+                                tab == Tab.CART && cartCount > 0 -> Badge(containerColor = Sq.Green) {
+                                    Text(cartCount.coerceAtMost(99).toString(), color = Color.White, fontSize = 10.sp)
+                                }
+                                tab == Tab.ORDERS && orderCount > 0 -> Badge(containerColor = Sq.Red)
                             }
-                        }
+                        },
                     ) {
-                        Icon(
-                            if (selected) tab.selectedIcon else tab.icon,
-                            contentDescription = tab.label(),
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Icon(tab.icon, contentDescription = tab.label(), tint = tint, modifier = Modifier.size(24.dp))
                     }
-                },
-                label = {
-                    Text(tab.label(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    // Мятная плашка со светлой темы на ночном фоне светилась
-                    // белым пятном. В тёмной теме подложка — приподнятая
-                    // поверхность, а сам акцент светлее брендового.
-                    selectedIconColor = if (isDark) SarqytGreenBright else SarqytGreenDark,
-                    selectedTextColor = if (isDark) SarqytGreenBright else SarqytGreenDark,
-                    unselectedIconColor = if (isDark) DarkTextMuted else SlateTextMuted,
-                    unselectedTextColor = if (isDark) DarkTextMuted else SlateTextMuted,
-                    // В макете активная вкладка отмечена только цветом, без плашки.
-                    indicatorColor = Color.Transparent
-                )
-            )
+                    Text(tab.label(), color = tint, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = SqMedium, maxLines = 1)
+                }
+            }
         }
-    }
-    }
     }
 }
 
@@ -1479,3 +1201,86 @@ private fun BoxScope.ConnectionBanner(status: ConnectionStatus) {
 
 /** Въезд и уезд страницы заведения. */
 private const val VENUE_SLIDE_MS = 320
+
+/**
+ * Заставка покупательского приложения после редизайна: зелёное поле,
+ * надпись «Sarqyt» и слоган — то же, что на приветствии, но без кота,
+ * чтобы переход на приветствие и на главную был одинаково спокойным.
+ */
+@Composable
+private fun BrandSplash() {
+    Box(Modifier.fillMaxSize().background(Sq.Green), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                SqUi.Wordmark,
+                contentDescription = "Sarqyt",
+                tint = Color.White,
+                modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth(0.72f).aspectRatio(337f / 102f),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                t("Спасай еду. Экономь до 66%.", "Тағамды құтқар. 66%-ға дейін үнемде.", "Save food. Save up to 66%."),
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = SqMedium,
+            )
+        }
+    }
+}
+
+
+/** «Ждём оплату в Kaspi» — возвращает к свёрнутому окну оплаты. */
+@Composable
+private fun PendingPaymentPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .shadow(8.dp, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+            .background(Sq.Ink)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+        Text(
+            t("Ждём оплату в Kaspi · открыть", "Kaspi төлемін күтудеміз · ашу", "Waiting for Kaspi payment · open"),
+            color = Color.White, fontSize = 14.sp, fontWeight = SqMedium,
+        )
+    }
+}
+
+
+/**
+ * «Нужен номер телефона» — сервер отказал в оплате без него: запасной
+ * способ оплаты, счёт Kaspi, выставляется на номер.
+ */
+@Composable
+private fun PhoneRequiredDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var digits by remember { mutableStateOf(com.sarqyt.ui.screen.kzNationalDigits(initial)) }
+    val ready = digits.length == com.sarqyt.ui.screen.KZ_PHONE_DIGITS
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = { Text(t("Нужен номер телефона", "Телефон нөмірі керек", "Phone number needed"), color = Sq.Ink, fontWeight = SqMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    t(
+                        "На него придёт счёт в Kaspi.kz. После сохранения оплата продолжится сама.",
+                        "Kaspi.kz шоты осы нөмірге келеді. Сақтағаннан кейін төлем өзі жалғасады.",
+                        "The Kaspi.kz invoice is sent to it. Payment continues once you save.",
+                    ),
+                    color = Sq.Muted, fontSize = 14.sp, lineHeight = 20.sp,
+                )
+                com.sarqyt.ui.screen.KzPhoneField(digits, onDigits = { digits = it }, placeholder = "707 123 45 67")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(com.sarqyt.ui.screen.kzPhone(digits)) }, enabled = ready) {
+                Text(t("Сохранить и оплатить", "Сақтау және төлеу", "Save and pay"), color = if (ready) Sq.Green else Sq.Muted, fontWeight = SqMedium)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Отмена", "Бас тарту", "Cancel"), color = Sq.Ink) } },
+    )
+}

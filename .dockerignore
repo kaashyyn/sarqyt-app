@@ -14,3 +14,12 @@ web
 keystore.properties
 local.properties
 .DS_Store
+
+# Runtime credentials never belong in the Docker build context.
+.env
+.env.*
+**/.env
+**/.env.*
+.local-secrets
+deploy/secrets
+deploy/docker-compose.cutover.json

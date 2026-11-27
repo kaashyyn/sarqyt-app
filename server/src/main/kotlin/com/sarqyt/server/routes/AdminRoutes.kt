@@ -3,6 +3,7 @@ package com.sarqyt.server.routes
 import com.sarqyt.api.AdminApplicationsResponse
 import com.sarqyt.api.AdminAuthResponse
 import com.sarqyt.api.AdminLoginRequest
+import com.sarqyt.api.AdminMfaMethod
 import com.sarqyt.api.AdminReviewsResponse
 import com.sarqyt.api.SupportReplyRequest
 import com.sarqyt.api.SupportStatusRequest
@@ -53,8 +54,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receive
+import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -91,9 +94,12 @@ fun Route.adminRoutes(
     comingSoon: ComingSoonService,
     support: SupportService,
     traction: TractionService,
+    pushes: com.sarqyt.server.service.PushCampaignService,
+    news: com.sarqyt.server.service.NewsService = com.sarqyt.server.service.NewsService(),
 ) {
     if (!config.adminEnabled) return
 
+    val pushPreviews = monitor.register(RateLimiter(10, Duration.ofMinutes(1), "Слишком много предпросмотров, попробуйте через минуту"))
     val paths = config.adminPaths
     val loginByIp = monitor.register(
         RateLimiter(5, Duration.ofHours(1), "Слишком много попыток входа, попробуйте позже"),
@@ -120,8 +126,29 @@ fun Route.adminRoutes(
             throw ApiException(401, ErrorCode.UNAUTHORIZED, "Неверный пароль")
         }
 
+        if (config.adminTotpEnabled) {
+            // Письма нет: код уже на телефоне. Пустой код — просто
+            // «покажи поле», без побочных эффектов.
+            if (body.code.isBlank()) {
+                call.respond(AdminAuthResponse(mfaRequired = true, mfaMethod = AdminMfaMethod.TOTP))
+                return@post
+            }
+            auth.verifyAdminTotp(body.code, ip)
+        } else if (config.adminMfaEmail.isNotBlank()) {
+            if (body.code.isBlank()) {
+                auth.requestCode(config.adminMfaEmail, AuthService.CodePurpose.ADMIN)
+                monitor.security.record("ADMIN_MFA_SENT", ip, call.request.path())
+                call.respond(AdminAuthResponse(mfaRequired = true, mfaMethod = AdminMfaMethod.EMAIL))
+                return@post
+            }
+            auth.consumeCode(config.adminMfaEmail, body.code, AuthService.CodePurpose.ADMIN, ip)
+        }
+
         loginByIp.reset(ip)
-        call.respond(AdminAuthResponse(token = auth.issueToken(ADMIN_SUBJECT, subjectType = "admin")))
+        monitor.security.record("ADMIN_LOGIN_SUCCESS", ip, call.request.path())
+        call.respond(AdminAuthResponse(token = auth.issueToken(
+            ADMIN_SUBJECT, subjectType = "admin", adminMfa = config.adminMfaEnabled,
+        )))
     }
 
     authenticate("admin") {
@@ -129,6 +156,15 @@ fun Route.adminRoutes(
         post(paths.logout) {
             auth.revokeSessions("admin", ADMIN_SUBJECT)
             call.respond(OkResponse())
+        }
+
+        get(paths.pushes) { call.respond(pushes.list()) }
+        post(paths.pushes) {
+            pushPreviews.check(call.clientIp())
+            call.respond(pushes.preview(call.receive<com.sarqyt.api.PushCampaignRequest>()))
+        }
+        post("${paths.pushes}/{id}/send") {
+            call.respond(pushes.enqueue(call.parameters["id"] ?: ""))
         }
 
         get(paths.overview) { call.respond(admin.overview()) }
@@ -155,6 +191,12 @@ fun Route.adminRoutes(
         post(paths.comingSoon) { call.respond(comingSoon.upsert(call.receive<ComingSoonUpsertRequest>())) }
         delete("${paths.comingSoon}/{id}") {
             comingSoon.delete(call.parameters["id"].orEmpty()); call.respond(OkResponse())
+        }
+        // «Новости Sarqyt»: посты ленты на главной приложения.
+        get(paths.news) { call.respond(news.all()) }
+        post(paths.news) { call.respond(news.upsert(call.receive<com.sarqyt.api.NewsUpsertRequest>())) }
+        delete("${paths.news}/{id}") {
+            news.delete(call.parameters["id"].orEmpty()); call.respond(OkResponse())
         }
         patch(paths.reviewVisibility("{id}")) {
             val body = call.receive<ReviewVisibilityRequest>()
@@ -422,6 +464,16 @@ fun Route.adminRoutes(
             call.respond(contracts.contract(id) ?: OkResponse(false))
         }
 
+        get("${paths.merchants}/{id}/contract/document") {
+            val (number, bytes) = contracts.document(call.parameters["id"].orEmpty())
+            call.respondAdminContractFile(number, "pdf", "application/pdf", bytes)
+        }
+
+        get("${paths.merchants}/{id}/contract/signature") {
+            val (number, bytes) = contracts.signature(call.parameters["id"].orEmpty())
+            call.respondAdminContractFile(number, "p7s", "application/pkcs7-signature", bytes)
+        }
+
         // Собрать договор заведению руками. Обычно он появляется сам,
         // как только у заведения есть БИН и счёт; кнопка нужна там, где
         // реквизиты правили после и договор нужно выпустить заново.
@@ -472,6 +524,15 @@ fun Route.adminRoutes(
             call.respond(OkResponse())
         }
     }
+}
+
+private suspend fun io.ktor.server.application.ApplicationCall.respondAdminContractFile(
+    number: String, extension: String, mime: String, bytes: ByteArray,
+) {
+    response.header(HttpHeaders.CacheControl, "private, no-store")
+    response.header(HttpHeaders.ContentDisposition, ContentDisposition.Attachment
+        .withParameter(ContentDisposition.Parameters.FileName, "$number.$extension").toString())
+    respondBytes(bytes, ContentType.parse(mime))
 }
 
 /**

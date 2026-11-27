@@ -35,10 +35,10 @@ import sarqyt.shared.generated.resources.sarqyt_splash_ipad_landscape
  * [SPLASH_MINIMUM_MS]: на быстром старте она иначе моргает, а моргание
  * читается как сбой, а не как запуск.
  */
-private const val SPLASH_MINIMUM_MS = 1_600L
+private const val SPLASH_MINIMUM_MS = 250L
 
 /** Столько длится затухание — ровно `exit` анимации ниже. */
-private const val SPLASH_FADE_MS = 450L
+private const val SPLASH_FADE_MS = 150L
 
 @Stable
 class SarqytSplashState internal constructor(enabled: Boolean) {
@@ -84,13 +84,17 @@ fun rememberSarqytSplash(restoring: Boolean, enabled: Boolean = true): SarqytSpl
     return state
 }
 
+/**
+ * @param artwork своя картинка заставки; `null` — прежний рисунок
+ *   (его оставляет партнёрское приложение, редизайн его не касался).
+ */
 @Composable
-fun SarqytSplash(state: SarqytSplashState) {
+fun SarqytSplash(state: SarqytSplashState, artwork: (@Composable () -> Unit)? = null) {
     AnimatedVisibility(
         visible = state.visible,
         modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(tween(500)) + scaleIn(
-            animationSpec = tween(850),
+        enter = fadeIn(tween(120)) + scaleIn(
+            animationSpec = tween(180),
             initialScale = 0.96f,
         ),
         exit = fadeOut(tween(SPLASH_FADE_MS.toInt())) + scaleOut(
@@ -98,7 +102,7 @@ fun SarqytSplash(state: SarqytSplashState) {
             targetScale = 1.025f,
         ),
     ) {
-        SplashArtwork()
+        if (artwork != null) artwork() else SplashArtwork()
     }
 }
 

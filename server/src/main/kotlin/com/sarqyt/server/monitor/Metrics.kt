@@ -176,6 +176,7 @@ class Metrics {
         private val count = IntArray(WINDOW)
         private val errors = IntArray(WINDOW)
         private val latency = LongArray(WINDOW)
+        private val errorStatuses = Array(WINDOW) { mutableMapOf<Int, Int>() }
 
         @Synchronized
         fun record(m: Long, status: Int, durationMs: Long) {
@@ -185,9 +186,13 @@ class Metrics {
                 count[i] = 0
                 errors[i] = 0
                 latency[i] = 0
+                errorStatuses[i].clear()
             }
             count[i]++
-            if (status >= 400) errors[i]++
+            if (status >= 400) {
+                errors[i]++
+                errorStatuses[i][status] = (errorStatuses[i][status] ?: 0) + 1
+            }
             latency[i] += durationMs
         }
 
@@ -196,13 +201,17 @@ class Metrics {
             var c = 0
             var e = 0
             var l = 0L
+            val statuses = mutableMapOf<Int, Int>()
             for (i in 0 until WINDOW) {
                 if (minute[i] <= now - WINDOW) continue
                 c += count[i]
                 e += errors[i]
                 l += latency[i]
+                errorStatuses[i].forEach { (status, count) ->
+                    statuses[status] = (statuses[status] ?: 0) + count
+                }
             }
-            return EndpointStat(path, c, e, if (c == 0) 0 else (l / c).toInt())
+            return EndpointStat(path, c, e, if (c == 0) 0 else (l / c).toInt(), statuses.toSortedMap())
         }
     }
 
@@ -262,6 +271,8 @@ fun normalizePath(raw: String, secret: String = ""): String {
             segment.isEmpty() -> segment
             secret.isNotEmpty() && segment == secret -> "{админка}"
             segment.all(Char::isDigit) -> "{id}"
+            // Opaque signing / pickup credentials must not enter access logs.
+            segment.length >= 24 -> "{id}"
             segment.startsWith("SQ-") -> "{id}"
             // UUID платежа, идентификатор пользователя, `mch-ast-2004`.
             // Ни один настоящий сегмент маршрута не содержит двух дефисов.

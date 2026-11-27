@@ -220,10 +220,18 @@ class OrderService(
             }
         }
 
-        val row = Listings
-            .join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
-            .selectAll().where { Listings.id eq listingId }
-            .limit(1)
+        val merchantId = Listings.selectAll().where { Listings.id eq listingId }
+            .limit(1).firstOrNull()?.get(Listings.merchantId)
+            ?: throw ApiException(404, ErrorCode.LISTING_NOT_FOUND, "Такого предложения больше нет")
+        // Lock in the same order as merchant publishing: merchant, then listing.
+        // Disabling a venue or withdrawing a listing cannot race the reserve.
+        val merchant = Merchants.selectAll().where { Merchants.id eq merchantId }
+            .forUpdate().firstOrNull()
+            ?.takeIf { it[Merchants.active] }
+            ?: throw ApiException(404, ErrorCode.LISTING_NOT_FOUND, "Такого предложения больше нет")
+        val row = Listings.selectAll()
+            .where { (Listings.id eq listingId) and (Listings.active eq true) }
+            .forUpdate()
             .firstOrNull()
             ?: throw ApiException(404, ErrorCode.LISTING_NOT_FOUND, "Такого предложения больше нет")
 
@@ -249,7 +257,7 @@ class OrderService(
         // внутри UPDATE, поэтому два одновременных заказа на последний бокс
         // не могут оба пройти. Проверка «сначала SELECT, потом UPDATE»
         // здесь была бы гонкой.
-        val reserved = Listings.update({ (Listings.id eq listingId) and (Listings.bagsLeft greater 0) }) {
+        val reserved = Listings.update({ (Listings.id eq listingId) and (Listings.active eq true) and (Listings.bagsLeft greater 0) }) {
             it[Listings.bagsLeft] = Listings.bagsLeft - 1
         }
         if (reserved == 0) {
@@ -259,7 +267,7 @@ class OrderService(
         val paymentId = UUID.randomUUID().toString()
         // Покупатель платит цену бокса плюс сервисный сбор Sarqyt App.
         // Заведению уходит цена целиком, сбор — наш заработок.
-        val amount = row[Listings.price] + serviceFeeFor(row[Listings.price], row[Merchants.serviceFee])
+        val amount = row[Listings.price] + serviceFeeFor(row[Listings.price], merchant[Merchants.serviceFee])
         val providerId = provider.id
         Payments.insert {
             it[id] = paymentId

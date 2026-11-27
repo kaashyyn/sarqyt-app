@@ -14,6 +14,8 @@ import com.sarqyt.api.ApplicationStatus
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.ApproveApplicationResponse
 import com.sarqyt.api.BusinessStats
+import com.sarqyt.api.AdminAgeStats
+import com.sarqyt.api.AdminAgeGroup
 import com.sarqyt.api.CreateMerchantRequest
 import com.sarqyt.api.CreateMerchantResponse
 import com.sarqyt.api.ErrorCode
@@ -66,6 +68,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.like
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
+import org.jetbrains.exposed.sql.count
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.lowerCase
@@ -166,6 +169,7 @@ class AdminService(
             merchantsActive = Merchants.selectAll().where { Merchants.active eq true }.count().toInt(),
             merchantsTotal = Merchants.selectAll().count().toInt(),
             usersTotal = Users.selectAll().where { Users.deletedAt.isNull() }.count().toInt(),
+            ageStats = ageStats(),
             usersToday = Users.selectAll().where { Users.createdAt greater dayStart }.count().toInt(),
             usersOnline = Users.selectAll()
                 .where { Users.lastSeenAt greater now.minusSeconds(ONLINE_WINDOW_MINUTES * 60L) }
@@ -179,6 +183,25 @@ class AdminService(
                         (Payments.createdAt less now.minusSeconds(1800))
                 }
                 .count().toInt(),
+        )
+    }
+
+    private fun ageStats(): AdminAgeStats = transaction {
+        val count = Users.id.count()
+        val histogram = Users.select(Users.age, count)
+            .where { Users.deletedAt.isNull() }
+            .groupBy(Users.age)
+            .associate { it[Users.age] to it[count].toInt() }
+        // Exclude missing and implausible legacy values from the mean and groups.
+        val ages = histogram.filterKeys { it != null && it in 1..120 }
+        val known = ages.values.sum()
+        AdminAgeStats(
+            usersTotal = histogram.values.sum(),
+            usersWithAge = known,
+            averageAge = if (known == 0) null else ages.entries.sumOf { it.key!!.toDouble() * it.value } / known,
+            groups = listOf(1 to 17, 18 to 24, 25 to 34, 35 to 44, 45 to null).map { (min, max) ->
+                AdminAgeGroup(min, max, ages.filterKeys { it!! >= min && (max == null || it <= max) }.values.sum())
+            },
         )
     }
 
@@ -542,24 +565,14 @@ class AdminService(
     }
 
     /**
-     * Привязка телефона владельца — им он входит в кабинет кодом из
-     * Telegram, не называя код заведения.
+     * Телефон владельца для связи. Входит он по почте, поэтому номер
+     * не уникален: у филиалов одного владельца он общий.
      *
      * Смена номера гасит живые сессии: сменили владельца — старый
      * не должен доработать сутки на своём токене.
      */
     fun setMerchantOwnerPhone(merchantId: String, rawPhone: String): String = transaction {
         val phone = rawPhone.trim().takeIf(String::isNotEmpty)?.let(::normalizeKzPhone)
-
-        if (phone != null) {
-            val busy = Merchants.selectAll()
-                .where { (Merchants.ownerPhone eq phone) and (Merchants.id neq merchantId) }
-                .limit(1)
-                .any()
-            if (busy) {
-                throw ApiException(400, ErrorCode.VALIDATION, "Этот номер уже привязан к другому заведению")
-            }
-        }
 
         val updated = Merchants.update({ Merchants.id eq merchantId }) {
             it[ownerPhone] = phone
@@ -1280,10 +1293,10 @@ class AdminService(
 
         val phone = row[PartnerApplications.phone]
         val ownerEmail = row[PartnerApplications.email].takeIf(String::isNotBlank)
-        // Почта уникальна среди заведений: если она уже чья-то, одобрять
-        // нечего — это второе заведение того же владельца, и заводить его
-        // надо руками, решив, чей кабинет тут главный. Проверяем именно её,
-        // а не телефон: по ней теперь идёт вход.
+        // Почта уникальна среди заведений: по ней владелец входит в кабинет,
+        // и по одной почте нельзя понять, в чей кабинет пускать. У каждого
+        // филиала поэтому своя почта. Телефон — только контакт и общий у
+        // филиалов одного владельца бывает: его не проверяем.
         val busy = ownerEmail != null &&
             Merchants.selectAll().where { Merchants.ownerEmail eq ownerEmail }.limit(1).any()
         if (busy) {
@@ -1368,17 +1381,12 @@ class AdminService(
             throw ApiException(400, ErrorCode.VALIDATION, "Сервисный сбор вне диапазона 0–100")
         }
 
-        // Телефон и почта уникальны среди заведений, и пустая строка —
-        // такое же значение, как любое другое: второе заведение без
-        // контактов не завелось бы вовсе. Пусто здесь значит «неизвестно»,
-        // то есть null.
+        // Почта уникальна среди заведений, и пустая строка — такое же
+        // значение, как любое другое: второе заведение без почты не
+        // завелось бы вовсе. Пусто здесь значит «неизвестно», то есть null.
+        // Телефон не уникален: у филиалов одного владельца он общий.
         val ownerPhone = request.ownerPhone.trim().takeIf(String::isNotBlank)
         val ownerEmail = request.ownerEmail.trim().lowercase().takeIf(String::isNotBlank)
-        if (ownerPhone != null &&
-            Merchants.selectAll().where { Merchants.ownerPhone eq ownerPhone }.limit(1).any()
-        ) {
-            throw ApiException(409, ErrorCode.VALIDATION, "Этот телефон уже привязан к другому заведению")
-        }
         if (ownerEmail != null &&
             Merchants.selectAll().where { Merchants.ownerEmail eq ownerEmail }.limit(1).any()
         ) {
@@ -1637,4 +1645,3 @@ data class OrderPayout(
     val payoutId: String?,
     val cancelled: Boolean,
 )
-

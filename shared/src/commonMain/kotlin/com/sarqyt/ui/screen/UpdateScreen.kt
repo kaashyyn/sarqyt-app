@@ -45,6 +45,8 @@ fun UpdateAvailableDialog(
     update: AppUpdate,
     onUpdate: () -> Unit,
     onLater: () -> Unit,
+    /** Кабинет Sarqyt Partner: у кассира нет «боксов», есть кабинет. */
+    partner: Boolean = false,
 ) {
     val isDark = LocalDarkTheme.current
     val card = if (isDark) DarkCard else Color(0xFFFFFEFA)
@@ -111,7 +113,13 @@ fun UpdateAvailableDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (update.required) {
+                    if (update.required && partner) {
+                        t(
+                            "Эта версия кабинета больше не поддерживается. Обновите приложение, чтобы продолжить принимать заказы.",
+                            "Кабинеттің бұл нұсқасы енді қолдау көрсетілмейді. Тапсырыс қабылдауды жалғастыру үшін қолданбаны жаңартыңыз.",
+                            "This version of the dashboard is no longer supported. Update the app to keep receiving orders.",
+                        )
+                    } else if (update.required) {
                         t(
                             "Эта версия больше не работает с сервером. Обновите приложение, чтобы вернуться к боксам.",
                             "Бұл нұсқа сервермен енді жұмыс істемейді. Бокстарға оралу үшін қолданбаны жаңартыңыз.",

@@ -2,7 +2,12 @@ package com.sarqyt.ui.screen
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToLong
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * `String.format` есть только на JVM, поэтому в общем коде форматируем вручную.
@@ -37,4 +42,19 @@ internal fun Int.formatTenge(): String {
         sb.append(ch)
     }
     return sb.toString()
+}
+
+/**
+ * Расстояние по прямой, в километрах, уже готовое к показу.
+ *
+ * Не приватная: то же расстояние показывает страница заведения, а вторая
+ * копия формулы однажды разошлась бы с этой на десятые доли — и один и тот
+ * же бокс оказался бы «в 1.2 км» в ленте и «в 1.3 км» на странице.
+ */
+internal fun haversine(lat1: Double, lon1: Double, lat2: Double, lon2: Double): String {
+    val R = 6371.0
+    val dLat = (lat2 - lat1).toRadians()
+    val dLon = (lon2 - lon1).toRadians()
+    val a = sin(dLat / 2).pow(2) + cos(lat1.toRadians()) * cos(lat2.toRadians()) * sin(dLon / 2).pow(2)
+    return (R * 2 * atan2(sqrt(a), sqrt(1 - a))).formatOneDecimal()
 }

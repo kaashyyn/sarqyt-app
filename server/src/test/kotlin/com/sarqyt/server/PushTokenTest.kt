@@ -51,6 +51,28 @@ class PushTokenTest {
 
     private fun count(): Long = transaction { PushTokens.selectAll().count() }
 
+    private fun marketingAt(id: String) = transaction {
+        Users.selectAll().where { Users.id eq id }.single()[Users.marketingPushAt]
+    }
+
+    @Test
+    fun `согласие на рекламные пуши ставится и снимается тумблером`() {
+        val service = auth()
+
+        service.registerPushToken(asan, "fcm-1", "ios")
+        assertEquals(null, marketingAt(asan), "Без явного согласия рекламы нет")
+
+        service.registerPushToken(asan, "fcm-1", "ios", marketing = true)
+        val given = marketingAt(asan)
+        kotlin.test.assertNotNull(given)
+
+        service.registerPushToken(asan, "fcm-1", "ios", marketing = true)
+        assertEquals(given, marketingAt(asan), "Повторная синхронизация не переписывает дату согласия")
+
+        service.registerPushToken(asan, "fcm-1", "ios", marketing = false)
+        assertEquals(null, marketingAt(asan))
+    }
+
     @Test
     fun `повторная запись того же токена не плодит строки`() {
         val service = auth()

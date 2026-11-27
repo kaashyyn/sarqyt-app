@@ -30,8 +30,11 @@ FROM eclipse-temurin:17-jre
 # Шрифт с кириллицей: из него собирается PDF договора, который партнёр
 # подписывает ЭЦП. Без него PDFBox рисует пустые прямоугольники вместо
 # текста — стандартные шрифты PDF кириллицы не содержат вовсе.
+# Liberation Serif — метрически совместимая замена Times New Roman: весь
+# юридический комплект набран Times New Roman 12 pt, а сам он в Linux-образ
+# по лицензии не ставится. DejaVu — запасной.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -47,7 +50,7 @@ RUN useradd --system --uid 10001 sarqyt && chown -R sarqyt /app
 # принадлежащим root, а процесс ходит под uid 10001 и записать в него
 # не мог: загрузка фото из кабинета падала с 500 и «что-то пошло не так
 # на сервере» на любом файле.
-RUN mkdir -p /data/media && chown -R sarqyt /data
+RUN mkdir -p /data/media /data/audit && chown -R sarqyt /data && chmod 700 /data/audit
 
 USER sarqyt
 

@@ -111,7 +111,7 @@ class PartnerLoginTest {
         // кода на этот адрес не выдавалось, значит и войти нельзя.
         partners.requestCode("stranger@example.com")
         val e = assertFailsWith<ApiException> { partners.verify("stranger@example.com", "123456") }
-        assertEquals(401, e.status)
+        assertEquals(400, e.status)
     }
 
     @Test

@@ -22,14 +22,11 @@ import java.time.Instant
 private val log = LoggerFactory.getLogger("Partner")
 
 /**
- * Вход владельца заведения в кабинет по своему телефону.
+ * Вход владельца заведения в кабинет по своей почте.
  *
  * Код заведения (`Api.Merchant.LOGIN`) остаётся: им пользуется планшет
  * в зале. Но код один на всех, его нельзя отобрать у уволившегося
- * кассира — а телефон можно, поэтому владелец входит по нему.
- *
- * Код доставляется тем же Telegram Gateway, что и покупателям:
- * отдельного канала для партнёров нет.
+ * кассира — а почту можно, поэтому владелец входит по ней.
  */
 class PartnerService(
     private val auth: AuthService,
@@ -39,7 +36,7 @@ class PartnerService(
 ) {
 
     /**
-     * Отправка кода на телефон владельца.
+     * Отправка кода на почту владельца.
      *
      * Незнакомому номеру отказываем сразу, не отправляя ничего: каждое
      * сообщение в Telegram стоит денег, и платить за перебор чужих
@@ -58,7 +55,7 @@ class PartnerService(
             log.info("Код кабинета запросили на непривязанный адрес {}", maskEmail(address))
             return null
         }
-        return auth.requestCode(rawEmail)
+        return auth.requestCode(rawEmail, AuthService.CodePurpose.PARTNER)
     }
 
     /** Проверка кода и выдача токена кабинета. */
@@ -66,18 +63,19 @@ class PartnerService(
         rawEmail: String,
         code: String,
         device: AuthService.DeviceInfo = AuthService.DeviceInfo.UNKNOWN,
+        source: String = "service",
     ): PartnerAuthResponse {
         val address = normalizeEmail(rawEmail)
-        // Привязку проверяем до кода: иначе потраченная попытка
-        // рассказывала бы об адресе больше, чем отказ.
+        // Reveal ownership only after proving access to this mailbox. User
+        // and App Review codes cannot be reused for a merchant session.
+        auth.consumeCode(address, code, AuthService.CodePurpose.PARTNER, source)
         val merchantId = requireOwner(address)
-        auth.consumeCode(address, code)
 
         val merchant = merchants.merchant(merchantId)
             ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
 
         return PartnerAuthResponse(
-            token = auth.issueToken(merchantId, subjectType = "merchant", device = device),
+            token = auth.issueToken(merchantId, subjectType = "merchant", device = device, merchantOwnerEmail = address),
             merchant = merchant,
             user = MerchantUserDto(
                 email = address,

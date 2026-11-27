@@ -64,6 +64,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
+import io.ktor.client.request.put
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -153,17 +154,19 @@ class SarqytApi(
     }
 
     /** Публичный каталог Apple: без токена сессии и идентификатора устройства. */
-    suspend fun publishedIosRelease(): com.sarqyt.model.PublishedIosRelease? {
+    suspend fun publishedIosRelease(
+        app: com.sarqyt.model.StoreApp = com.sarqyt.model.StoreApp.CUSTOMER,
+    ): com.sarqyt.model.PublishedIosRelease? {
         // Кэш Apple может ещё отдавать предыдущую версию после публикации.
         // Меняем ключ раз в час, сохраняя общий кэш между устройствами.
         val lookupHour = com.sarqyt.platform.nowEpochSeconds() / 3600
-        val response = client.get("https://itunes.apple.com/lookup?id=6803882511&country=kz&entity=software&refresh=$lookupHour")
+        val response = client.get("https://itunes.apple.com/lookup?id=${app.trackId}&country=kz&entity=software&refresh=$lookupHour")
         if (!response.status.isSuccess()) error("App Store lookup failed")
         // Apple может вернуть text/javascript вместо application/json.
         val lookup = Json { ignoreUnknownKeys = true }.decodeFromString<com.sarqyt.model.IosLookupResponse>(
             response.body<String>()
         )
-        return lookup.results.firstOrNull { it.bundleId == "com.sarqytapp" && it.trackId == 6803882511L }
+        return lookup.results.firstOrNull { it.bundleId == app.bundleId && it.trackId == app.trackId }
     }
 
     fun close() = client.close()
@@ -171,6 +174,10 @@ class SarqytApi(
     /** «Скоро в Sarqyt» для города: сервер уже убрал тех, кто подключился. */
     suspend fun comingSoon(city: String): ComingSoonResponse =
         checked(client.get(url(Api.ComingSoon.ROOT)) { parameter("city", city) }).body()
+
+    /** «Новости Sarqyt» для главной, свежие первыми. */
+    suspend fun news(): com.sarqyt.api.NewsResponse =
+        checked(client.get(url(Api.News.ROOT))).body()
 
     // ── Auth ─────────────────────────────────────────────────
 
@@ -249,6 +256,22 @@ class SarqytApi(
     suspend fun deletePartnerAccount() {
         checked(client.delete(url(Api.Merchant.ME)) { auth() })
     }
+
+    suspend fun savePartnerPosition(position: com.sarqyt.api.SavedPosition): com.sarqyt.api.SavedPosition =
+        checked(client.put(url(Api.Merchant.POSITIONS + "/${position.id}")) { jsonBody(position) }).body()
+
+    suspend fun deletePartnerPosition(id: String) {
+        checked(client.delete(url(Api.Merchant.POSITIONS + "/$id")) { auth() })
+    }
+
+    suspend fun publishPartnerPosition(id: String, request: com.sarqyt.api.PublishPositionRequest): Listing =
+        checked(client.post(url(Api.Merchant.POSITIONS + "/$id/publish")) { jsonBody(request) }).body()
+
+    suspend fun partnerPublicationHistory(before: Int? = null): com.sarqyt.api.PublicationHistoryResponse =
+        checked(client.get(url(Api.Merchant.PUBLICATION_HISTORY)) {
+            auth()
+            if (before != null) parameter("before", before)
+        }).body()
 
     suspend fun createPartnerListing(request: CreateListingRequest): Listing {
         val r = client.post(url(Api.Merchant.LISTINGS)) { jsonBody(request) }
@@ -357,9 +380,32 @@ class SarqytApi(
         checked(r)
     }
 
+    /** Only 2xx or an already invalid session acknowledge a durable logout request. */
+    suspend fun logoutSession(sessionToken: String, partner: Boolean = false, pushToken: String? = null): Boolean {
+        val path = if (partner) Api.Merchant.LOGOUT_SESSION else Api.Auth.LOGOUT_SESSION
+        val response = client.post(url(path)) {
+            auth(sessionToken)
+            contentType(ContentType.Application.Json)
+            setBody(kotlinx.serialization.json.Json.encodeToString(com.sarqyt.api.LogoutSessionRequest.serializer(), com.sarqyt.api.LogoutSessionRequest(pushToken)))
+        }
+        return response.status.isSuccess() || response.status == HttpStatusCode.Unauthorized
+    }
+
     /** Записать push-токен устройства за вошедшим пользователем. */
-    suspend fun registerPushToken(token: String, platform: String) {
-        checked(client.post(url(Api.Push.TOKEN)) { jsonBody(PushTokenRequest(token, platform)) })
+    suspend fun registerPartnerPushToken(token: String, platform: String) {
+        checked(client.post(url(Api.Merchant.PUSH_TOKEN)) { jsonBody(PushTokenRequest(token, platform)) })
+    }
+    suspend fun unregisterPartnerPushToken(token: String) {
+        checked(client.delete(url(Api.Merchant.PUSH_TOKEN)) { jsonBody(PushTokenRequest(token)) })
+    }
+
+    suspend fun registerPushToken(
+        token: String,
+        platform: String,
+        sessionToken: String? = tokenProvider(),
+        marketing: Boolean = false,
+    ) {
+        checked(client.post(url(Api.Push.TOKEN)) { contentType(ContentType.Application.Json); auth(sessionToken); setBody(PushTokenRequest(token, platform, marketing)) })
     }
 
     /** Забыть push-токен этого устройства: выход здесь, пуши больше не нужны. */
@@ -425,8 +471,11 @@ class SarqytApi(
      * Раньше здесь всегда ждали второе, и в ручном режиме оформление
      * падало на разборе: обязательного поля `status` в 202 нет вовсе.
      */
-    suspend fun createOrder(listingId: Int): CheckoutResult {
-        val r = checked(client.post(url(Api.Orders.ROOT)) { jsonBody(CreateOrderRequest(listingId)) })
+    suspend fun createOrder(listingId: Int, requestId: String): CheckoutResult {
+        val r = checked(client.post(url(Api.Orders.ROOT)) {
+            headers.append("Idempotency-Key", requestId)
+            jsonBody(CreateOrderRequest(listingId))
+        })
         if (r.status == HttpStatusCode.Accepted) {
             val intent = r.body<PaymentIntent>()
             return if (intent.manual) {

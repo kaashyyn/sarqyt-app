@@ -39,5 +39,8 @@ fun PartnerMainViewController(demoPage: Int = -1): UIViewController {
     AppConfig.apiBaseUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("ApiBaseUrl") as? String
             ?: ""
+    AppConfig.appVersion =
+        NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: ""
+    AppConfig.osVersion = platform.UIKit.UIDevice.currentDevice.systemVersion
     return ComposeUIViewController { PartnerRoot(demoPage = demoPage) }
 }

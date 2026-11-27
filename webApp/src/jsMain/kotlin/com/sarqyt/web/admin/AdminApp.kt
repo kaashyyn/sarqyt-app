@@ -51,6 +51,8 @@ private enum class Tab {
     REFERRALS,
     SECURITY,
     COMING_SOON,
+    NEWS,
+    NOTIFICATIONS,
 }
 
 /**
@@ -74,7 +76,9 @@ private fun Tab.title(): String = when (this) {
     Tab.SUPPORT -> t("Поддержка", "Қолдау", "Support")
     Tab.REFERRALS -> t("Блогеры", "Блогерлер", "Creators")
     Tab.SECURITY -> t("Безопасность", "Қауіпсіздік", "Security")
+    Tab.NOTIFICATIONS -> t("Уведомления", "Хабарламалар", "Notifications")
     Tab.COMING_SOON -> t("Скоро", "Жақында", "Coming soon")
+    Tab.NEWS -> t("Новости", "Жаңалықтар", "News")
 }
 
 private fun Tab.icon(): String = when (this) {
@@ -90,7 +94,9 @@ private fun Tab.icon(): String = when (this) {
     Tab.SUPPORT -> Ic.phone(19)
     Tab.REFERRALS -> Ic.person(19)
     Tab.SECURITY -> Ic.shield(19)
+    Tab.NOTIFICATIONS -> Ic.bolt(19)
     Tab.COMING_SOON -> Ic.clock(19)
+    Tab.NEWS -> Ic.bolt(19)
 }
 
 /**
@@ -147,7 +153,9 @@ fun AdminApp(slug: String) {
             Tab.USERS -> store.loadUsers()
             Tab.MERCHANTS -> store.loadMerchants()
             Tab.APPLICATIONS -> store.loadApplications()
+            Tab.NOTIFICATIONS -> store.loadPushes()
             Tab.COMING_SOON -> store.loadComingSoon()
+            Tab.NEWS -> store.loadNews()
             Tab.REVIEWS -> store.loadReviews()
             Tab.SUPPORT -> store.loadSupport()
             Tab.REFERRALS -> store.loadReferrals()
@@ -306,7 +314,9 @@ fun AdminApp(slug: String) {
                 Tab.APPLICATIONS -> ApplicationsScreen(store)
                 Tab.REVIEWS -> AdminReviewsScreen(store)
                 Tab.SUPPORT -> AdminSupportScreen(store)
+                Tab.NOTIFICATIONS -> AdminPushScreen(store)
                 Tab.COMING_SOON -> AdminComingSoonScreen(store)
+                Tab.NEWS -> AdminNewsScreen(store)
                 Tab.REFERRALS -> AdminReferralsScreen(store)
                 Tab.SECURITY -> SecurityScreen(store)
             }
@@ -329,6 +339,7 @@ fun AdminApp(slug: String) {
 @Composable
 private fun LoginScreen(store: AdminStore) {
     var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
 
     Div({
         classes(PS.card)
@@ -341,9 +352,9 @@ private fun LoginScreen(store: AdminStore) {
         P({ classes(PS.sub) }) {
             Text(
                 t(
-                    "Пароль задаётся на сервере в ADMIN_PASSWORD — там же, где секретный адрес этой страницы.",
-                    "Құпиясөз серверде ADMIN_PASSWORD-та беріледі — осы беттің құпия мекенжайы да сонда.",
-                    "The password is set on the server in ADMIN_PASSWORD — the same place as this page’s secret path.",
+                    "Введите пароль. Код подтверждения придёт на почту администратора.",
+                    "Құпиясөзді енгізіңіз. Растау коды әкімшінің поштасына келеді.",
+                    "Enter your password. A verification code will be sent to the administrator’s email.",
                 ),
             )
         }
@@ -356,7 +367,35 @@ private fun LoginScreen(store: AdminStore) {
                 attr("aria-label", t("Пароль администратора", "Әкімші құпиясөзі", "Administrator password"))
                 value(password)
                 onInput { password = it.value }
-                onKeyDown { if (it.key == "Enter") store.login(password) }
+                onKeyDown { if (it.key == "Enter") store.login(password, code) }
+            }
+        }
+
+        if (store.mfaRequired) {
+            val codeLabel = if (store.mfaTotp) {
+                t("Код из Google Authenticator", "Google Authenticator коды", "Google Authenticator code")
+            } else {
+                t("Код из письма", "Поштадағы код", "Email code")
+            }
+            Div({ style { property("margin-top", "16px") } }) {
+                Div({ classes(PS.label) }) { Text(codeLabel) }
+                Input(InputType.Text) {
+                    classes(PS.field)
+                    attr("autocomplete", "one-time-code")
+                    attr("inputmode", "numeric")
+                    attr("maxlength", "6")
+                    attr("aria-label", codeLabel)
+                    value(code)
+                    onInput { code = it.value.filter(Char::isDigit).take(6) }
+                    onKeyDown { if (it.key == "Enter" && code.length == 6) store.login(password, code) }
+                }
+                if (!store.mfaTotp) {
+                    Button({
+                        classes(PS.btn)
+                        if (store.loading) attr("disabled", "")
+                        onClick { code = ""; store.login(password) }
+                    }) { Text(t("Отправить код снова", "Кодты қайта жіберу", "Resend code")) }
+                }
             }
         }
 
@@ -371,8 +410,8 @@ private fun LoginScreen(store: AdminStore) {
                 property("width", "100%")
                 property("height", "52px")
             }
-            if (store.loading || password.isBlank()) attr("disabled", "")
-            onClick { store.login(password) }
+            if (store.loading || password.isBlank() || (store.mfaRequired && code.length != 6)) attr("disabled", "")
+            onClick { store.login(password, code) }
         }) {
             Text(
                 if (store.loading) t("Проверяем…", "Тексерудеміз…", "Checking…")

@@ -1,5 +1,11 @@
 /*
- * Оформление правовых страниц: политика конфиденциальности и условия.
+ * Оформление правовых страниц: политика конфиденциальности, условия,
+ * удаление аккаунта, поддержка и список юридических документов.
+ *
+ * Как и весь юридический комплект (.docx и PDF договора): Times New Roman
+ * 12 pt, чёрный текст на белом фоне, без цветных акцентов и без тёмной темы.
+ * Заголовки отличаются только жирным начертанием, а не размером и цветом —
+ * документ должен выглядеть одинаково на экране, при печати и в суде.
  *
  * Отдельный файл, а не <style> в каждой странице: документы читают редко,
  * но правят регулярно, и разъезжающееся оформление двух почти одинаковых
@@ -7,125 +13,178 @@
  */
 
 :root {
-    color-scheme: light dark;
-    --ink: #16211d;
-    --muted: #5b6b64;
-    --bg: #f7faf8;
-    --card: #ffffff;
-    --line: #dfe7e3;
-    --brand: #5f9774;
-    --brand-ink: #34614a;
-    --warn-bg: #fff8e6;
-    --warn-line: #e3b341;
+    color-scheme: light;
+    --ink: #000;
+    --bg: #fff;
+    --line: #000;
+    --font: "Times New Roman", Times, "Liberation Serif", "Nimbus Roman", serif;
+    --size: 12pt;
 }
 
-@media (prefers-color-scheme: dark) {
-    :root {
-        --ink: #eef4f1;
-        --muted: #9aaba3;
-        --bg: #0b1310;
-        --card: #111c17;
-        --line: #22322b;
-        --brand: #7fb492;
-        --brand-ink: #a7d7ba;
-        --warn-bg: #2a2312;
-        --warn-line: #8a6d1f;
-    }
-}
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    max-width: 780px;
-    margin: 0 auto;
-    padding: 28px 20px 80px;
-    line-height: 1.7;
+    font-family: var(--font);
+    font-size: var(--size);
+    line-height: 1.5;
     color: var(--ink);
     background: var(--bg);
-    font-size: 16px;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 28px 16px 80px;
 }
+
+/* Всё — одним кеглем и одним цветом. */
+h1, h2, h3, h4, p, li, td, th, small, strong, code, footer, .updated, .langbar,
+.docs-note, .docs-hero p, .doc-text strong, .doc-text small {
+    font-family: var(--font);
+    font-size: var(--size);
+    color: var(--ink);
+    letter-spacing: normal;
+}
+
+h1, h2, h3, h4 { font-weight: 700; line-height: 1.4; }
+h1 { margin: 0 0 4px; text-align: center; text-transform: uppercase; }
+h2 { margin: 24px 0 8px; }
+h3 { margin: 16px 0 6px; }
+
+p { margin: 0 0 10px; text-align: justify; }
+
+a { color: var(--ink); text-decoration: underline; }
 
 .brand {
     display: inline-flex;
     align-items: baseline;
     gap: 0;
     text-decoration: none;
-    margin-bottom: 26px;
-    font-size: 22px;
+    margin-bottom: 20px;
+    font-size: var(--size);
 }
 
-.brand svg { width: 1.744em; height: 1.744em; flex: none; }
+.brand img, .brand svg { width: 28px; height: 28px; flex: none; filter: grayscale(1) contrast(1.4); }
 
-.brand span {
-    font-weight: 800;
-    letter-spacing: -.04em;
-    color: var(--brand-ink);
-    margin-left: -.131em;
-}
+.brand span { font-weight: 700; margin-left: -.131em; color: var(--ink); }
 
-.langbar {
-    margin: 0 0 20px;
-    font-size: 14px;
-    color: var(--muted);
-}
+.langbar { margin: 0 0 16px; }
 
-.langbar strong { color: var(--ink); }
-
-h1 { font-size: 30px; line-height: 1.25; margin: 0 0 6px; letter-spacing: -.02em; }
-h2 { font-size: 20px; margin: 38px 0 10px; letter-spacing: -.01em; }
-h3 { font-size: 17px; margin: 24px 0 6px; }
-
-.updated { color: var(--muted); font-size: 14px; margin: 0 0 26px; }
+.updated { text-align: center; margin: 0 0 20px; }
 
 .card {
-    background: var(--card);
+    background: var(--bg);
     border: 1px solid var(--line);
-    border-left: 4px solid var(--brand);
-    border-radius: 12px;
-    padding: 16px 18px;
-    margin: 22px 0;
+    padding: 10px 14px;
+    margin: 16px 0;
 }
 
-.card.warn { border-left-color: var(--warn-line); background: var(--warn-bg); }
+.card.warn { background: var(--bg); border-color: var(--line); }
 .card p:first-child { margin-top: 0; }
 .card p:last-child { margin-bottom: 0; }
 
-a { color: var(--brand-ink); }
-
-ul, ol { padding-left: 22px; }
-li { margin: 6px 0; }
+ul, ol { padding-left: 22px; margin: 0 0 10px; }
+li { margin: 4px 0; }
 
 table {
     width: 100%;
     border-collapse: collapse;
-    margin: 16px 0;
-    font-size: 15px;
+    margin: 12px 0;
     display: block;
     overflow-x: auto;
 }
 
 th, td {
     border: 1px solid var(--line);
-    padding: 9px 11px;
+    padding: 6px 8px;
     text-align: left;
     vertical-align: top;
 }
 
-th { background: var(--card); font-weight: 700; }
+th { background: var(--bg); font-weight: 700; }
 
-code {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    padding: 1px 5px;
-    font-size: 14px;
-}
+code { background: var(--bg); border: 0; padding: 0; }
 
 footer {
-    margin-top: 52px;
-    padding-top: 20px;
+    margin-top: 40px;
+    padding-top: 14px;
     border-top: 1px solid var(--line);
-    color: var(--muted);
-    font-size: 14px;
 }
 
 footer a { margin-right: 14px; }
+
+/* Страница «Юридические документы»: список файлов для скачивания. */
+
+.docs-page { max-width: 900px; }
+
+.docs-hero { text-align: center; margin: 8px auto 24px; max-width: 680px; }
+.docs-hero h1 { margin-bottom: 10px; }
+.docs-hero h1 span { color: var(--ink); }
+.docs-hero p { margin: 0 0 8px; text-align: center; }
+.docs-hero .updated { margin: 0; }
+
+.docs-note { margin-top: -4px; }
+
+.doc-list { background: var(--bg); border: 1px solid var(--line); }
+
+.doc {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    color: var(--ink);
+    text-decoration: none;
+}
+
+.doc + .doc { border-top: 1px solid var(--line); }
+.doc:hover, .doc:focus-visible { background: var(--bg); text-decoration: underline; }
+
+/* Значок файла: контур листа и плашка формата — без цвета. */
+.doc-icon { position: relative; flex: none; width: 36px; height: 42px; }
+
+.doc-icon::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 0 6px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+}
+
+.doc-icon b {
+    position: absolute;
+    left: 0;
+    bottom: 7px;
+    padding: 2px 4px;
+    background: var(--ink);
+    color: var(--bg);
+    font-family: var(--font);
+    font-size: 8pt;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.doc-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.doc-text strong { font-weight: 700; line-height: 1.35; }
+
+.doc-action {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    background: var(--ink);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5'/%3E%3Cpath d='M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5'/%3E%3Cpath d='M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.doc-action.open {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6m0-6-9 9'/%3E%3Cpath d='M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4'/%3E%3C/svg%3E");
+            mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6m0-6-9 9'/%3E%3Cpath d='M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4'/%3E%3C/svg%3E");
+}
+
+@media (max-width: 560px) {
+    .doc { padding: 12px; gap: 12px; }
+    p { text-align: left; }
+}
+
+@media print {
+    body { max-width: none; padding: 0; }
+    .langbar, footer { display: none; }
+}

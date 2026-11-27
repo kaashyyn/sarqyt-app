@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.sarqyt.data.rememberFormDraft
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +29,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.FocusRequester
@@ -36,11 +40,15 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sarqyt.api.MerchantStateResponse
 import com.sarqyt.api.SERVICE_FEE_PERCENT
 import com.sarqyt.api.MerchantDto
+import com.sarqyt.api.SavedPosition
+import com.sarqyt.api.PublicationHistoryResponse
+import com.sarqyt.api.PublishPositionRequest
 import com.sarqyt.api.CreateListingRequest
 import com.sarqyt.api.PayoutsResponse
 import com.sarqyt.api.PayoutDto
@@ -62,7 +70,12 @@ import com.sarqyt.model.OrderStatus
 import com.sarqyt.network.SarqytApi
 import com.sarqyt.network.SarqytApiException
 import com.sarqyt.api.ErrorCode
+import com.sarqyt.model.AppUpdate
+import com.sarqyt.model.StoreApp
+import com.sarqyt.model.resolveAppUpdate
 import com.sarqyt.platform.PartnerTokenStore
+import com.sarqyt.platform.devicePlatform
+import com.sarqyt.platform.nowEpochSeconds
 import com.sarqyt.platform.QrCodeImage
 import com.sarqyt.platform.openUrl
 import com.sarqyt.platform.pickPhoto
@@ -76,6 +89,7 @@ import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.i18n.Lang
 import com.sarqyt.ui.i18n.LocalLang
 import com.sarqyt.ui.screen.AuthScreen
+import com.sarqyt.ui.screen.UpdateAvailableDialog
 import com.sarqyt.ui.screen.formatTenge
 import com.sarqyt.ui.theme.DarkBorder
 import com.sarqyt.ui.theme.DarkCard
@@ -98,10 +112,14 @@ import com.sarqyt.ui.theme.SlateTextMuted
 import com.sarqyt.ui.theme.sarqytAccent
 import com.sarqyt.ui.theme.sarqytBackground
 import com.sarqyt.ui.theme.sarqytBrandBackground
+import com.sarqyt.data.SessionLogouts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
@@ -193,11 +211,15 @@ data class PartnerUiState(
     /** Отзывы о заведении. null — вкладку ещё не открывали. */
     val reviews: MerchantReviews? = null,
     val contract: ContractDto? = null,
+    val contractLoaded: Boolean = false,
     val pickupQr: MerchantPickupQrResponse? = null,
     val mobileSign: MobileSignStartResponse? = null,
     val photoUploading: Boolean = false,
     val pickupRevision: Int = 0,
     val publicationRevision: Int = 0,
+    val positionRevision: Int = 0,
+    val listingEditRevision: Int = 0,
+    val publicationHistory: PublicationHistoryResponse? = null,
     val notice: String = "",
     val hasSavedSession: Boolean = false,
     /** Человек сам нажал «Войти» или упёрся в действие, которому нужен аккаунт. */
@@ -205,11 +227,19 @@ data class PartnerUiState(
     /** Local samples used only by explicit previews and tests. */
     val demo: Boolean = false,
     val language: PartnerLanguage = runCatching { PartnerLanguage.valueOf(loadPartnerLanguage()) }.getOrDefault(PartnerLanguage.RU),
+    /** Предложение обновиться; обязательное не закрывается. */
+    val appUpdate: AppUpdate? = null,
 )
 
-class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview: Boolean = false) : ViewModel() {
+private fun restoredPartnerToken(): String? {
+    val saved = runCatching { PartnerTokenStore.load() }.getOrNull() ?: return null
+    if (SessionLogouts.partner.isRejected(saved)) { PartnerTokenStore.clear(); return null }
+    return saved
+}
+
+class PartnerViewModel(initialToken: String? = restoredPartnerToken(), preview: Boolean = false, apiOverride: SarqytApi? = null) : ViewModel() {
     private var token: String? = initialToken
-    private val api = SarqytApi(
+    private val api = apiOverride ?: SarqytApi(
         baseUrl = AppConfig.apiBaseUrl,
         tokenProvider = { token },
     )
@@ -217,10 +247,100 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         if (preview) partnerDemoState() else PartnerUiState(hasSavedSession = !token.isNullOrBlank()),
     )
     val state: StateFlow<PartnerUiState> = mutable.asStateFlow()
+    private val appActive = MutableStateFlow(false)
+    fun setAppActive(active: Boolean) {
+        val resumed = active && !appActive.value
+        appActive.value = active
+        if (resumed) viewModelScope.launch { retryLogouts() }
+    }
+    private val accountRequests = mutableSetOf<Job>()
     private val publicationDraft = com.sarqyt.api.ListingPublicationDraft()
+    private val demoPublicationDates = mutableMapOf<Int, String>()
+
+    private var lastServerInfo: com.sarqyt.api.ServerInfo? = null
+    private var publishedIosRelease: com.sarqyt.model.PublishedIosRelease? = null
+    private var dismissedUpdateVersion: String? = null
+    private var updateCheckJob: Job? = null
+    private var nextUpdateCheckAt = 0L
 
     init {
+        if (!preview && apiOverride == null) viewModelScope.launch {
+            retryLogouts()
+            while (true) {
+                appActive.first { it }
+                retryLogouts()
+                delay(30_000)
+            }
+        }
         if (!token.isNullOrBlank()) refresh()
+        if (!preview) viewModelScope.launch {
+            var synced: Triple<String, String, Boolean>? = null
+            while (true) {
+                appActive.first { it }
+                val session = token
+                val push = com.sarqyt.push.PushRegistration.token.value
+                if (session != null && push != null && state.value.dashboard != null && !state.value.demo) {
+                    val allowed = com.sarqyt.platform.notificationPermissionGranted()
+                    val desired = Triple(session, push.value, allowed)
+                    if (desired != synced) {
+                        try {
+                            if (allowed) api.registerPartnerPushToken(push.value, push.platform)
+                            else api.unregisterPartnerPushToken(push.value)
+                            synced = desired
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                    }
+                } else synced = null
+                delay(5_000)
+            }
+        }
+    }
+
+    /**
+     * Проверка версии кабинета — та же политика, что у покупателя
+     * ([resolveAppUpdate]), но со своими минимумами и своей карточкой в сторе.
+     * Зовётся при каждом возвращении в приложение, не чаще раза в час.
+     */
+    fun checkForUpdate() {
+        if (updateCheckJob?.isActive == true || nowEpochSeconds() < nextUpdateCheckAt) return
+        updateCheckJob = viewModelScope.launch {
+            var succeeded = false
+            try {
+                try {
+                    lastServerInfo = api.info()
+                    succeeded = true
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                if (devicePlatform() == "ios") {
+                    try {
+                        publishedIosRelease = api.publishedIosRelease(StoreApp.PARTNER)
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                        succeeded = false
+                    }
+                }
+                applyAppUpdate()
+            } finally {
+                nextUpdateCheckAt = nowEpochSeconds() + if (succeeded) 3600L else 60L
+            }
+        }
+    }
+
+    private fun applyAppUpdate() {
+        val update = resolveAppUpdate(
+            current = AppConfig.appVersion,
+            platform = devicePlatform(),
+            info = lastServerInfo,
+            publishedIos = publishedIosRelease,
+            osVersion = AppConfig.osVersion,
+            language = mutable.value.language.name.lowercase(),
+            app = StoreApp.PARTNER,
+        )
+        mutable.update { it.copy(appUpdate = update?.takeIf { u -> u.required || u.version != dismissedUpdateVersion }) }
+    }
+
+    fun dismissUpdate() {
+        val update = mutable.value.appUpdate ?: return
+        if (update.required) return
+        dismissedUpdateVersion = update.version
+        mutable.update { it.copy(appUpdate = null) }
     }
 
     fun openLogin() = mutable.update { it.copy(loginOpen = true, error = "") }
@@ -276,8 +396,8 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
 
     fun refresh() = launchRequest(demoAction = { it }) {
         val dashboard = api.partnerState()
-        token?.let(PartnerTokenStore::save)
-        mutable.update { it.copy(dashboard = dashboard, payouts = api.partnerPayouts(), hasSavedSession = true) }
+        // Restoring the dashboard must not depend on the payouts endpoint.
+        mutable.update { it.copy(dashboard = dashboard, payouts = null, hasSavedSession = true) }
     }
 
     fun publishListing(title: String, description: String, photoUrl: String, price: Int, oldPrice: Int, bags: Int, date: String, from: String, to: String, kind: ListingKind) = launchRequest(demoAction = { state ->
@@ -288,10 +408,11 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
             merchantId = dashboard.merchant.id, name = dashboard.merchant.name,
             category = dashboard.merchant.category, kind = kind, title = title,
             lat = 43.24, lng = 76.92, bagsLeft = bags, bagsTotal = bags,
-            price = price, oldPrice = oldPrice, pickupTime = "$from – $to",
+            price = price, oldPrice = oldPrice, pickupTime = "${date.isoDateToHuman()}, $from – $to",
             address = dashboard.merchant.address, description = description,
             imageUrl = photoUrl.ifBlank { dashboard.merchant.imageUrl },
         )
+        demoPublicationDates[sample.id] = date
         state.copy(dashboard = dashboard.copy(listings = dashboard.listings + sample), notice = demoNotice(state))
     }) {
         val published = api.createPartnerListing(publicationDraft.prepare(CreateListingRequest(description, price, oldPrice, bags, date, from, to, kind, title, photoUrl.trim())))
@@ -299,11 +420,64 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         mutable.update { it.copy(publicationRevision = it.publicationRevision + 1, dashboard = it.dashboard?.let { dashboard -> dashboard.copy(listings = dashboard.listings.filterNot { item -> item.id == published.id } + published) }, notice = tr(it.language, "Позиция опубликована", "Позиция жарияланды", "Item published")) }
     }
 
+    fun savePosition(position: SavedPosition) = launchRequest(demoAction = { state ->
+        state.copy(dashboard = state.dashboard?.let { it.copy(positions = it.positions.filterNot { p -> p.id == position.id } + position) }, positionRevision = state.positionRevision + 1)
+    }) {
+        val saved = api.savePartnerPosition(position)
+        state.value.dashboard?.merchant?.id?.let { com.sarqyt.platform.FormDraftStorage.remove("partner.item.$it") }
+        mutable.update { state -> state.copy(
+            dashboard = state.dashboard?.let { it.copy(positions = it.positions.filterNot { p -> p.id == saved.id } + saved) },
+            positionRevision = state.positionRevision + 1,
+            notice = tr(state.language, "Позиция сохранена", "Позиция сақталды", "Item saved"),
+        ) }
+    }
+
+    fun deletePosition(id: String) = launchRequest(demoAction = { state ->
+        state.copy(dashboard = state.dashboard?.let { it.copy(positions = it.positions.filterNot { p -> p.id == id }) })
+    }) {
+        api.deletePartnerPosition(id)
+        mutable.update { state -> state.copy(dashboard = state.dashboard?.let { it.copy(positions = it.positions.filterNot { p -> p.id == id }) }) }
+    }
+
+    fun publishPosition(position: SavedPosition, bags: Int, date: String) {
+        if (state.value.demo) {
+            publishListing(position.title, position.description, position.photoUrl, position.price, position.oldPrice, bags, date, position.from, position.to, position.kind)
+            if (state.value.error.isBlank()) mutable.update { it.copy(publicationRevision = it.publicationRevision + 1, publicationHistory = null) }
+            return
+        }
+        launchRequest {
+            val draft = publicationDraft.prepare(CreateListingRequest(position.description, position.price, position.oldPrice,
+                bags, date, position.from, position.to, position.kind, position.title, position.photoUrl))
+            val published = api.publishPartnerPosition(position.id, PublishPositionRequest(bags, draft.date, draft.requestId))
+            publicationDraft.complete()
+            mutable.update { state -> state.copy(
+                publicationRevision = state.publicationRevision + 1,
+                publicationHistory = null,
+                dashboard = state.dashboard?.let { it.copy(listings = it.listings.filterNot { l -> l.id == published.id } + published) },
+                notice = tr(state.language, "Позиция опубликована", "Позиция жарияланды", "Item published"),
+            ) }
+        }
+    }
+
+    fun loadPublicationHistory(more: Boolean = false) = launchRequest(demoAction = { state ->
+        state.copy(publicationHistory = PublicationHistoryResponse(state.dashboard?.listings.orEmpty().map {
+            com.sarqyt.api.PublicationHistoryEntry(it, demoPublicationDates[it.id] ?: partnerToday(), true)
+        }))
+    }) {
+        val previous = mutable.value.publicationHistory
+        val page = api.partnerPublicationHistory(if (more) previous?.nextBefore else null)
+        mutable.update { it.copy(publicationHistory = if (more && previous != null) page.copy(entries = (previous.entries + page.entries).distinctBy { e -> e.listing.id }) else page) }
+    }
+
     fun withdrawListing(id: Int) = launchRequest(demoAction = { state ->
         state.copy(dashboard = state.dashboard?.let { it.copy(listings = it.listings.filterNot { listing -> listing.id == id }) }, notice = demoNotice(state))
     }) {
         api.withdrawPartnerListing(id)
-        mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Позиция снята", "Позиция алынып тасталды", "Item withdrawn")) }
+        mutable.update { state -> state.copy(
+            dashboard = state.dashboard?.let { it.copy(listings = it.listings.filterNot { listing -> listing.id == id }) },
+            publicationHistory = null,
+            notice = tr(state.language, "Позиция снята", "Позиция алынып тасталды", "Item withdrawn"),
+        ) }
     }
 
     fun updateListing(listing: Listing, title: String, description: String, photoUrl: String, price: Int, oldPrice: Int, bags: Int, from: String, to: String) = launchRequest(demoAction = { state ->
@@ -311,10 +485,11 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         state.copy(dashboard = state.dashboard?.let { dashboard -> dashboard.copy(listings = dashboard.listings.map {
             if (it.id == listing.id) it.copy(title = title, description = description,
                 imageUrl = photoUrl.ifBlank { dashboard.merchant.imageUrl }, price = price, oldPrice = oldPrice,
-                bagsLeft = bags - (listing.bagsTotal - listing.bagsLeft), bagsTotal = bags, pickupTime = "$from – $to") else it
-        }) }, notice = demoNotice(state))
+                bagsLeft = bags - (listing.bagsTotal - listing.bagsLeft), bagsTotal = bags,
+                pickupTime = demoPublicationDates[listing.id]?.let { date -> "${date.isoDateToHuman()}, $from – $to" } ?: "$from – $to") else it
+        }) }, listingEditRevision = state.listingEditRevision + 1, publicationHistory = null, notice = demoNotice(state))
     }) {
-        api.updatePartnerListing(
+        val updated = api.updatePartnerListing(
             listing.id,
             UpdateListingRequest(
                 description = description,
@@ -327,7 +502,12 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
                 photoUrl = photoUrl.trim(),
             ),
         )
-        mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Изменения сохранены", "Өзгерістер сақталды", "Changes saved")) }
+        mutable.update { state -> state.copy(
+            dashboard = state.dashboard?.let { it.copy(listings = it.listings.map { listing -> if (listing.id == updated.id) updated else listing }) },
+            listingEditRevision = state.listingEditRevision + 1,
+            publicationHistory = null,
+            notice = tr(state.language, "Изменения сохранены", "Өзгерістер сақталды", "Changes saved"),
+        ) }
     }
 
     fun pickup(code: String) = launchRequest(demoAction = { state ->
@@ -337,8 +517,13 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
             if (it.pickupCode == code && it.status == OrderStatus.ACTIVE) it.copy(status = OrderStatus.PICKED_UP) else it
         }), pickupRevision = state.pickupRevision + 1, notice = demoNotice(state))
     }) {
-        api.confirmPartnerPickup(code)
-        mutable.update { it.copy(dashboard = api.partnerState(), pickupRevision = it.pickupRevision + 1, notice = tr(it.language, "Заказ выдан", "Тапсырыс берілді", "Order handed over")) }
+        val order = api.confirmPartnerPickup(code)
+        mutable.update { state -> state.copy(
+            dashboard = state.dashboard?.let { it.copy(orders = it.orders.filterNot { old -> old.id == order.id } + order) },
+            payouts = null,
+            pickupRevision = state.pickupRevision + 1,
+            notice = tr(state.language, "Заказ выдан", "Тапсырыс берілді", "Order handed over"),
+        ) }
     }
 
     fun noShow(id: String) = launchRequest(demoAction = { state ->
@@ -346,22 +531,39 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
             if (it.id == id && it.status == OrderStatus.ACTIVE) it.copy(status = OrderStatus.NO_SHOW) else it
         }) }, notice = demoNotice(state))
     }) {
-        api.markPartnerNoShow(id)
-        mutable.update { it.copy(dashboard = api.partnerState(), notice = tr(it.language, "Отмечено: гость не пришёл", "Белгіленді: қонақ келмеді", "Marked as no-show")) }
+        val order = api.markPartnerNoShow(id)
+        mutable.update { state -> state.copy(
+            dashboard = state.dashboard?.let { it.copy(orders = it.orders.filterNot { old -> old.id == order.id } + order) },
+            payouts = null,
+            notice = tr(state.language, "Отмечено: гость не пришёл", "Белгіленді: қонақ келмеді", "Marked as no-show"),
+        ) }
     }
 
-    fun loadPayouts() = launchRequest(demoAction = { it }) { mutable.update { it.copy(payouts = api.partnerPayouts()) } }
-    fun loadReviews() = launchRequest(demoAction = { it }) { mutable.update { it.copy(reviews = api.partnerReviews()) } }
+    fun loadPayouts() = launchRequest(demoAction = { it }) {
+        val payouts = api.partnerPayouts()
+        mutable.update { it.copy(payouts = payouts) }
+    }
+    fun loadReviews() = launchRequest(demoAction = { it }) {
+        val reviews = api.partnerReviews()
+        mutable.update { it.copy(reviews = reviews) }
+    }
     fun replyToReview(reviewId: String, text: String) = launchRequest(demoAction = { state ->
         require(text.isNotBlank()) { "Введите ответ" }
         state.copy(reviews = state.reviews?.let { reviews -> reviews.copy(reviews = reviews.reviews.map {
             if (it.id == reviewId) it.copy(merchantReply = text.trim()) else it
         }) }, notice = demoNotice(state))
     }) {
-        api.replyToReview(reviewId, text)
-        mutable.update { it.copy(reviews = api.partnerReviews(), notice = tr(it.language, "Ответ опубликован", "Жауап жарияланды", "Reply published")) }
+        val updated = api.replyToReview(reviewId, text)
+        mutable.update { state -> state.copy(
+            reviews = state.reviews?.let { it.copy(reviews = it.reviews.map { review -> if (review.id == updated.id) updated else review }) },
+            notice = tr(state.language, "Ответ опубликован", "Жауап жарияланды", "Reply published"),
+        ) }
     }
-    fun loadContract() = launchRequest(demoAction = { it }) { mutable.update { it.copy(contract = api.partnerContract()) } }
+    fun loadContract() = launchRequest(demoAction = { it.copy(contractLoaded = true) }) {
+        mutable.update { it.copy(contractLoaded = false) }
+        val contract = api.partnerContract()
+        mutable.update { it.copy(contract = contract, contractLoaded = true) }
+    }
     fun loadQr() = launchRequest(demoAction = { state ->
         state.copy(pickupQr = MerchantPickupQrResponse("DEMO", "sarqyt-demo://pickup/DEMO-ONLY", ""))
     }) { mutable.update { it.copy(pickupQr = api.partnerPickupQr()) } }
@@ -380,10 +582,15 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         pickPhoto(onResult = { bytes, mime ->
             viewModelScope.launch {
                 mutable.update { it.copy(photoUploading = true, error = "") }
-                runCatching { api.uploadPartnerPhoto(bytes, mime) }
-                    .onSuccess { url -> onUploaded(url); mutable.update { it.copy(notice = tr(it.language, "Фото загружено", "Фото жүктелді", "Photo uploaded")) } }
-                    .onFailure { e -> mutable.update { it.copy(error = e.message ?: "Не удалось загрузить фото") } }
-                mutable.update { it.copy(photoUploading = false) }
+                try {
+                    val url = api.uploadPartnerPhoto(bytes, mime)
+                    onUploaded(url)
+                    mutable.update { it.copy(notice = tr(it.language, "Фото загружено", "Фото жүктелді", "Photo uploaded")) }
+                } catch (e: Exception) {
+                    mutable.update { it.copy(error = e.partnerMessage(it.language)) }
+                } finally {
+                    mutable.update { it.copy(photoUploading = false) }
+                }
             }
         }, onError = { message -> mutable.update { it.copy(error = message) } })
     }
@@ -403,13 +610,17 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         shareFile(api.partnerContractSignature(), "signature-$number.p7s", "application/pkcs7-signature")
     }
 
-    fun startMobileSign() = launchRequest(demoAction = { state ->
+    fun startMobileSign() = startMobileSign(useBusiness = false)
+
+    fun startBusinessSign() = startMobileSign(useBusiness = true)
+
+    private fun startMobileSign(useBusiness: Boolean) = launchRequest(demoAction = { state ->
         state.copy(contract = state.contract?.copy(status = com.sarqyt.api.ContractStatus.SIGNED, signerName = "DEMO — sample only"),
             notice = tr(state.language, "Демо-подписание завершено. Юридической силы нет.", "Демо қол қою аяқталды. Заңды күші жоқ.", "Demo signing completed. No legal effect."))
     }) {
         val session = api.startPartnerMobileSign()
         mutable.update { it.copy(mobileSign = session) }
-        openUrl(session.deeplink)
+        openUrl(if (useBusiness) session.businessDeeplink.ifBlank { session.deeplink } else session.deeplink)
         pollMobileSign(session.token)
     }
 
@@ -438,8 +649,14 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         state.copy(dashboard = state.dashboard?.let { it.copy(merchant = it.merchant.copy(name = name, address = address,
             imageUrl = imageUrl, payoutAccount = PayoutAccountDto(iban, bic, bin, recipient))) }, notice = demoNotice(state))
     }) {
-        api.updatePartnerProfile(UpdateMerchantProfileRequest(name, address, imageUrl, PayoutAccountDto(iban, bic, bin, recipient)))
-        mutable.update { it.copy(dashboard = api.partnerState(), payouts = api.partnerPayouts(), notice = tr(it.language, "Профиль сохранён", "Профиль сақталды", "Profile saved")) }
+        val merchant = api.updatePartnerProfile(UpdateMerchantProfileRequest(name, address, imageUrl, PayoutAccountDto(iban, bic, bin, recipient)))
+        mutable.update { state -> state.copy(
+            dashboard = state.dashboard?.copy(merchant = merchant),
+            payouts = null,
+            contract = null,
+            contractLoaded = false,
+            notice = tr(state.language, "Профиль сохранён", "Профиль сақталды", "Profile saved"),
+        ) }
     }
 
     override fun onCleared() {
@@ -452,17 +669,52 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
         "Тек демода сақталды. Сатып алушыларға көрінбейді.",
         "Saved in demo only. Not visible to customers.")
 
+    fun dismissStatus() = mutable.update { it.copy(error = "", notice = "") }
+
     fun resetDemo() {
-        if (state.value.demo) mutable.value = partnerDemoState().copy(language = state.value.language)
+        if (state.value.demo) {
+            demoPublicationDates.clear()
+            mutable.value = partnerDemoState().copy(language = state.value.language)
+        }
+    }
+
+    fun enableNotifications() {
+        if (state.value.demo) return
+        viewModelScope.launch {
+            val granted = com.sarqyt.platform.ensureNotificationPermission()
+            mutable.value = state.value.copy(notice = if (granted)
+                tr(state.value.language, "Уведомления включены", "Хабарламалар қосылды", "Notifications enabled")
+                else tr(state.value.language, "Разрешите уведомления в настройках телефона", "Телефон баптауларында хабарламаларға рұқсат беріңіз", "Allow notifications in phone settings"))
+            if (!granted) com.sarqyt.platform.openNotificationSettings()
+        }
+    }
+
+    private suspend fun retryLogouts() {
+        try { SessionLogouts.partner.retry { api.logoutSession(it.token, partner = true, pushToken = it.pushToken) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The protected outbox survives restart. */ }
     }
 
     fun logout() {
+        val current = token
         viewModelScope.launch {
-            runCatching { api.partnerLogout() }
-            token = null
-            PartnerTokenStore.clear()
-            publicationDraft.complete()
-            mutable.value = PartnerUiState(language = state.value.language)
+            try {
+                if (current != null) SessionLogouts.partner.enqueue(current, com.sarqyt.push.PushRegistration.token.value?.value)
+                if (token != current) return@launch
+                accountRequests.toList().forEach { it.cancel() }
+                token = null
+                PartnerTokenStore.clear()
+                com.sarqyt.platform.FormDraftStorage.clear("partner.")
+                com.sarqyt.platform.FormDraftStorage.remove("auth.email")
+                publicationDraft.complete()
+                mutable.value = PartnerUiState(language = state.value.language)
+                retryLogouts()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                mutable.update { it.copy(error = tr(it.language,
+                    "Не удалось завершить выход. Повторите попытку.",
+                    "Шығу аяқталмады. Қайталап көріңіз.", "Could not finish signing out. Please try again.")) }
+            }
         }
     }
 
@@ -472,6 +724,7 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
      */
     fun deleteAccount() = launchRequest {
         api.deletePartnerAccount()
+        com.sarqyt.platform.FormDraftStorage.clear("partner.")
         token = null
         PartnerTokenStore.clear()
         val language = state.value.language
@@ -500,25 +753,31 @@ class PartnerViewModel(initialToken: String? = PartnerTokenStore.load(), preview
             openLogin()
             return
         }
-        mutable.update { it.copy(loading = true, error = "") }
-        viewModelScope.launch {
-            runCatching { block() }
-                .onFailure { failure ->
-                    if (needsAccount && failure is SarqytApiException && failure.code == ErrorCode.UNAUTHORIZED) {
-                        // Expired sessions return to the introduction.
-                        token = null
-                        PartnerTokenStore.clear()
-                        val language = state.value.language
-                        mutable.value = PartnerUiState(
-                            language = language,
-                            error = tr(language, "Сессия истекла — войдите снова", "Сессия аяқталды — қайта кіріңіз", "Session expired — please sign in again"),
-                        )
-                        return@onFailure
-                    }
-                    mutable.update { it.copy(error = failure.message ?: "Не удалось связаться с сервером") }
+        mutable.update { it.copy(loading = true, error = "", notice = "") }
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                block()
+            } catch (failure: CancellationException) { throw failure
+            } catch (failure: Exception) {
+                if (needsAccount && failure is SarqytApiException && failure.code == ErrorCode.UNAUTHORIZED) {
+                    // Expired sessions return to the introduction.
+                    token = null
+                    PartnerTokenStore.clear()
+                    val language = state.value.language
+                    mutable.value = PartnerUiState(
+                        language = language,
+                        error = tr(language, "Сессия истекла — войдите снова", "Сессия аяқталды — қайта кіріңіз", "Session expired — please sign in again"),
+                    )
+                    return@launch
                 }
-            mutable.update { it.copy(loading = false) }
+                mutable.update { it.copy(error = failure.partnerMessage(it.language)) }
+            } finally {
+                mutable.update { it.copy(loading = false) }
+            }
         }
+        accountRequests += job
+        job.invokeOnCompletion { accountRequests.remove(job) }
+        job.start()
     }
 }
 
@@ -538,6 +797,13 @@ fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerVi
         restoring = visibleState.dashboard == null && visibleState.loading,
         enabled = demoPage < 0,
     )
+    // Версию сверяем при каждом возвращении в кабинет: кассир держит его
+    // открытым часами, и проверка только на холодном старте опоздала бы.
+    if (demoPage < 0) LifecycleResumeEffect(vm) {
+        vm.setAppActive(true)
+        vm.checkForUpdate()
+        onPauseOrDispose { vm.setAppActive(false) }
+    }
     // Тема — общая с покупательским приложением: те же токены, те же
     // скругления, та же тёмная тема. Свой MaterialTheme кабинета жил
     // на собственной палитре, и два приложения выглядели как два сервиса.
@@ -574,6 +840,14 @@ fun PartnerRoot(demoPage: Int = -1, vm: PartnerViewModel = viewModel { PartnerVi
                     // не выкидывая человека из приложения, — так же, как
                     // AuthScreen ложится поверх витрины у покупателя.
                     if (visibleState.loginOpen) PartnerLogin(visibleState, vm)
+                    visibleState.appUpdate?.let { update ->
+                        UpdateAvailableDialog(
+                            update = update,
+                            onUpdate = { openUrl(update.storeUrl) },
+                            onLater = vm::dismissUpdate,
+                            partner = true,
+                        )
+                    }
                 }
             }
         }
@@ -745,7 +1019,7 @@ private fun PartnerAuthBanner() {
 private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initialTab: Int = 0) {
     val data = state.dashboard ?: return
     var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
-    val tabs = listOf(pt("Сегодня", "Бүгін", "Today"), pt("Боксы", "Бокстар", "Boxes"), pt("Заказы", "Тапсырыстар", "Orders"), pt("Отзывы", "Пікірлер", "Reviews"), pt("Выплаты", "Төлемдер", "Payouts"), pt("Договор", "Шарт", "Contract"), pt("Профиль", "Профиль", "Profile"))
+    val tabs = listOf(pt("Сегодня", "Бүгін", "Today"), pt("Позиции", "Позициялар", "Items"), pt("Заказы", "Тапсырыстар", "Orders"), pt("Отзывы", "Пікірлер", "Reviews"), pt("Выплаты", "Төлемдер", "Payouts"), pt("Договор", "Шарт", "Contract"), pt("Профиль", "Профиль", "Profile"))
     val icons = listOf(SqIcons.Storefront, SqIcons.ShoppingBasket, SqIcons.Receipt, SqIcons.Star, SqIcons.Payments, SqIcons.Shield, SqIcons.Person)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // iPad portrait уже получает боковую навигацию: шесть подписей в
@@ -828,7 +1102,7 @@ private fun PartnerDashboard(state: PartnerUiState, vm: PartnerViewModel, initia
                     // здесь терялись и «Аккаунт заведения удалён», и отказ удаления.
                     else Box(Modifier.fillMaxSize()) {
                         MoreScreen(data, state, vm, Modifier.fillMaxSize(), onOpen = { tab = it })
-                        StatusToast(state)
+                        StatusToast(state, vm::dismissStatus)
                     }
                 }
             }
@@ -961,6 +1235,9 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
             }
         } else {
             item {
+                TextButton(onClick = vm::enableNotifications, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text(pt("Включить уведомления", "Хабарламаларды қосу", "Enable notifications"))
+                }
                 TextButton(onClick = vm::logout, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                     Icon(SqIcons.Logout, null, tint = danger(), modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
@@ -974,11 +1251,29 @@ private fun MoreScreen(data: MerchantStateResponse, state: PartnerUiState, vm: P
 
 /** Ошибка или сообщение внизу экрана — над вкладками кабинета и над «Ещё». */
 @Composable
-private fun BoxScope.StatusToast(state: PartnerUiState) {
-    if (state.error.isNotBlank()) {
-        Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.error, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onErrorContainer) }
-    } else if (state.notice.isNotBlank()) {
-        Surface(Modifier.align(Alignment.BottomCenter).padding(18.dp), color = SarqytGreenDarker, shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp) { Text(state.notice, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), color = Color.White) }
+private fun BoxScope.StatusToast(state: PartnerUiState, onDismiss: () -> Unit) {
+    val isError = state.error.isNotBlank()
+    val message = if (isError) state.error else state.notice
+    if (message.isBlank()) return
+    val contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else Color.White
+    Surface(
+        Modifier.align(Alignment.BottomCenter).padding(18.dp).widthIn(max = 520.dp),
+        color = if (isError) MaterialTheme.colorScheme.errorContainer else SarqytGreenDarker,
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 6.dp,
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                message,
+                Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                color = contentColor,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                Icon(SqIcons.Close, pt("Закрыть сообщение", "Хабарламаны жабу", "Dismiss message"), tint = contentColor)
+            }
+        }
     }
 }
 
@@ -1046,7 +1341,7 @@ private fun DashboardContent(tab: Int, data: MerchantStateResponse, state: Partn
             5 -> ContractScreen(state, contentModifier, vm)
             else -> ProfileScreen(state, contentModifier, vm)
         }
-        StatusToast(state)
+        StatusToast(state, vm::dismissStatus)
     }
 }
 
@@ -1184,29 +1479,58 @@ private val HUMAN_DATE = Regex("""\d{2}\.\d{2}\.\d{4}""")
 @Composable
 private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerViewModel, loading: Boolean) {
     val state by vm.state.collectAsState()
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var photoUrl by remember { mutableStateOf("") }
-    var price by remember { mutableStateOf("850") }
-    var oldPrice by remember { mutableStateOf("1700") }
-    var bags by remember { mutableStateOf("4") }
-    var from by remember { mutableStateOf("21:00") }
-    var to by remember { mutableStateOf("22:30") }
-    var date by remember { mutableStateOf(partnerToday().isoDateToHuman()) }
-    var itemKind by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Listing?>(null) }
-    var pendingWithdraw by remember { mutableStateOf<Listing?>(null) }
-    LaunchedEffect(state.publicationRevision) {
-        if (state.publicationRevision > 0) {
-            title = ""
-            description = ""
-            photoUrl = ""
+    val draftKey = "partner.item.${state.dashboard?.merchant?.id.orEmpty()}"
+    val formDraft = rememberFormDraft(draftKey, persistent = !state.demo)
+    var title by formDraft.string("title")
+    var description by formDraft.string("description")
+    var photoUrl by formDraft.string("photoUrl")
+    var price by formDraft.string("price")
+    var oldPrice by formDraft.string("oldPrice")
+    var from by formDraft.string("from", "21:00")
+    var to by formDraft.string("to", "22:30")
+    var itemKind by formDraft.boolean("itemKind", true)
+    var section by remember { mutableStateOf(0) }
+    var formOpen by remember { mutableStateOf(false) }
+    val initialPositionId = remember(draftKey) { newPositionId() }
+    var positionId by formDraft.string("positionId", initialPositionId)
+    var selectedPosition by remember { mutableStateOf<SavedPosition?>(null) }
+    var deletePosition by remember { mutableStateOf<SavedPosition?>(null) }
+    var handledPositionRevision by remember { mutableIntStateOf(state.positionRevision) }
+    LaunchedEffect(state.positionRevision) {
+        if (state.positionRevision != handledPositionRevision) {
+            handledPositionRevision = state.positionRevision
+            formDraft.clear()
+            formOpen = false
         }
     }
+    LaunchedEffect(state.publicationRevision) { selectedPosition = null }
+    LaunchedEffect(section, state.loading) {
+        if (section == 2 && state.publicationHistory == null && !state.loading && state.error.isBlank()) vm.loadPublicationHistory()
+    }
+    selectedPosition?.let { position ->
+        PublishPositionDialog(
+            position = position,
+            loading = loading,
+            error = state.error,
+            onDismiss = { selectedPosition = null },
+            onPublish = { quantity, date -> vm.publishPosition(position, quantity, date) },
+        )
+    }
+    deletePosition?.let { position ->
+        AlertDialog(
+            onDismissRequest = { deletePosition = null },
+            title = { Text(pt("Удалить из каталога?", "Каталогтан жою керек пе?", "Remove from catalogue?")) },
+            text = { Text(pt("Опубликованные позиции и история сохранятся.", "Жарияланған позициялар мен тарих сақталады.", "Published items and history will be kept.")) },
+            confirmButton = { TextButton(onClick = { vm.deletePosition(position.id); deletePosition = null }, enabled = !loading) { Text(pt("Удалить", "Жою", "Remove")) } },
+            dismissButton = { TextButton(onClick = { deletePosition = null }) { Text(pt("Отмена", "Болдырмау", "Cancel")) } },
+        )
+    }
+    var editing by remember { mutableStateOf<Listing?>(null) }
+    LaunchedEffect(state.listingEditRevision) { editing = null }
+    var pendingWithdraw by remember { mutableStateOf<Listing?>(null) }
     editing?.let { listing ->
         EditListingDialog(listing, vm, state, onDismiss = { editing = null }) { editedTitle, editedDescription, editedPhoto, editedPrice, editedOldPrice, editedBags, editedFrom, editedTo ->
             vm.updateListing(listing, editedTitle, editedDescription, editedPhoto, editedPrice, editedOldPrice, editedBags, editedFrom, editedTo)
-            editing = null
         }
     }
     pendingWithdraw?.let { listing ->
@@ -1221,91 +1545,295 @@ private fun Listings(listings: List<Listing>, modifier: Modifier, vm: PartnerVie
         )
     }
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
-        item { SectionTitle(pt("Боксы", "Бокстар", "Boxes"), pt("Выставьте то, что иначе уйдёт в мусор к концу смены", "Ауысым соңында ысырап болатын тағамды жариялаңыз", "Publish food that would otherwise go to waste")) }
-        item {
+        item { SectionTitle(pt("Позиции", "Позициялар", "Items"), pt("Выберите позицию, день выдачи и количество", "Позицияны, алып кету күнін және санын таңдаңыз", "Choose an item, pickup day and quantity")) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KindChip(section == 0, pt("Каталог", "Каталог", "Catalogue")) { section = 0 }
+            KindChip(section == 1, pt("Выставлено", "Жарияланған", "Published")) { section = 1 }
+            KindChip(section == 2, pt("История", "Тарих", "History")) { section = 2; vm.loadPublicationHistory() }
+        } }
+        if (section == 0) {
+            if (!formOpen) item { OutlinedButton(onClick = {
+                if (!formDraft.hasValues) positionId = newPositionId()
+                formOpen = true
+            }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                Text(if (formDraft.hasValues) pt("Продолжить черновик", "Жобаны жалғастыру", "Continue draft") else pt("Добавить позицию в каталог", "Каталогқа позиция қосу", "Add catalogue item"))
+            } }
+            if (!formOpen && formDraft.hasValues) item {
+                Text(pt("Черновик сохранён на этом устройстве. Продолжите его или удалите, чтобы создать другую позицию.", "Жоба осы құрылғыда сақталды. Басқа позиция жасау үшін оны жалғастырыңыз немесе жойыңыз.", "A draft is saved on this device. Continue or discard it before creating another item."), color = inkSoft(), fontSize = 14.sp)
+                TextButton(onClick = { formDraft.clear() }, enabled = !loading) { Text(pt("Удалить черновик", "Жобаны жою", "Discard draft")) }
+            }
+            if (state.dashboard?.positions.orEmpty().isEmpty() && !formOpen) item {
+                EmptyCard(pt("Сохраните название, обе цены, фото и время выдачи один раз. Для публикации выберите день и количество.", "Атауын, екі бағасын, фото мен беру уақытын бір рет сақтаңыз. Жариялау үшін күнді және санын таңдаңыз.", "Save the name, both prices, photo and pickup time once. Then choose the day and quantity to publish."))
+            }
+            if (!formOpen) items(state.dashboard?.positions.orEmpty(), key = { "position-${it.id}" }, contentType = { "saved-position" }) { position ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line())) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AsyncImage(position.photoUrl, position.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)))
+                        Text(position.title, color = ink(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("${position.price} ₸", color = accent(), fontWeight = FontWeight.Bold)
+                        Text(pt("Вместо", "Бұрын", "Was") + " ${position.oldPrice} ₸ • ${position.from} – ${position.to}", color = inkSoft())
+                        Button(onClick = { selectedPosition = position }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text(pt("Выставить", "Жариялау", "Publish")) }
+                        Row {
+                            TextButton(onClick = {
+                                positionId = position.id; title = position.title; description = position.description
+                                photoUrl = position.photoUrl; price = position.price.toString(); oldPrice = position.oldPrice.toString()
+                                from = position.from; to = position.to; itemKind = position.kind == ListingKind.ITEM; formOpen = true
+                            }, enabled = !loading && !formDraft.hasValues) { Text(pt("Настроить", "Баптау", "Edit")) }
+                            TextButton(onClick = { deletePosition = position }, enabled = !loading) { Text(pt("Удалить", "Жою", "Remove")) }
+                        }
+                    }
+                }
+            }
+        }
+        if (section == 0 && formOpen) item {
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(pt("Выставить позицию", "Позицияны жариялау", "Publish an item"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text(pt("Настройка позиции", "Позицияны баптау", "Item setup"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     // Цвета чипа заданы явно: у Material по умолчанию выбранный
                     // чип сиреневый (secondaryContainer), и на зелёном экране
                     // он выглядел деталью из чужого приложения.
                     Row {
-                        KindChip(!itemKind, pt("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box")) { itemKind = false }
+                        KindChip(!itemKind, pt("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box")) { if (!loading) itemKind = false }
                         Spacer(Modifier.width(8.dp))
-                        KindChip(itemKind, pt("Конкретная позиция", "Нақты позиция", "Specific item")) { itemKind = true }
+                        KindChip(itemKind, pt("Конкретная позиция", "Нақты позиция", "Specific item")) { if (!loading) itemKind = true }
                     }
-                    if (itemKind) PartnerField(title, { title = it }, pt("Название позиции", "Позиция атауы", "Item name"))
-                    PartnerField(description, { description = it }, pt("Состав (необязательно)", "Құрамы (міндетті емес)", "Contents (optional)"))
+                    PartnerField(title, { title = it }, pt("Название позиции", "Позиция атауы", "Item name"), enabled = !loading)
+                    PartnerField(description, { description = it }, pt("Состав (необязательно)", "Құрамы (міндетті емес)", "Contents (optional)"), enabled = !loading)
                     // Фото обязательно: карточка без него уходит на витрину
                     // с фотографией заведения, и гость видит вывеску вместо
                     // еды — по такой карточке не покупают.
-                    PartnerField(photoUrl, { photoUrl = it }, pt("Ссылка на фото", "Фото сілтемесі", "Photo URL"), keyboard = KeyboardType.Uri)
-                    OutlinedButton(onClick = { vm.pickAndUploadPhoto { photoUrl = it } }, enabled = !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
+                    if (photoUrl.isNotBlank()) AsyncImage(photoUrl, title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)))
+                    OutlinedButton(onClick = { vm.pickAndUploadPhoto { photoUrl = it } }, enabled = !loading && !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
                         Text(if (state.photoUploading) pt("Загружаем фото…", "Фото жүктелуде…", "Uploading photo…") else if (photoUrl.isBlank()) pt("Выбрать фото", "Фото таңдау", "Choose photo") else pt("Заменить фото", "Фотоны ауыстыру", "Replace photo"))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PartnerField(price, { price = it.filter(Char::isDigit) }, pt("Цена, ₸", "Бағасы, ₸", "Price, ₸"), Modifier.weight(1f), KeyboardType.Number)
-                        PartnerField(oldPrice, { oldPrice = it.filter(Char::isDigit) }, pt("Обычная цена", "Қалыпты баға", "Regular price"), Modifier.weight(1f), KeyboardType.Number)
+                        PartnerField(price, { price = it.filter(Char::isDigit) }, pt("Цена, ₸", "Бағасы, ₸", "Price, ₸"), Modifier.weight(1f), KeyboardType.Number, enabled = !loading)
+                        PartnerField(oldPrice, { oldPrice = it.filter(Char::isDigit) }, pt("Обычная цена", "Қалыпты баға", "Regular price"), Modifier.weight(1f), KeyboardType.Number, enabled = !loading)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PartnerField(bags, { bags = it.filter(Char::isDigit) }, pt("Порций", "Порция", "Servings"), Modifier.weight(1f), KeyboardType.Number)
-                        PartnerField(date, { input -> date = input.filter { it.isDigit() || it == '.' }.take(10) }, pt("Дата дд.мм.гггг", "Күні кк.аа.жжжж", "Date dd.mm.yyyy"), Modifier.weight(2f), KeyboardType.Number)
+                        PartnerField(from, { from = it }, "С", Modifier.weight(1f), enabled = !loading)
+                        PartnerField(to, { to = it }, "До", Modifier.weight(1f), enabled = !loading)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PartnerField(from, { from = it }, "С", Modifier.weight(1f))
-                        PartnerField(to, { to = it }, "До", Modifier.weight(1f))
-                    }
-                    val amount = (price.toIntOrNull() ?: 0) * (bags.toIntOrNull() ?: 0)
                     val priceValue = price.toIntOrNull() ?: 0
                     val oldPriceValue = oldPrice.toIntOrNull() ?: 0
-                    val bagsValue = bags.toIntOrNull() ?: 0
-                    val dateOk = HUMAN_DATE.matches(date)
                     val timeOk = Regex("(?:[01]\\d|2[0-3]):[0-5]\\d").matches(from) && Regex("(?:[01]\\d|2[0-3]):[0-5]\\d").matches(to) && from < to
                     val photoOk = photoUrl.isNotBlank()
-                    val formOk = priceValue > 0 && oldPriceValue >= priceValue && bagsValue > 0 && dateOk && timeOk && photoOk && (!itemKind || title.isNotBlank())
-                    Text("Вам придёт ${price.ifBlank { "0" }} ₸ с позиции, $amount ₸ если разберут всё.", color = inkSoft(), fontSize = 13.sp)
+                    val formOk = priceValue > 0 && oldPriceValue > priceValue && timeOk && photoOk && title.trim().length in 2..120
+                    Text(pt("Время выдачи будет использоваться при каждой публикации.", "Беру уақыты әр жарияланымда қолданылады.", "This pickup window will be used for each publication."), color = inkSoft(), fontSize = 13.sp)
                     if (!photoOk) Text(
                         pt("Добавьте фото — без него позицию опубликовать нельзя.", "Фото қосыңыз — онсыз позицияны жариялау мүмкін емес.", "Add a photo — an item cannot be published without one."),
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp,
                     )
                     if (!formOk && photoOk) Text(
-                        pt("Проверьте цену, обычную цену, количество, дату и окно выдачи.", "Бағаны, қалыпты бағаны, санын, күні мен беру уақытын тексеріңіз.", "Check the price, regular price, count, date and pickup window."),
+                        pt("Проверьте название, цену со скидкой, обычную цену и время выдачи.", "Атауын, жеңілдік бағасын, қалыпты бағасын және беру уақытын тексеріңіз.", "Check the name, discounted price, regular price and pickup window."),
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp,
                     )
                     Button(
-                        onClick = { vm.publishListing(title, description, photoUrl, priceValue, oldPriceValue, bagsValue, date.humanDateToIso(), from, to, if (itemKind) ListingKind.ITEM else ListingKind.SURPRISE_BOX) },
-                        enabled = !loading && formOk,
+                        onClick = { vm.savePosition(SavedPosition(positionId, title, description, photoUrl, priceValue, oldPriceValue, from, to, if (itemKind) ListingKind.ITEM else ListingKind.SURPRISE_BOX)) },
+                        enabled = !loading && !state.photoUploading && formOk,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(pt("Опубликовать", "Жариялау", "Publish")) }
+                    ) { Text(pt("Сохранить позицию", "Позицияны сақтау", "Save item")) }
+                    Text(pt("Изменения сохраняются автоматически на этом устройстве.", "Өзгерістер осы құрылғыда автоматты түрде сақталады.", "Changes are saved automatically on this device."), color = inkSoft(), fontSize = 14.sp)
+                    OutlinedButton(onClick = { formDraft.save(); formOpen = false }, enabled = !loading && !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
+                        Text(pt("Сохранить черновик", "Жобаны сақтау", "Save draft"))
+                    }
+                    TextButton(onClick = { formDraft.clear(); formOpen = false }, enabled = !loading && !state.photoUploading) { Text(pt("Удалить черновик", "Жобаны жою", "Discard draft")) }
                 }
             }
         }
-        item { SectionTitle(pt("Опубликованные", "Жарияланған", "Published"), if (state.demo) pt("Локальные примеры — покупателям не видны", "Жергілікті үлгілер — сатып алушыларға көрінбейді", "Local samples — not visible to customers") else pt("Гости видят их в приложении прямо сейчас", "Қонақтар оларды қазір қолданбада көреді", "Guests can see them in the app now")) }
-        if (listings.isEmpty()) item { EmptyCard(pt("Сейчас нет опубликованных боксов", "Қазір жарияланған бокстар жоқ", "No published boxes")) }
-        items(listings, key = { it.id }) { listing ->
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text(listing.title.ifBlank { listing.description.ifBlank { "Сюрприз-бокс" } }, color = ink(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("${listing.price} ₸  •  ${listing.pickupTime}", color = inkSoft())
-                    Spacer(Modifier.height(10.dp))
-                    Text("Осталось ${listing.bagsLeft} из ${listing.bagsTotal}", color = if (listing.bagsLeft > 0) accent() else MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { editing = listing }) { Text(pt("Изменить", "Өзгерту", "Edit")) }
-                        OutlinedButton(onClick = { pendingWithdraw = listing }) { Text(pt("Снять", "Алып тастау", "Withdraw")) }
+        if (section == 1) {
+            item { SectionTitle(pt("Опубликованные", "Жарияланған", "Published"), if (state.demo) pt("Локальные примеры — покупателям не видны", "Жергілікті үлгілер — сатып алушыларға көрінбейді", "Local samples — not visible to customers") else pt("Гости видят их в приложении прямо сейчас", "Қонақтар оларды қазір қолданбада көреді", "Guests can see them in the app now")) }
+            if (listings.isEmpty()) item { EmptyCard(pt("Сейчас нет опубликованных боксов", "Қазір жарияланған бокстар жоқ", "No published boxes")) }
+            items(listings, key = { it.id }, contentType = { "published-listing" }) { listing ->
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line()), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                    Column(Modifier.padding(18.dp)) {
+                        Text(listing.title.ifBlank { listing.description.ifBlank { "Сюрприз-бокс" } }, color = ink(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("${listing.price} ₸  •  ${listing.pickupTime}", color = inkSoft())
+                        Spacer(Modifier.height(10.dp))
+                        Text(pt("Осталось ${listing.bagsLeft} из ${listing.bagsTotal}", "${listing.bagsTotal}-тен ${listing.bagsLeft} қалды", "${listing.bagsLeft} of ${listing.bagsTotal} left"), color = if (listing.bagsLeft > 0) accent() else MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                        // Неоплаченный резерв показываем отдельно: иначе брошенная
+                        // оплата выглядит как бокс, пропавший из остатка.
+                        if (listing.bagsSold > 0 || listing.bagsReserved > 0) {
+                            Text(
+                                pt("Продано: ${listing.bagsSold}", "Сатылды: ${listing.bagsSold}", "Sold: ${listing.bagsSold}") +
+                                    if (listing.bagsReserved > 0) pt(
+                                        " · ждут оплаты: ${listing.bagsReserved}",
+                                        " · төлем күтуде: ${listing.bagsReserved}",
+                                        " · awaiting payment: ${listing.bagsReserved}",
+                                    ) else "",
+                                color = inkSoft(),
+                                fontSize = 13.sp,
+                            )
+                            if (listing.bagsReserved > 0) Text(
+                                pt(
+                                    "Если покупатель не оплатит, бокс вернётся на витрину сам",
+                                    "Сатып алушы төлемесе, бокс витринаға өзі қайтады",
+                                    "If the buyer doesn't pay, the box returns to sale automatically",
+                                ),
+                                color = inkSoft(),
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { vm.dismissStatus(); editing = listing }, enabled = !loading) { Text(pt("Изменить", "Өзгерту", "Edit")) }
+                            OutlinedButton(onClick = { pendingWithdraw = listing }) { Text(pt("Снять", "Алып тастау", "Withdraw")) }
+                        }
                     }
                 }
             }
+        }
+        if (section == 2) {
+            val history = state.publicationHistory
+            if (history != null && history.entries.isEmpty()) item { EmptyCard(pt("Публикаций пока нет", "Жарияланымдар әзірге жоқ", "No publications yet")) }
+            item { TextButton(onClick = { vm.loadPublicationHistory() }, enabled = !loading) { Text(pt("Обновить историю", "Тарихты жаңарту", "Refresh history")) } }
+            items(history?.entries.orEmpty(), key = { "history-${it.listing.id}" }, contentType = { "publication-history" }) { entry ->
+                val listing = entry.listing
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = card()), border = BorderStroke(1.dp, line())) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(listing.title.ifBlank { listing.description.ifBlank { pt("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box") } }, color = ink(), fontWeight = FontWeight.Bold)
+                        Text("${entry.date.isoDateToHuman()} • ${listing.pickupTime}", color = inkSoft())
+                        Text("${listing.price} ₸ • " + pt("Выставлено: ${listing.bagsTotal}, остаток: ${listing.bagsLeft}", "Жарияланған: ${listing.bagsTotal}, қалғаны: ${listing.bagsLeft}", "Published: ${listing.bagsTotal}, remaining: ${listing.bagsLeft}"), color = inkSoft())
+                        Text(if (listing.isExpiredAt(nowEpochSeconds())) pt("Завершено", "Аяқталды", "Ended") else if (!entry.active) pt("Снято", "Алып тасталды", "Withdrawn") else pt("Опубликовано", "Жарияланған", "Published"), color = accent())
+                    }
+                }
+            }
+            if (history?.nextBefore != null) item { OutlinedButton(onClick = { vm.loadPublicationHistory(more = true) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text(pt("Показать ещё", "Тағы көрсету", "Load more")) } }
         }
     }
 }
 
 @Composable
-private fun KindChip(selected: Boolean, label: String, onClick: () -> Unit) {
+private fun PublishPositionDialog(
+    position: SavedPosition,
+    loading: Boolean,
+    error: String,
+    onDismiss: () -> Unit,
+    onPublish: (Int, String) -> Unit,
+) {
+    val dates = remember(position.id) {
+        val now = nowEpochSeconds()
+        listOf(partnerDate(now = now), partnerDate(daysFromToday = 1, now = now))
+    }
+    var date by remember(position.id) { mutableStateOf(dates.first()) }
+    var quantity by remember(position.id) { mutableStateOf("1") }
+    val count = quantity.toIntOrNull()
+    val validQuantity = count != null && count in 1..99
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var photoLoaded by remember(position.photoUrl) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!loading) onDismiss() },
+        containerColor = card(),
+        titleContentColor = ink(),
+        textContentColor = ink(),
+        tonalElevation = 0.dp,
+        title = { Text(pt("Публикация", "Жариялау", "Publish item"), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(wash()), contentAlignment = Alignment.Center) {
+                        if (!photoLoaded) Icon(SqIcons.BoxOutline, null, tint = accent(), modifier = Modifier.size(28.dp))
+                        AsyncImage(
+                            model = position.photoUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            onSuccess = { photoLoaded = true },
+                            onError = { photoLoaded = false },
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(position.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${position.price} ₸", color = accent(), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(pt("вместо", "бұрын", "was") + " ${position.oldPrice} ₸", color = inkSoft(), fontSize = 13.sp)
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(pt("День выдачи", "Алып кету күні", "Pickup day"), fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KindChip(date == dates[0], pt("Сегодня", "Бүгін", "Today"), enabled = !loading, modifier = Modifier.weight(1f)) { date = dates[0] }
+                        KindChip(date == dates[1], pt("Завтра", "Ертең", "Tomorrow"), enabled = !loading, modifier = Modifier.weight(1f)) { date = dates[1] }
+                    }
+                    Surface(color = wash(), shape = RoundedCornerShape(12.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(SqIcons.Schedule, null, tint = accent(), modifier = Modifier.size(20.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(date.isoDateToHuman(), color = inkSoft(), fontSize = 13.sp)
+                                Text("${position.from} – ${position.to}", color = ink(), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedIconButton(
+                            onClick = { quantity = ((count ?: 1) - 1).coerceIn(1, 99).toString() },
+                            enabled = !loading && count != null && count > 1,
+                            modifier = Modifier.size(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (!loading && count != null && count > 1) inkSoft() else line()),
+                        ) { Icon(SqIcons.Remove, pt("Уменьшить количество", "Санын азайту", "Decrease quantity")) }
+                        PartnerField(
+                            quantity, { quantity = it.filter { char -> char in '0'..'9' }.take(2) },
+                            pt("Количество", "Саны", "Quantity"),
+                            modifier = Modifier.weight(1f), keyboard = KeyboardType.Number, enabled = !loading,
+                            isError = quantity.isNotEmpty() && !validQuantity, textAlign = TextAlign.Center,
+                        )
+                        OutlinedIconButton(
+                            onClick = { quantity = ((count ?: 0) + 1).coerceIn(1, 99).toString() },
+                            enabled = !loading && (count ?: 0) < 99,
+                            modifier = Modifier.size(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (!loading && (count ?: 0) < 99) inkSoft() else line()),
+                        ) { Icon(SqIcons.Add, pt("Увеличить количество", "Санын арттыру", "Increase quantity")) }
+                    }
+                    Text(pt("От 1 до 99", "1-ден 99-ға дейін", "From 1 to 99"),
+                        color = if (quantity.isNotEmpty() && !validQuantity) MaterialTheme.colorScheme.error else inkSoft(), fontSize = 13.sp)
+                }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(
+                    onClick = {
+                        if (validQuantity && !loading) {
+                            focus.clearFocus()
+                            keyboard?.hide()
+                            onPublish(requireNotNull(count), date)
+                        }
+                    },
+                    enabled = !loading && validQuantity,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent(), contentColor = if (LocalDarkTheme.current) DarkBackground else Color.White),
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(if (loading) pt("Публикуем…", "Жариялануда…", "Publishing…") else pt("Выставить", "Жариялау", "Publish"), fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onDismiss, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(pt("Отмена", "Болдырмау", "Cancel"), color = if (loading) inkSoft().copy(alpha = .5f) else inkSoft())
+                }
+            }
+        },
+    )
+}
+
+private fun newPositionId(): String = List(4) { kotlin.random.Random.nextInt().toUInt().toString(16).padStart(8, '0') }.joinToString("")
+
+@Composable
+private fun KindChip(selected: Boolean, label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     FilterChip(
         selected = selected,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
         onClick = onClick,
         label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
         shape = RoundedCornerShape(12.dp),
@@ -1316,9 +1844,9 @@ private fun KindChip(selected: Boolean, label: String, onClick: () -> Unit) {
             selectedLabelColor = accent(),
         ),
         border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
+            enabled = enabled,
             selected = selected,
-            borderColor = line(),
+            borderColor = inkSoft(),
             selectedBorderColor = accent(),
         ),
     )
@@ -1332,7 +1860,7 @@ private fun EditListingDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, String, Int, Int, Int, String, String) -> Unit,
 ) {
-    val window = listing.pickupTime.replace("–", "-").split("-").map(String::trim)
+    val window = listing.pickupTime.substringAfterLast(",").replace("–", "-").split("-").map(String::trim)
     var title by remember { mutableStateOf(listing.title) }
     var description by remember { mutableStateOf(listing.description) }
     var photoUrl by remember { mutableStateOf(listing.imageUrl) }
@@ -1341,35 +1869,50 @@ private fun EditListingDialog(
     var bags by remember { mutableStateOf(listing.bagsTotal.toString()) }
     var from by remember { mutableStateOf(window.getOrNull(0).orEmpty()) }
     var to by remember { mutableStateOf(window.getOrNull(1).orEmpty()) }
+    val busy = state.loading || state.photoUploading
+    val count = bags.toIntOrNull()
+    val priceValue = price.toIntOrNull() ?: 0
+    val oldPriceValue = oldPrice.toIntOrNull() ?: 0
+    val sold = (listing.bagsTotal - listing.bagsLeft).coerceAtLeast(0)
+    val timePattern = Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")
+    val valid = priceValue > 0 && oldPriceValue >= priceValue && count != null && count in maxOf(1, sold)..99 &&
+        timePattern.matches(from) && timePattern.matches(to) && from < to && photoUrl.isNotBlank() &&
+        (listing.kind != ListingKind.ITEM || title.trim().length in 2..120)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
+        containerColor = card(),
+        tonalElevation = 0.dp,
         title = { Text(pt("Изменить позицию", "Позицияны өзгерту", "Edit item"), color = ink(), fontWeight = FontWeight.Bold) },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (listing.kind == ListingKind.ITEM) PartnerField(title, { title = it }, "Название")
-                PartnerField(description, { description = it }, "Состав")
-                PartnerField(photoUrl, { photoUrl = it }, pt("Ссылка на фото", "Фото сілтемесі", "Photo URL"), keyboard = KeyboardType.Uri)
-                OutlinedButton(onClick = { vm.pickAndUploadPhoto { photoUrl = it } }, enabled = !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (state.photoUploading) "Загружаем фото…" else "Выбрать другое фото")
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (listing.kind == ListingKind.ITEM) PartnerField(title, { title = it }, pt("Название", "Атауы", "Name"), enabled = !busy)
+                PartnerField(description, { description = it }, pt("Состав", "Құрамы", "Contents"), enabled = !busy)
+                PartnerField(photoUrl, { photoUrl = it }, pt("Ссылка на фото", "Фото сілтемесі", "Photo URL"), keyboard = KeyboardType.Uri, enabled = !busy)
+                OutlinedButton(onClick = { vm.pickAndUploadPhoto { photoUrl = it } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.photoUploading) pt("Загружаем фото…", "Фото жүктелуде…", "Uploading photo…") else pt("Выбрать другое фото", "Басқа фото таңдау", "Choose another photo"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PartnerField(price, { price = it.filter(Char::isDigit) }, "Цена", Modifier.weight(1f), KeyboardType.Number)
-                    PartnerField(oldPrice, { oldPrice = it.filter(Char::isDigit) }, "Обычная цена", Modifier.weight(1f), KeyboardType.Number)
+                    PartnerField(price, { price = it.filter(Char::isDigit) }, pt("Цена", "Бағасы", "Price"), Modifier.weight(1f), KeyboardType.Number, enabled = !busy)
+                    PartnerField(oldPrice, { oldPrice = it.filter(Char::isDigit) }, pt("Обычная цена", "Қалыпты баға", "Regular price"), Modifier.weight(1f), KeyboardType.Number, enabled = !busy)
                 }
-                PartnerField(bags, { bags = it.filter(Char::isDigit) }, pt("Всего порций (включая проданные)", "Барлық порция (сатылғанымен)", "Total servings (including sold)"), keyboard = KeyboardType.Number)
+                PartnerField(bags, { bags = it.filter(Char::isDigit).take(2) }, pt("Всего порций (включая проданные)", "Барлық порция (сатылғанымен)", "Total servings (including sold)"), keyboard = KeyboardType.Number, enabled = !busy, isError = count == null || count !in maxOf(1, sold)..99)
+                Text(pt("От ${maxOf(1, sold)} до 99. Уже разобрано: $sold", "${maxOf(1, sold)}–99. Алынғаны: $sold", "${maxOf(1, sold)}–99. Already reserved: $sold"), color = inkSoft(), fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PartnerField(from, { from = it }, "С", Modifier.weight(1f))
-                    PartnerField(to, { to = it }, "До", Modifier.weight(1f))
+                    PartnerField(from, { from = it }, pt("С", "Басталуы", "From"), Modifier.weight(1f), enabled = !busy)
+                    PartnerField(to, { to = it }, pt("До", "Аяқталуы", "To"), Modifier.weight(1f), enabled = !busy)
                 }
+                if (!valid) Text(pt("Проверьте название, цены, количество и время в формате ЧЧ:ММ.", "Атауын, бағаларын, санын және СС:ММ пішіміндегі уақытты тексеріңіз.", "Check the name, prices, quantity and time in HH:MM format."), color = danger(), fontSize = 12.sp)
+                if (state.error.isNotBlank()) Text(state.error, color = danger())
             }
         },
         confirmButton = {
             Button(
                 onClick = { onSave(title, description, photoUrl, price.toIntOrNull() ?: 0, oldPrice.toIntOrNull() ?: 0, bags.toIntOrNull() ?: 0, from, to) },
-                enabled = !state.loading && (price.toIntOrNull() ?: 0) > 0 && (oldPrice.toIntOrNull() ?: 0) >= (price.toIntOrNull() ?: 0) && (bags.toIntOrNull() ?: 0) > 0 && from < to && photoUrl.isNotBlank(),
+                enabled = !busy && valid,
+                modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(pt("Сохранить", "Сақтау", "Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(pt("Отмена", "Болдырмау", "Cancel")) } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(pt("Отмена", "Болдырмау", "Cancel")) } },
     )
 }
 
@@ -1439,8 +1982,7 @@ private fun partnerOrderStatus(status: String): String = when (status) {
  * пустым». Разбираться с этим можно только по тексту, поэтому кабинету
  * нужен не рейтинг, а сами отзывы.
  *
- * Отвечать здесь нельзя — переписки между заведением и покупателем у
- * нас нет, и делать вид, что она есть, значит обещать несуществующее.
+ * Заведение может оставить публичный ответ на отзыв гостя.
  */
 @Composable
 private fun ReviewsScreen(state: PartnerUiState, modifier: Modifier, vm: PartnerViewModel) {
@@ -1454,7 +1996,12 @@ private fun ReviewsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
             )
         }
         when {
-            data == null -> item { EmptyCard(pt("Загружаем отзывы…", "Пікірлер жүктелуде…", "Loading reviews…")) }
+            data == null -> item {
+                EmptyCard(if (state.loading)
+                    pt("Загружаем отзывы…", "Пікірлер жүктелуде…", "Loading reviews…")
+                else
+                    pt("Не удалось загрузить отзывы. Попробуйте ещё раз.", "Пікірлер жүктелмеді. Қайталап көріңіз.", "Could not load reviews. Please try again."))
+            }
 
             data.count == 0 -> item {
                 EmptyCard(
@@ -1483,19 +2030,20 @@ private fun ReviewsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
                         )
                     }
                 }
-                items(data.reviews, key = { it.id }) { review -> PartnerReviewCard(review, vm::replyToReview) }
-                item {
-                    OutlinedButton(onClick = vm::loadReviews, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) {
-                        Text(pt("Обновить отзывы", "Пікірлерді жаңарту", "Refresh reviews"))
-                    }
-                }
+                items(data.reviews, key = { it.id }) { review -> PartnerReviewCard(review, state.loading, vm::replyToReview) }
+            }
+        }
+        item {
+            OutlinedButton(onClick = vm::loadReviews, enabled = !state.loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (data == null) pt("Повторить", "Қайталау", "Try again")
+                    else pt("Обновить отзывы", "Пікірлерді жаңарту", "Refresh reviews"))
             }
         }
     }
 }
 
 @Composable
-private fun PartnerReviewCard(review: Review, onReply: (String, String) -> Unit) {
+private fun PartnerReviewCard(review: Review, loading: Boolean, onReply: (String, String) -> Unit) {
     var reply by remember(review.id, review.merchantReply) { mutableStateOf(review.merchantReply) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1520,7 +2068,7 @@ private fun PartnerReviewCard(review: Review, onReply: (String, String) -> Unit)
             OutlinedTextField(
                 value = reply,
                 onValueChange = { if (it.length <= 600) reply = it },
-                label = { Text(pt("Ответ заведению", "Орын жауабы", "Venue reply")) },
+                label = { Text(pt("Ответ гостю", "Қонаққа жауап", "Reply to guest")) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 minLines = 2,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -1531,7 +2079,7 @@ private fun PartnerReviewCard(review: Review, onReply: (String, String) -> Unit)
                     dismissKeyboard()
                     onReply(review.id, reply)
                 },
-                enabled = reply.isNotBlank() && reply != review.merchantReply,
+                enabled = !loading && reply.isNotBlank() && reply != review.merchantReply,
                 modifier = Modifier.align(Alignment.End).padding(top = 6.dp),
             ) { Text(pt("Ответить", "Жауап беру", "Reply")) }
             // Что человек забирал: три звезды за круассан и три звезды
@@ -1564,7 +2112,9 @@ private fun PayoutsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
     val p = state.payouts
     LazyColumn(modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 36.dp)) {
         item { SectionTitle(pt("Выплаты", "Төлемдер", "Payouts"), pt("Каждый вечер переводом на счёт заведения", "Күн сайын кешке мекеме шотына аударылады", "Transferred to the venue account every evening")) }
-        if (p == null) item { EmptyCard(pt("Загружаем выплаты…", "Төлемдер жүктелуде…", "Loading payouts…")) } else {
+        if (p == null) item { EmptyCard(if (state.loading)
+            pt("Загружаем выплаты…", "Төлемдер жүктелуде…", "Loading payouts…")
+        else pt("Не удалось загрузить выплаты. Попробуйте ещё раз.", "Төлемдер жүктелмеді. Қайталап көріңіз.", "Could not load payouts. Please try again.")) } else {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Metric(pt("Ближайший перевод", "Келесі аударым", "Next transfer"), "${p.pending.formatTenge()} ₸", pt("к выплате", "төленеді", "due"), Modifier.weight(1f))
@@ -1595,6 +2145,12 @@ private fun PayoutsScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
                         Text("${payout.amount.formatTenge()} ₸", color = ink(), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
+            }
+        }
+        item {
+            OutlinedButton(onClick = vm::loadPayouts, enabled = !state.loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (p == null) pt("Повторить", "Қайталау", "Try again")
+                    else pt("Обновить выплаты", "Төлемдерді жаңарту", "Refresh payouts"))
             }
         }
     }
@@ -1669,7 +2225,11 @@ private fun ContractScreen(state: PartnerUiState, modifier: Modifier, vm: Partne
         item {
             Card(colors = CardDefaults.cardColors(containerColor = card()), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(22.dp)) {
-                    if (contract == null) {
+                    if (contract == null && !state.contractLoaded) {
+                        Text(if (state.loading)
+                            pt("Загружаем договор…", "Шарт жүктелуде…", "Loading contract…")
+                        else pt("Не удалось загрузить договор. Попробуйте ещё раз.", "Шарт жүктелмеді. Қайталап көріңіз.", "Could not load the contract. Please try again."), color = ink())
+                    } else if (contract == null) {
                         Text(pt("Договор ещё не сформирован", "Шарт әлі жасалмаған", "Contract has not been generated"), color = ink(), fontWeight = FontWeight.Bold, fontSize = 19.sp)
                         Text(pt("Заполните банковские реквизиты в профиле. После этого договор появится автоматически.", "Профильде банк деректерін толтырыңыз. Содан кейін шарт автоматты түрде пайда болады.", "Complete the bank details in your profile; the contract will then appear automatically."), color = inkSoft())
                     } else {
@@ -1681,18 +2241,39 @@ private fun ContractScreen(state: PartnerUiState, modifier: Modifier, vm: Partne
                         OutlinedButton(onClick = vm::downloadContract, modifier = Modifier.fillMaxWidth()) { Text(pt("Скачать договор", "Шартты жүктеу", "Download contract")) }
                         if (contract.status.name == "SIGNED") {
                             OutlinedButton(onClick = vm::downloadSignature, modifier = Modifier.fillMaxWidth()) { Text(pt("Скачать подпись (.p7s)", "Қолтаңбаны жүктеу (.p7s)", "Download signature (.p7s)")) }
+                            if (contract.sigexDocumentUrl.isNotBlank()) {
+                                TextButton(onClick = { openUrl(contract.sigexDocumentUrl) }) {
+                                    Text(pt("Открыть в SIGEX", "SIGEX-те ашу", "Open in SIGEX"))
+                                }
+                            }
                         } else {
                             Button(onClick = vm::startMobileSign, enabled = state.mobileSign == null, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (state.demo) pt("Проверить демо-подписание", "Демо қол қоюды тексеру", "Try demo signing") else if (state.mobileSign == null) pt("Подписать через eGov Mobile", "eGov Mobile арқылы қол қою", "Sign with eGov Mobile") else pt("Ожидаем подпись…", "Қолтаңба күтілуде…", "Waiting for signature…"))
                             }
+                            if (!state.demo && state.mobileSign == null) {
+                                OutlinedButton(onClick = vm::startBusinessSign, modifier = Modifier.fillMaxWidth()) {
+                                    Text(pt("Подписать через eGov Business", "eGov Business арқылы қол қою", "Sign with eGov Business"))
+                                }
+                            }
                             state.mobileSign?.let { session ->
                                 Text("eGov Mobile открыт. Подтвердите подписание — статус обновится автоматически. Ссылка действует до ${session.expiresAt}.", color = inkSoft())
                                 TextButton(onClick = { openUrl(session.deeplink) }) { Text(pt("Открыть eGov Mobile ещё раз", "eGov Mobile-ды қайта ашу", "Open eGov Mobile again")) }
+                                if (session.businessDeeplink.isNotBlank()) {
+                                    TextButton(onClick = { openUrl(session.businessDeeplink) }) {
+                                        Text(pt("Открыть eGov Business", "eGov Business ашу", "Open eGov Business"))
+                                    }
+                                }
                                 TextButton(onClick = vm::cancelMobileSign) { Text(pt("Отменить ожидание", "Күтуді тоқтату", "Stop waiting")) }
                             }
                         }
                     }
                 }
+            }
+        }
+        item {
+            OutlinedButton(onClick = vm::loadContract, enabled = !state.loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (!state.contractLoaded && contract == null) pt("Повторить", "Қайталау", "Try again")
+                    else pt("Обновить договор", "Шартты жаңарту", "Refresh contract"))
             }
         }
     }
@@ -1718,7 +2299,7 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
                     PartnerField(name, { name = it }, pt("Название", "Атауы", "Name"))
                     PartnerField(address, { address = it }, pt("Адрес", "Мекенжай", "Address"))
                     PartnerField(image, { image = it }, pt("Ссылка на фото", "Фото сілтемесі", "Photo URL"))
-                    OutlinedButton(onClick = { vm.pickAndUploadPhoto { image = it } }, enabled = !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { vm.pickAndUploadPhoto { image = it } }, enabled = !state.loading && !state.photoUploading, modifier = Modifier.fillMaxWidth()) {
                         Text(if (state.photoUploading) pt("Загружаем фото…", "Фото жүктелуде…", "Uploading photo…") else pt("Выбрать фото заведения", "Мекеме фотосын таңдау", "Choose venue photo"))
                     }
                     HorizontalDivider(color = line())
@@ -1727,7 +2308,7 @@ private fun ProfileScreen(state: PartnerUiState, modifier: Modifier, vm: Partner
                     PartnerField(bic, { bic = it.uppercase().take(11) }, pt("БИК банка", "Банк БСК", "Bank BIC"))
                     PartnerField(bin, { bin = it.filter(Char::isDigit).take(12) }, pt("БИН или ИИН", "БСН немесе ЖСН", "BIN or IIN"), keyboard = KeyboardType.Number)
                     PartnerField(recipient, { recipient = it }, pt("Получатель", "Алушы", "Recipient"))
-                    Button(onClick = { vm.saveProfile(name, address, image, iban, bic, bin, recipient) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text(pt("Сохранить", "Сақтау", "Save")) }
+                    Button(onClick = { vm.saveProfile(name, address, image, iban, bic, bin, recipient) }, enabled = !state.loading && !state.photoUploading, modifier = Modifier.fillMaxWidth()) { Text(pt("Сохранить", "Сақтау", "Save")) }
                 }
             }
         }
@@ -1812,12 +2393,15 @@ private fun DeleteAccountButton(state: PartnerUiState, vm: PartnerViewModel) {
 @Composable private fun SectionTitle(title: String, subtitle: String) { Column(Modifier.padding(vertical = 2.dp)) { Text(title, color = ink(), fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, letterSpacing = (-.5).sp); Spacer(Modifier.height(4.dp)); Text(subtitle, color = inkSoft(), lineHeight = 20.sp) } }
 
 @Composable
-private fun PartnerField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier.fillMaxWidth(), keyboard: KeyboardType = KeyboardType.Text) {
+private fun PartnerField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier.fillMaxWidth(), keyboard: KeyboardType = KeyboardType.Text, enabled: Boolean = true, isError: Boolean = false, textAlign: TextAlign = TextAlign.Start) {
     val focusManager = LocalFocusManager.current
     val softwareKeyboard = LocalSoftwareKeyboardController.current
     OutlinedTextField(
         value,
         onValueChange,
+        enabled = enabled,
+        isError = isError,
+        textStyle = LocalTextStyle.current.copy(textAlign = textAlign),
         label = { Text(label) },
         modifier = modifier,
         singleLine = true,
@@ -1827,7 +2411,12 @@ private fun PartnerField(value: String, onValueChange: (String) -> Unit, label: 
             softwareKeyboard?.hide()
         }),
         shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent(), unfocusedBorderColor = line(), focusedLabelColor = ink()),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = ink(), unfocusedTextColor = ink(),
+            focusedBorderColor = accent(), unfocusedBorderColor = inkSoft(),
+            focusedLabelColor = accent(), unfocusedLabelColor = inkSoft(),
+            cursorColor = accent(),
+        ),
     )
 }
 

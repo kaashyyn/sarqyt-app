@@ -97,6 +97,15 @@ actual fun shareFile(bytes: ByteArray, fileName: String, mimeType: String) {
     }
 }
 
+actual fun shareText(text: String) {
+    runCatching {
+        appContext.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
 actual fun loadPartnerLanguage(): String =
     appContext.getSharedPreferences("partner_ui", Context.MODE_PRIVATE).getString("language", "RU") ?: "RU"
 

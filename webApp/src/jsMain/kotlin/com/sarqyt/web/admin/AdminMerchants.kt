@@ -259,6 +259,25 @@ private fun MerchantCard(store: AdminStore, merchant: AdminMerchantDto) {
             Row(t("Договор", "Шарт", "Contract"), contractLine(merchant.contract))
         }
 
+        merchant.contract?.let { contract ->
+            Div({
+                style { property("display", "flex"); property("flex-wrap", "wrap"); property("gap", "8px"); property("margin-top", "12px") }
+            }) {
+                Button({
+                    classes(PS.btn, PS.btnGhost)
+                    if (merchant.id in store.contractDownloads) attr("disabled", "")
+                    onClick { store.downloadContract(merchant) }
+                }) { Text(t("Скачать договор (PDF)", "Шартты жүктеу (PDF)", "Download contract (PDF)")) }
+                if (contract.status == ContractStatus.SIGNED) {
+                    Button({
+                        classes(PS.btn, PS.btnGhost)
+                        if (merchant.id in store.contractDownloads) attr("disabled", "")
+                        onClick { store.downloadContract(merchant, signature = true) }
+                    }) { Text(t("Скачать подписанный документ (.p7s)", "Қол қойылған құжатты жүктеу (.p7s)", "Download signed document (.p7s)")) }
+                }
+            }
+        }
+
         OwnerEmailField(store, merchant)
         OwnerPhoneField(store, merchant)
         PayoutAccountFields(store, merchant)

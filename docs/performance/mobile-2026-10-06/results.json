@@ -1,0 +1,137 @@
+{
+  "date": "2026-10-06",
+  "status": "completed",
+  "host": "Partner benchmark APK with release Compose settings, no R8; Android 16 ARM64 emulator, 60Hz",
+  "workload": "60 items, 12 local 960x720 JPEGs, warmed cache; three scroll runs per screen",
+  "scenarios": {
+    "partner": [
+      {
+        "scenario": "catalogue-1",
+        "frames": 393,
+        "janky_frames": 1,
+        "janky_percent": 0.25,
+        "legacy_janky_frames": 1,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "catalogue-2",
+        "frames": 392,
+        "janky_frames": 1,
+        "janky_percent": 0.26,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "catalogue-3",
+        "frames": 392,
+        "janky_frames": 1,
+        "janky_percent": 0.26,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "history-1",
+        "frames": 416,
+        "janky_frames": 1,
+        "janky_percent": 0.24,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 18
+      },
+      {
+        "scenario": "history-2",
+        "frames": 369,
+        "janky_frames": 1,
+        "janky_percent": 0.27,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "history-3",
+        "frames": 392,
+        "janky_frames": 1,
+        "janky_percent": 0.26,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "publish-dialog",
+        "frames": 48,
+        "janky_frames": 47,
+        "janky_percent": 97.92,
+        "legacy_janky_frames": 8,
+        "p50_ms": 17,
+        "p95_ms": 34,
+        "p99_ms": 34
+      },
+      {
+        "scenario": "tabs",
+        "frames": 165,
+        "janky_frames": 0,
+        "janky_percent": 0.0,
+        "legacy_janky_frames": 10,
+        "p50_ms": 17,
+        "p95_ms": 20,
+        "p99_ms": 23
+      }
+    ],
+    "consumer": [
+      {
+        "scenario": "consumer-feed-1",
+        "frames": 723,
+        "janky_frames": 18,
+        "janky_percent": 2.49,
+        "legacy_janky_frames": 8,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "consumer-feed-2",
+        "frames": 726,
+        "janky_frames": 16,
+        "janky_percent": 2.2,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      },
+      {
+        "scenario": "consumer-feed-3",
+        "frames": 724,
+        "janky_frames": 18,
+        "janky_percent": 2.49,
+        "legacy_janky_frames": 0,
+        "p50_ms": 17,
+        "p95_ms": 18,
+        "p99_ms": 19
+      }
+    ]
+  },
+  "limits": [
+    "Emulator results do not measure battery drain, device heat, production network or remote image loading",
+    "Consumer screens run in the partner benchmark Activity host, not an end-to-end consumer cold start",
+    "No comparable before/after performance claim",
+    "New dialog windows show high Android jank counters; publish-dialog p95 is 34 ms. Needs real-device frame tracing to interpret."
+  ],
+  "validation": {
+    "unit_tests": 31,
+    "unit_failures": 0,
+    "android_instrumentation_tests": 2,
+    "android_instrumentation_failures": 0,
+    "android_consumer_apk_built": true,
+    "android_partner_apk_built": true,
+    "shared_ios_simulator_compile": true
+  }
+}

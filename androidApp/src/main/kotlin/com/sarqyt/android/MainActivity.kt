@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLink(intent: Intent?) {
+        com.sarqyt.push.handlePushIntent(intent)
         if (intent?.action != Intent.ACTION_VIEW) return
         intent.data?.toString()?.let(Referrals::handleLink)
     }

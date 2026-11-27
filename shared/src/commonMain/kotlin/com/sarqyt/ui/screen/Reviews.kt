@@ -43,7 +43,7 @@ import com.sarqyt.ui.theme.*
 fun StarRow(
     rating: Int,
     size: Dp = 16.dp,
-    activeColor: Color = Color(0xFFF59E0B),
+    activeColor: Color = com.sarqyt.ui.theme.Sq.Star,
     inactiveColor: Color,
     onRate: ((Int) -> Unit)? = null,
 ) {
@@ -82,19 +82,20 @@ fun ReviewsSection(
     reportState: ReviewReportState = ReviewReportState(),
     modifier: Modifier = Modifier,
 ) {
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val subtle = if (isDark) DarkTextLight else SlateTextLight
-    val border = if (isDark) DarkBorder else SlateBorder
-    val inputBg = if (isDark) DarkSurfaceAlt else SlateBackground
+    // Цвета редизайна: тёмной темы в новом макете нет.
+    val onSurface = com.sarqyt.ui.theme.Sq.Ink
+    val muted = com.sarqyt.ui.theme.Sq.Muted
+    val subtle = com.sarqyt.ui.theme.Sq.Muted
+    val border = com.sarqyt.ui.theme.Sq.Divider
+    val inputBg = com.sarqyt.ui.theme.Sq.Field
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 t("Отзывы", "Пікірлер", "Reviews"),
                 color = onSurface,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
             )
             val count = reviews?.count ?: 0
             if (count > 0) {
@@ -133,7 +134,7 @@ fun ReviewsSection(
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 reviews.reviews.forEach { review ->
-                    ReviewRow(review, isDark, border, inputBg, onReport, reportState)
+                    ReviewRow(review, isDark, border, Color.White, onReport, reportState)
                 }
             }
         }
@@ -149,16 +150,16 @@ private fun ReviewRow(
     onReport: (String) -> Unit,
     reportState: ReviewReportState,
 ) {
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
-    val subtle = if (isDark) DarkTextLight else SlateTextLight
+    val onSurface = com.sarqyt.ui.theme.Sq.Ink
+    val muted = com.sarqyt.ui.theme.Sq.Muted
+    val subtle = com.sarqyt.ui.theme.Sq.Muted
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(com.sarqyt.ui.theme.Sq.CardShape)
             .background(background)
-            .border(1.dp, border, RoundedCornerShape(16.dp))
+            .border(1.dp, border, com.sarqyt.ui.theme.Sq.CardShape)
             .padding(14.dp),
     ) {
         Row(
@@ -169,11 +170,11 @@ private fun ReviewRow(
             Text(
                 review.authorName,
                 color = onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            StarRow(review.rating, size = 14.dp, inactiveColor = subtle)
+            StarRow(review.rating, size = 16.dp, inactiveColor = com.sarqyt.ui.theme.Sq.StarEmpty)
         }
         if (review.text.isNotBlank()) {
             Spacer(Modifier.height(6.dp))

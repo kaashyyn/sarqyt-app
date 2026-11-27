@@ -142,6 +142,9 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                 }
             }
 
+            store.refreshError?.let { message ->
+                PartnerLoadError(t("Данные не обновились. ", "Деректер жаңартылмады. ", "Data was not refreshed. ") + message, store.loading) { store.refresh() }
+            }
             when (tab) {
                 Tab.TODAY -> TodayScreen(store) { tab = Tab.BOXES }
                 Tab.BOXES -> BoxesScreen(store)
@@ -160,5 +163,17 @@ fun PartnerCabinet(store: PartnerStore, theme: String, onTheme: (String) -> Unit
                 if (store.toast == message) store.toast = null
             }
         }
+    }
+}
+
+@Composable
+fun PartnerLoadError(message: String, loading: Boolean, onRetry: () -> Unit) {
+    Div({ classes(PS.card, PS.sectionGap); attr("role", "alert") }) {
+        Div({ classes(PS.sub) }) { Text(message) }
+        Button({
+            classes(PS.btn, PS.btnGhost)
+            if (loading) attr("disabled", "")
+            onClick { onRetry() }
+        }) { Text(t("Повторить", "Қайталау", "Retry")) }
     }
 }

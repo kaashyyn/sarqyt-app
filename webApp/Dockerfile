@@ -27,7 +27,7 @@ RUN ./gradlew --no-daemon :webApp:jsBrowserDistribution
 # Этап 2: раздача статики
 # ─────────────────────────────────────────────────────────────
 # Стабильная ветка: 1.27 больше не получает исправлений безопасности.
-FROM nginx:1.30-alpine
+FROM nginx:1.30.7-alpine
 
 COPY --from=build /src/webApp/build/dist/js/productionExecutable/ /usr/share/nginx/html/
 COPY webApp/nginx.conf /etc/nginx/conf.d/default.conf

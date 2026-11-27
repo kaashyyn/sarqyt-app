@@ -27,6 +27,10 @@ DerivedData/
 # Прод-секреты сервера — только на сервере
 /.env
 deploy/.env
+# Firebase and runtime environment snapshots stay on the production server.
+deploy/secrets/
+deploy/docker-compose.cutover.json
+/.local-secrets/
 
 # Пакет юридических документов собирается tools/generate_legal_package.py
 docs/legal.zip

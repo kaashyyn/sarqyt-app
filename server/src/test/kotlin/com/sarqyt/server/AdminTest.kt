@@ -1,6 +1,9 @@
 package com.sarqyt.server
 
 import com.sarqyt.api.AdminPaths
+import com.sarqyt.api.AdminOverview
+import com.sarqyt.server.db.Users
+import kotlinx.serialization.json.Json
 import com.sarqyt.api.SecurityKind
 import com.sarqyt.server.db.ALL_TABLES
 import com.sarqyt.server.db.BannedIps
@@ -8,7 +11,10 @@ import com.sarqyt.server.monitor.IpBlocklist
 import com.sarqyt.server.monitor.Metrics
 import com.sarqyt.server.monitor.SecurityLog
 import com.sarqyt.server.monitor.normalizePath
+import com.sarqyt.server.security.Totp
+import com.sarqyt.server.service.AuthService
 import io.ktor.client.request.get
+import io.ktor.client.call.body
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -22,17 +28,22 @@ import io.ktor.server.testing.testApplication
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.update
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val PASSWORD = "very-strong-admin-pass"
+/** Свой на каждый прогон: ни в репозитории, ни повторно между запусками. */
+private val TOTP_SECRET = Totp.generateSecret()
 
 /** Секретный сегмент адреса панели: то, что в бою придёт из ADMIN_PATH. */
 private const val SLUG = "a1b2c3d4e5f6"
@@ -129,7 +140,7 @@ class AdminTest {
 
     @Test
     fun `правильно настроенная панель проходит проверку`() {
-        config().validate()
+        config().copy(adminMfaEmail = "admin@example.invalid", emailApiKey = "fake-test-key", emailFrom = "noreply@example.invalid").validate()
     }
 
     @Test
@@ -222,6 +233,48 @@ class AdminTest {
         val r = client.get(PATHS.overview) { header(HttpHeaders.Authorization, "Bearer $token") }
         assertEquals(HttpStatusCode.OK, r.status)
         assertTrue(r.bodyAsText().contains("\"uptimeSeconds\""))
+    }
+
+    @Test
+    fun `age analytics handles empty data boundaries missing ages and deleted accounts`() = testApplication {
+        application { module(cfg) }
+        val token = login()
+        suspend fun overview(): AdminOverview {
+            val response = client.get(PATHS.overview) { header(HttpHeaders.Authorization, "Bearer $token") }
+            assertEquals(HttpStatusCode.OK, response.status)
+            return Json.decodeFromString<AdminOverview>(response.bodyAsText())
+        }
+        val empty = overview().business.ageStats!!
+        assertEquals(0, empty.usersTotal)
+        assertEquals(null, empty.averageAge)
+        assertTrue(empty.groups.all { it.users == 0 })
+
+        fun addUser(id: String, age: Int?, deleted: Boolean = false) = transaction {
+            Users.insert {
+                it[Users.id] = id
+                it[Users.age] = age
+                it[createdAt] = Instant.now()
+                if (deleted) it[deletedAt] = Instant.now()
+            }
+        }
+        addUser("missing", null)
+        addUser("invalid-zero", 0)
+        addUser("invalid-negative", -1)
+        addUser("invalid-high", 121)
+        addUser("deleted", 80, deleted = true)
+        val unknown = overview().business.ageStats!!
+        assertEquals(4, unknown.usersTotal)
+        assertEquals(0, unknown.usersWithAge)
+        assertEquals(null, unknown.averageAge)
+
+        val ages = listOf(1, 17, 18, 24, 25, 34, 35, 44, 45, 120, 25)
+        ages.forEachIndexed { index, age -> addUser("age-$index", age) }
+        val stats = overview().business.ageStats!!
+        assertEquals(15, stats.usersTotal)
+        assertEquals(11, stats.usersWithAge)
+        assertEquals(ages.average(), stats.averageAge!!, 0.000001)
+        assertEquals(listOf(2, 2, 3, 2, 2), stats.groups.map { it.users })
+        assertEquals(stats.usersWithAge, stats.groups.sumOf { it.users })
     }
 
     @Test
@@ -365,6 +418,125 @@ class AdminTest {
         assertEquals(5, offenders.first().events)
         assertTrue(offenders.first().kinds.contains("BAD_CODE×4"))
         assertEquals(5, log.countSince(SecurityKind.BAD_CODE, 3600))
+    }
+
+    @Test
+    fun `admin downloads saved contract files while other roles cannot`() = testApplication {
+        application { module(cfg) }
+        // Transport fixtures only: route tests must preserve stored bytes,
+        // never create or verify a signature as a side effect of downloading.
+        val pdf = "%PDF-synthetic-route-fixture".toByteArray()
+        val signature = byteArrayOf(48, 8, 0, 1, 2, 3)
+        transaction {
+            com.sarqyt.server.db.Merchants.insert {
+                it[id]="files-merchant"; it[name]="Files fixture"; it[category]=com.sarqyt.model.Category.BAKERY
+                it[city]="almaty"; it[lat]=43.2; it[lng]=76.9; it[address]="Test"; it[imageUrl]=""; it[createdAt]=Instant.now()
+            }
+            com.sarqyt.server.db.Contracts.insert {
+                it[id]="files-contract"; it[merchantId]="files-merchant"; it[number]="SRQ-TEST-0001"
+                it[templateVersion]="test"; it[status]=com.sarqyt.api.ContractStatus.SIGNED
+                it[document]=pdf; it[documentHash]=com.sarqyt.server.service.sha256Hex(pdf)
+                it[com.sarqyt.server.db.Contracts.signature]=signature; it[createdAt]=Instant.now()
+            }
+        }
+        val adminToken=login()
+        val merchantToken=com.sarqyt.server.service.AuthService(cfg).issueToken("files-merchant","merchant")
+        val customerToken=com.sarqyt.server.service.AuthService(cfg).issueToken("files-customer","user")
+        for ((suffix,expected,mime) in listOf(Triple("document",pdf,"application/pdf"),Triple("signature",signature,"application/pkcs7-signature"))) {
+            val path=PATHS.merchantContract("files-merchant")+"/"+suffix
+            assertEquals(HttpStatusCode.Unauthorized,client.get(path).status)
+            for (token in listOf(merchantToken,customerToken)) {
+                assertEquals(HttpStatusCode.Unauthorized,client.get(path) { header(HttpHeaders.Authorization,"Bearer $token") }.status)
+            }
+            val response=client.get(path) { header(HttpHeaders.Authorization,"Bearer $adminToken") }
+            assertEquals(HttpStatusCode.OK,response.status)
+            assertContentEquals(expected,response.body<ByteArray>())
+            assertEquals(mime,response.headers[HttpHeaders.ContentType])
+            assertTrue(response.headers[HttpHeaders.CacheControl].orEmpty().contains("no-store"))
+            val disposition=io.ktor.http.ContentDisposition.parse(response.headers[HttpHeaders.ContentDisposition]!!)
+            assertEquals("attachment",disposition.disposition)
+            assertEquals("SRQ-TEST-0001."+(if(suffix=="document") "pdf" else "p7s"),disposition.parameter(io.ktor.http.ContentDisposition.Parameters.FileName))
+            assertEquals(HttpStatusCode.NotFound,client.get(PATHS.merchantContract("missing")+"/"+suffix) { header(HttpHeaders.Authorization,"Bearer $adminToken") }.status)
+        }
+        transaction {
+            com.sarqyt.server.db.Contracts.update({com.sarqyt.server.db.Contracts.id eq "files-contract"}) {
+                it[status]=com.sarqyt.api.ContractStatus.PREPARED; it[com.sarqyt.server.db.Contracts.signature]=null
+            }
+        }
+        assertEquals(HttpStatusCode.NotFound,client.get(PATHS.merchantContract("files-merchant")+"/signature") { header(HttpHeaders.Authorization,"Bearer $adminToken") }.status)
+    }
+
+    // ── Google Authenticator ─────────────────────────────────
+
+    @Test
+    fun `TOTP совпадает с тестовым вектором RFC 6238`() {
+        // Секрет "12345678901234567890" из приложения B RFC 6238, SHA-1.
+        val key = "12345678901234567890".toByteArray()
+        assertEquals("287082", Totp.codeAt(key, Totp.step(59)))
+        assertEquals("081804", Totp.codeAt(key, Totp.step(1111111109)))
+        assertEquals("005924", Totp.codeAt(key, Totp.step(1234567890)))
+        assertContentEquals(key, Totp.decodeBase32("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"))
+        // Сгенерированный секрет: 32 символа Base32, ровно 160 бит, каждый раз новый.
+        val generated = Totp.generateSecret()
+        assertEquals(32, generated.length)
+        assertEquals(20, Totp.decodeBase32(generated).size)
+        assertFalse(generated == Totp.generateSecret())
+    }
+
+    @Test
+    fun `короткий или кривой секрет TOTP не принимается`() {
+        assertFailsWith<IllegalArgumentException> { config("ADMIN_TOTP_SECRET" to "ABCDEF").validate() }
+        assertFailsWith<IllegalArgumentException> { config("ADMIN_TOTP_SECRET" to "1".repeat(32)).validate() }
+        config("ADMIN_TOTP_SECRET" to TOTP_SECRET).validate()
+    }
+
+    @Test
+    fun `с TOTP вход требует код из приложения`() = testApplication {
+        val totpCfg = config("ADMIN_TOTP_SECRET" to TOTP_SECRET)
+        application { module(totpCfg) }
+
+        val first = client.post(PATHS.login) { json("""{"password":"$PASSWORD"}""") }.bodyAsText()
+        assertTrue(first.contains("\"mfaRequired\":true"))
+        assertTrue(first.contains("\"TOTP\""))
+        assertFalse(Regex("\"token\":\"[^\"]+\"").containsMatchIn(first))
+
+        val wrong = client.post(PATHS.login) { json("""{"password":"$PASSWORD","code":"${otherCode()}"}""") }
+        assertEquals(HttpStatusCode.BadRequest, wrong.status)
+
+        val code = currentCode()
+        val ok = client.post(PATHS.login) { json("""{"password":"$PASSWORD","code":"$code"}""") }
+        assertEquals(HttpStatusCode.OK, ok.status)
+        val token = Regex("\"token\":\"([^\"]+)\"").find(ok.bodyAsText())!!.groupValues[1]
+        assertEquals(
+            HttpStatusCode.OK,
+            client.get(PATHS.overview) { header(HttpHeaders.Authorization, "Bearer $token") }.status,
+        )
+
+        // Тот же код второй раз не пускает: подсмотренный через плечо бесполезен.
+        val replay = client.post(PATHS.login) { json("""{"password":"$PASSWORD","code":"$code"}""") }
+        assertEquals(HttpStatusCode.BadRequest, replay.status)
+    }
+
+    @Test
+    fun `токен без TOTP не пускает в панель с TOTP`() = testApplication {
+        // Токен, выданный до включения TOTP (или под старым секретом), гаснет.
+        val plainToken = AuthService(cfg).issueToken("admin", subjectType = "admin")
+        application { module(config("ADMIN_TOTP_SECRET" to TOTP_SECRET)) }
+        assertEquals(
+            HttpStatusCode.Unauthorized,
+            client.get(PATHS.overview) { header(HttpHeaders.Authorization, "Bearer $plainToken") }.status,
+        )
+    }
+
+    private fun currentCode(): String =
+        Totp.codeAt(Totp.decodeBase32(TOTP_SECRET), Totp.step(Instant.now().epochSecond))
+
+    /** Код, гарантированно не попадающий в окно ±1 шаг. */
+    private fun otherCode(): String {
+        val key = Totp.decodeBase32(TOTP_SECRET)
+        val now = Totp.step(Instant.now().epochSecond)
+        val window = (now - 2..now + 2).map { Totp.codeAt(key, it) }.toSet()
+        return (0..999_999).asSequence().map { it.toString().padStart(6, '0') }.first { it !in window }
     }
 
     // ── Помощники ────────────────────────────────────────────

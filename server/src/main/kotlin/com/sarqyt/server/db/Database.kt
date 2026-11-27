@@ -46,6 +46,7 @@ fun connectDatabase(config: Config): HikariDataSource {
     transaction {
         SchemaUtils.createMissingTablesAndColumns(*ALL_TABLES)
     }
+    dropOwnerPhoneUnique()
     migrateLoginCodes(config)
 
     log.info("БД подключена: {}", if (isPostgres) "PostgreSQL" else "H2 (режим совместимости)")
@@ -157,4 +158,27 @@ internal fun migratePayoutColumns() = transaction {
     if ("destination" in columnsOf("payouts")) {
         exec("ALTER TABLE payouts ALTER COLUMN destination SET DATA TYPE VARCHAR(34)")
     }
+}
+
+/**
+ * Снимает уникальность с телефона владельца.
+ *
+ * Номер был ключом входа в кабинет, пока код шёл в Telegram, и потому
+ * был уникален. Вход давно по почте, а уникальный номер не давал
+ * подключить второй филиал того же владельца: одобрение заявки падало
+ * с 500 на `merchants_owner_phone_unique`. Обычный индекс вместо него
+ * заводит Exposed.
+ *
+ * Идемпотентна: `IF EXISTS` понимают и PostgreSQL, и H2.
+ */
+internal fun dropOwnerPhoneUnique() = transaction {
+    // ALTER TABLE берёт ACCESS EXCLUSIVE на merchants даже с IF EXISTS,
+    // поэтому сначала спрашиваем каталог: на уже переехавшей базе
+    // старт сервера не должен блокировать таблицу заведений.
+    var present = false
+    exec(
+        "SELECT 1 FROM information_schema.table_constraints " +
+            "WHERE lower(table_name) = 'merchants' AND lower(constraint_name) = 'merchants_owner_phone_unique'",
+    ) { rs -> present = rs.next() }
+    if (present) exec("ALTER TABLE merchants DROP CONSTRAINT IF EXISTS merchants_owner_phone_unique")
 }

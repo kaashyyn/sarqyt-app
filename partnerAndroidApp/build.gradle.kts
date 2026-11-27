@@ -33,8 +33,8 @@ android {
         applicationId = "com.sarqytapp.partner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.1.1"
+        versionCode = 11
+        versionName = "1.1.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"${config("PARTNER_API_BASE_URL") ?: providers.gradleProperty("sarqyt.productionApiBaseUrl").get()}\"")
     }
@@ -59,6 +59,18 @@ android {
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
     }
+    // Opt-in performance run: release Compose/compiler settings and no debugger overhead.
+    buildTypes.create("benchmark") {
+        initWith(buildTypes.getByName("release"))
+        signingConfig = signingConfigs.getByName("debug")
+        applicationIdSuffix = ".benchmark"
+        // In-process instrumentation injects a local account via public app classes.
+        // Keep those classes intact; Compose still uses release compiler settings.
+        isMinifyEnabled = false
+        isShrinkResources = false
+        matchingFallbacks += listOf("release")
+    }
+    testBuildType = if (providers.gradleProperty("partnerFrameBenchmark").orNull == "true") "benchmark" else "debug"
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

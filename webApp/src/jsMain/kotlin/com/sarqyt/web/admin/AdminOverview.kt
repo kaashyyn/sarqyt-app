@@ -2,6 +2,7 @@ package com.sarqyt.web.admin
 
 import androidx.compose.runtime.Composable
 import com.sarqyt.api.AdminAlert
+import com.sarqyt.api.AdminAgeStats
 import com.sarqyt.api.AlertCode
 import com.sarqyt.api.AdminOverview
 import com.sarqyt.api.ONLINE_WINDOW_MINUTES
@@ -17,6 +18,7 @@ import org.jetbrains.compose.web.dom.Section
 import org.jetbrains.compose.web.dom.Span
 import org.jetbrains.compose.web.dom.Text
 import com.sarqyt.web.partner.PS
+import kotlin.math.roundToInt
 
 @Composable
 fun OverviewScreen(store: AdminStore) {
@@ -45,6 +47,57 @@ fun OverviewScreen(store: AdminStore) {
         ServerBlock(data)
         TrafficBlock(data)
         BusinessBlock(data)
+        data.business.ageStats?.let { AgeBlock(it) }
+    }
+}
+
+@Composable
+private fun AgeBlock(stats: AdminAgeStats) {
+    fun percent(n: Int, total: Int): String =
+        if (total == 0) "—" else "${(n.toDouble() * 100 / total).roundToInt()}%"
+
+    Div({ classes(PS.sectionGap) }) {
+        H2({ classes(PS.h2) }) { Text(t("Возраст покупателей", "Сатып алушылардың жасы", "Customer age")) }
+        P({ classes(PS.sub) }) {
+            Text(t(
+                "Все покупатели, кроме удалённых аккаунтов. Возраст указан в анкете и автоматически не обновляется.",
+                "Жойылған аккаунттардан басқа барлық сатып алушылар. Жас сауалнамада көрсетілген және автоматты түрде жаңартылмайды.",
+                "All customers except deleted accounts. Age is self-reported and does not update automatically.",
+            ))
+        }
+        Div({ classes(AS.grid); style { property("margin-top", "12px") } }) {
+            val average = stats.averageAge?.let {
+                val tenths = (it * 10).roundToInt()
+                "${tenths / 10}${t(",", ",", ".")}${tenths % 10}"
+            } ?: "—"
+            Tile(average, t("средний возраст, лет", "орташа жас", "average age, years"),
+                t("По ${stats.usersWithAge} анкетам", "${stats.usersWithAge} сауалнама бойынша", "Based on ${stats.usersWithAge} profiles"))
+            Tile(percent(stats.usersWithAge, stats.usersTotal), t("указали возраст", "жасын көрсетті", "reported their age"),
+                "${stats.usersWithAge} / ${stats.usersTotal}")
+            Tile((stats.usersTotal - stats.usersWithAge).toString(),
+                t("без данных о возрасте", "жасы туралы дерек жоқ", "without age data"),
+                t("Не входят в среднее", "Орташа жасқа кірмейді", "Excluded from the average"))
+        }
+        Div({ classes(PS.card); style { property("margin-top", "12px") } }) {
+            if (stats.usersWithAge == 0) {
+                P({ classes(PS.sub) }) { Text(t("Пока нет данных о возрасте.", "Жас туралы деректер әлі жоқ.", "No age data yet.")) }
+            } else {
+                P({ classes(PS.sub) }) { Text(t(
+                    "Доли среди покупателей, указавших возраст", "Жасын көрсеткен сатып алушылар арасындағы үлес", "Share of customers who reported their age",
+                )) }
+                stats.groups.forEach { group ->
+                    val label = when {
+                        group.minAge == 1 -> t("До 18", "18-ге дейін", "Under 18")
+                        group.maxAge == null -> "${group.minAge}+"
+                        else -> "${group.minAge}–${group.maxAge}"
+                    }
+                    Div({ classes(AS.kv) }) {
+                        Span({ classes(AS.kvKey) }) { Text(label) }
+                        Span({ classes(AS.kvVal) }) { Text("${group.users} · ${percent(group.users, stats.usersWithAge)}") }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -213,20 +266,33 @@ private fun TrafficBlock(data: AdminOverview) {
 
         if (traffic.topEndpoints.isNotEmpty()) {
             Div({ classes(PS.card, PS.sectionGap) }) {
-                H2({ classes(PS.h2) }) { Text(t("Куда идут запросы", "Сұраулар қайда барады", "Where requests go")) }
+                H2({ classes(PS.h2) }) { Text(t("Запросы к API за час", "Бір сағаттағы API сұраулары", "API requests in the last hour")) }
+                P({ classes(PS.sub) }) {
+                    Text(t(
+                        "Количество · среднее время обработки сервером. 4xx — отклонённые запросы, 5xx — ошибки сервера; 499 — обрыв соединения.",
+                        "Саны · сервердегі орташа өңдеу уақыты. 4xx — қабылданбаған сұраулар, 5xx — сервер қателері; 499 — байланыс үзілді.",
+                        "Count · average server processing time. 4xx — rejected requests, 5xx — server errors; 499 — connection closed.",
+                    ))
+                }
                 Div({ style { property("margin-top", "8px") } }) {
                     traffic.topEndpoints.forEach { e ->
                         Div({ classes(AS.kv) }) {
                             Span({ classes(AS.kvKey, AS.mono) }) { Text(e.path) }
                             Span({ classes(AS.kvVal) }) {
-                                Text("${e.count} · ${ms(e.avgMs)}")
-                                if (e.errors > 0) {
-                                    Span({ classes(AS.crit) }) {
+                                Text("${e.count} · ${if (e.avgMs == 0) "<1 " + t("мс", "мс", "ms") else ms(e.avgMs)}")
+                                if (e.errorStatuses.isNotEmpty()) {
+                                    e.errorStatuses.entries.sortedBy { it.key }.forEach { (status, count) ->
+                                        Span({ classes(if (status >= 500) AS.crit else AS.warn) }) {
+                                            Text(" · $status: $count")
+                                        }
+                                    }
+                                } else if (e.errors > 0) {
+                                    Span({ classes(AS.warn) }) {
                                         Text(
                                             " · " + t(
-                                                "${e.errors} с ошибкой",
-                                                "${e.errors} қатемен",
-                                                "${e.errors} failed",
+                                                "${e.errors} ответов 4xx/5xx",
+                                                "${e.errors} жауап 4xx/5xx",
+                                                "${e.errors} responses 4xx/5xx",
                                             ),
                                         )
                                     }
@@ -438,9 +504,9 @@ private fun alertDetail(a: AdminAlert): String = when (a.code) {
         "The query to Postgres failed. The storefront and orders are down.",
     )
     AlertCode.SERVER_ERRORS -> t(
-        "Каждая пятисотка — чей-то не оформленный заказ. Смотри логи контейнера api.",
-        "Әрбір 500 — біреудің рәсімделмеген тапсырысы. api контейнерінің логтарын қараңыз.",
-        "Every 500 is someone’s lost order. Check the api container logs.",
+        "Сервер не смог обработать часть запросов. Проверьте пути с кодами 5xx и журнал «Безопасность»; подробности — в логах api.",
+        "Сервер кейбір сұрауларды өңдей алмады. 5xx коды бар жолдарды және «Қауіпсіздік» журналын тексеріңіз; толық мәлімет api логтарында.",
+        "The server could not process some requests. Check paths with 5xx codes and the Security log; details are in the api logs.",
     )
     AlertCode.ADMIN_BRUTEFORCE -> t(
         "Проверь вкладку «Безопасность» и забань адрес.",

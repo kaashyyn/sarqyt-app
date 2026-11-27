@@ -39,6 +39,7 @@ import com.sarqyt.api.SignContractRequest
 import com.sarqyt.api.RequestCodeResponse
 import com.sarqyt.api.VerifyRequest
 import com.sarqyt.model.Category
+import com.sarqyt.server.sessionIssuedAt
 import com.sarqyt.server.ApiException
 import com.sarqyt.server.Config
 import com.sarqyt.server.monitor.Monitoring
@@ -91,6 +92,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
+import io.ktor.server.routing.put
 import io.ktor.server.routing.post
 import io.ktor.util.pipeline.PipelineContext
 import io.ktor.server.application.ApplicationCall
@@ -106,6 +108,25 @@ private fun PipelineContext<Unit, ApplicationCall>.subject(): String =
  */
 private fun PipelineContext<Unit, ApplicationCall>.deviceId(): String? =
     call.principal<JWTPrincipal>()?.payload?.getClaim("did")?.asString()
+
+/** Shared venue codes and legacy sessions never imply owner authority. */
+private fun PipelineContext<Unit, ApplicationCall>.ownerSubject(
+    merchants: MerchantService,
+    recent: Boolean = false,
+): String {
+    val id = subject()
+    val jwt = call.principal<JWTPrincipal>()!!.payload
+    val verifiedEmail = jwt.getClaim("owner_email").asString()
+    val currentEmail = merchants.merchant(id)?.ownerEmail
+    if (verifiedEmail.isNullOrBlank() || verifiedEmail != currentEmail) {
+        throw ApiException(403, ErrorCode.FORBIDDEN, "Для этого действия выйдите из кабинета и войдите по почте владельца.")
+    }
+    val issuedAt = jwt.issuedAt?.toInstant()
+    if (recent && (issuedAt == null || issuedAt.isBefore(Instant.now().minusSeconds(15 * 60)))) {
+        throw ApiException(403, ErrorCode.FORBIDDEN, "Подтвердите действие: выйдите из кабинета и снова войдите по почте владельца.")
+    }
+    return id
+}
 
 /**
  * Что клиент рассказал о себе при входе.
@@ -158,7 +179,7 @@ fun Route.authRoutes(
     post(Api.Auth.VERIFY) {
         val body = call.receive<VerifyRequest>()
         verifyByIp.check(call.clientIp())
-        val (profile, isNew) = auth.verify(body.email, body.code)
+        val (profile, isNew) = auth.verify(body.email, body.code, source = call.clientIp())
         val userId = auth.userIdByEmail(profile.email)
             ?: throw ApiException(500, ErrorCode.INTERNAL, "Не удалось создать пользователя")
         // После успешного входа это уже не спам по чужому адресу. Сбрасываем
@@ -189,6 +210,11 @@ fun Route.authRoutes(
 
     authenticate("user") {
         /** Выход со всех устройств: украденный токен перестаёт работать. */
+        post(Api.Auth.LOGOUT_SESSION) {
+            auth.logoutSession("user", subject(), deviceId(), call.principal<JWTPrincipal>()!!.payload.sessionIssuedAt(),
+                call.receive<com.sarqyt.api.LogoutSessionRequest>().pushToken)
+            call.respond(OkResponse())
+        }
         post(Api.Auth.LOGOUT) {
             auth.revokeSessions("user", subject())
             auth.clearPushTokens(subject())
@@ -198,7 +224,7 @@ fun Route.authRoutes(
         /** Push-токен устройства: приложение шлёт его после входа и при смене. */
         post(Api.Push.TOKEN) {
             val body = call.receive<PushTokenRequest>()
-            auth.registerPushToken(subject(), body.token, body.platform)
+            auth.registerPushToken(subject(), body.token, body.platform, deviceId(), body.marketing)
             call.respond(OkResponse())
         }
 
@@ -319,6 +345,11 @@ fun Route.comingSoonRoutes(comingSoon: ComingSoonService) {
     get(Api.ComingSoon.ROOT) {
         call.respond(comingSoon.published(call.request.queryParameters["city"]))
     }
+}
+
+/** «Новости Sarqyt»: открыта всем, как и витрина. */
+fun Route.newsRoutes(news: com.sarqyt.server.service.NewsService) {
+    get(Api.News.ROOT) { call.respond(news.published()) }
 }
 
 // ── Отзывы ───────────────────────────────────────────────────
@@ -767,10 +798,10 @@ data class KaspiWebhook(
     val currency: String? = null,
 )
 
-// ── Вход партнёра по телефону ────────────────────────────────
+// ── Вход партнёра по почте ───────────────────────────────────
 
 /**
- * Владелец входит в кабинет по своему номеру: код приходит в Telegram.
+ * Владелец входит в кабинет по своей почте: код приходит письмом.
  *
  * Лимиты те же, что у покупателей, и по той же причине: перебор кода
  * даёт заказы, телефоны покупателей и суммы выплат.
@@ -810,7 +841,7 @@ fun Route.partnerRoutes(partners: PartnerService, monitor: Monitoring) {
         // Планшет в зале — то самое устройство, которое уходит из рук
         // вместе с персоналом: строка сессии на него нужна не меньше,
         // чем на телефон покупателя.
-        val response = partners.verify(body.email, body.code, call.deviceInfo())
+        val response = partners.verify(body.email, body.code, call.deviceInfo(), source = call.clientIp())
         verifyByIp.reset(call.clientIp())
         call.respond(response)
     }
@@ -843,6 +874,7 @@ fun Route.merchantRoutes(
     geocoder: Geocoder,
     contracts: ContractService,
     reviews: ReviewService,
+    posIntegration: com.sarqyt.server.pos.PosIntegrationService,
 ) {
 
     /**
@@ -888,7 +920,23 @@ fun Route.merchantRoutes(
         RateLimiter(60, Duration.ofHours(1), "Слишком много загрузок, попробуйте позже"),
     )
 
+    val posPreviewByMerchant = monitor.register(
+        RateLimiter(3, Duration.ofMinutes(1), "Меню недавно запрашивали. Попробуйте через минуту"),
+    )
+
     authenticate("merchant") {
+        get(com.sarqyt.api.PosApi.CONNECTION) {
+            call.respond(posIntegration.status(ownerSubject(merchants)))
+        }
+        post(com.sarqyt.api.PosApi.CATALOG_PREVIEW) {
+            val merchantId = ownerSubject(merchants)
+            posPreviewByMerchant.check(merchantId)
+            val preview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                posIntegration.preview(merchantId)
+            }
+            call.respond(preview)
+        }
+
         /**
          * Фотография позиции. Приходит как multipart с полем `file`.
          *
@@ -912,14 +960,32 @@ fun Route.merchantRoutes(
             call.respond(PhotoUploadResponse(media.save(bytes)))
         }
 
+        post(Api.Merchant.PUSH_TOKEN) {
+            val request = call.receive<PushTokenRequest>()
+            auth.registerMerchantPushToken(subject(), request.token, request.platform, deviceId())
+            call.respond(OkResponse())
+        }
+        delete(Api.Merchant.PUSH_TOKEN) {
+            auth.unregisterMerchantPushToken(subject(), call.receive<PushTokenRequest>().token)
+            call.respond(OkResponse())
+        }
+        post(Api.Merchant.LOGOUT_SESSION) {
+            auth.logoutSession("merchant", subject(), deviceId(), call.principal<JWTPrincipal>()!!.payload.sessionIssuedAt(),
+                call.receive<com.sarqyt.api.LogoutSessionRequest>().pushToken)
+            call.respond(OkResponse())
+        }
         post(Api.Merchant.LOGOUT) {
+            auth.clearMerchantPushTokens(subject())
             auth.revokeSessions("merchant", subject())
             call.respond(OkResponse())
         }
 
         /** Удаление кабинета владельцем — см. [MerchantService.closeAccount]. */
         delete(Api.Merchant.ME) {
-            merchants.closeAccount(subject())
+            val id = ownerSubject(merchants, recent = true)
+            merchants.closeAccount(id)
+            monitor.security.record("MERCHANT_ACCOUNT_CLOSED", call.clientIp(), call.request.path(), "merchant=$id")
+            auth.clearMerchantPushTokens(subject())
             call.respond(OkResponse())
         }
 
@@ -932,8 +998,25 @@ fun Route.merchantRoutes(
                     merchant = merchant,
                     listings = merchants.listings(id),
                     orders = merchants.orders(id),
+                    positions = merchants.positions(id),
                 ),
             )
+        }
+
+        put(Api.Merchant.POSITIONS + "/{id}") {
+            val position = call.receive<com.sarqyt.api.SavedPosition>()
+            if (position.id != call.parameters["id"]) throw ApiException(400, ErrorCode.VALIDATION, "Некорректный идентификатор")
+            call.respond(merchants.savePosition(subject(), position))
+        }
+        delete(Api.Merchant.POSITIONS + "/{id}") {
+            merchants.deletePosition(subject(), call.parameters["id"].orEmpty())
+            call.respond(OkResponse())
+        }
+        post(Api.Merchant.POSITIONS + "/{id}/publish") {
+            call.respond(merchants.publishPosition(subject(), call.parameters["id"].orEmpty(), call.receive()))
+        }
+        get(Api.Merchant.PUBLICATION_HISTORY) {
+            call.respond(merchants.publicationHistory(subject(), call.request.queryParameters["before"]?.toIntOrNull()))
         }
 
         post(Api.Merchant.LISTINGS) {
@@ -1010,7 +1093,7 @@ fun Route.merchantRoutes(
          * название из-за незнакомого адреса, хуже обоих.
          */
         patch(Api.Merchant.PROFILE) {
-            val id = subject()
+            val id = ownerSubject(merchants, recent = true)
             val body = call.receive<UpdateMerchantProfileRequest>()
             val current = merchants.merchant(id)
                 ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
@@ -1018,8 +1101,7 @@ fun Route.merchantRoutes(
             val moved = body.address.trim() != current.address.trim()
             val place = if (moved) runCatching { geocoder.find(current.city, body.address) }.getOrNull() else null
 
-            call.respond(
-                merchants.updateProfile(
+            val updated = merchants.updateProfile(
                     merchantId = id,
                     name = body.name,
                     address = body.address,
@@ -1027,8 +1109,9 @@ fun Route.merchantRoutes(
                     payoutAccount = body.payoutAccount,
                     lat = place?.lat,
                     lng = place?.lng,
-                ),
-            )
+                )
+            monitor.security.record("MERCHANT_PROFILE_UPDATED", call.clientIp(), call.request.path(), "merchant=$id")
+            call.respond(updated)
         }
 
         get(Api.Merchant.REVIEWS) {
@@ -1041,7 +1124,7 @@ fun Route.merchantRoutes(
         }
 
         get(Api.Merchant.PAYOUTS) {
-            call.respond(merchants.payouts(subject()))
+            call.respond(merchants.payouts(ownerSubject(merchants)))
         }
 
         get(Api.Merchant.PICKUP_QR) {
@@ -1049,7 +1132,7 @@ fun Route.merchantRoutes(
         }
 
         post(Api.Merchant.PICKUP_QR_ROTATE) {
-            call.respond(merchants.pickupQr(subject(), rotate = true))
+            call.respond(merchants.pickupQr(ownerSubject(merchants, recent = true), rotate = true))
         }
 
         // ── Договор присоединения ────────────────────────────
@@ -1059,7 +1142,7 @@ fun Route.merchantRoutes(
         // всё, что решает, подписан договор или нет, живёт на сервере.
 
         get(Api.Merchant.CONTRACT) {
-            val contract = contracts.ensure(subject())
+            val contract = contracts.ensure(ownerSubject(merchants))
                 ?: throw ApiException(
                     404,
                     ErrorCode.VALIDATION,
@@ -1069,32 +1152,40 @@ fun Route.merchantRoutes(
         }
 
         get(Api.Merchant.CONTRACT_DOCUMENT) {
-            val (number, bytes) = contracts.document(subject())
+            val forSigning = call.request.queryParameters["forSigning"] == "true"
+            val (number, bytes) = contracts.document(ownerSubject(merchants, recent = forSigning))
             call.respondFile(number, "application/pdf", "pdf", bytes)
         }
 
         get(Api.Merchant.CONTRACT_SIGNATURE) {
-            val (number, bytes) = contracts.signature(subject())
+            val (number, bytes) = contracts.signature(ownerSubject(merchants))
             // application/pkcs7-signature — тот тип, по которому файл
             // узнают и проверялка НУЦ, и почтовые клиенты.
             call.respondFile(number, "application/pkcs7-signature", "p7s", bytes)
         }
 
         post(Api.Merchant.CONTRACT_SIGN) {
+            val merchantId = ownerSubject(merchants, recent = true)
             val body = call.receive<SignContractRequest>()
-            call.respond(contracts.sign(subject(), body.cms, call.clientIp()))
+            val ip = call.clientIp()
+            call.respond(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                contracts.sign(merchantId, body.cms, ip)
+            })
         }
 
         // Подписание с телефона: кабинет заводит процедуру и потом
-        // спрашивает, чем она кончилась. Сама подпись приходит не сюда,
-        // а в открытый маршрут ниже — её приносит eGov mobile.
+        // спрашивает, чем она кончилась. В режиме SIGEX подпись получает
+        // серверный фоновый процесс; в локальном — маршрут mgovSign.
         post(Api.Merchant.CONTRACT_MOBILE_SIGN) {
-            call.respond(contracts.startMobileSign(subject()))
+            val merchantId = ownerSubject(merchants, recent = true)
+            call.respond(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                contracts.startMobileSign(merchantId)
+            })
         }
 
         get("${Api.Merchant.CONTRACT_MOBILE_SIGN}/{token}") {
             val token = call.parameters["token"].orEmpty()
-            call.respond(contracts.mobileSignStatus(subject(), token))
+            call.respond(contracts.mobileSignStatus(ownerSubject(merchants), token))
         }
     }
 }

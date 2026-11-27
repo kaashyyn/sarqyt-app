@@ -63,5 +63,8 @@ expect fun pickPhoto(onResult: (ByteArray, String) -> Unit, onError: (String) ->
 /** Сохраняет файл во временный каталог и открывает системный Share Sheet. */
 expect fun shareFile(bytes: ByteArray, fileName: String, mimeType: String)
 
+/** Системное «Поделиться» с готовым текстом: ссылка на приложение, состав корзины. */
+expect fun shareText(text: String)
+
 expect fun loadPartnerLanguage(): String
 expect fun savePartnerLanguage(value: String)

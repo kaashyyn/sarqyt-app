@@ -282,7 +282,11 @@ class PartnerAccountDeletionTest {
         assertEquals(shopId, result.merchant.id)
         val dashboard = client.get(Api.Merchant.ME) { header(HttpHeaders.Authorization, "Bearer ${result.token}") }
         assertEquals(HttpStatusCode.OK, dashboard.status, dashboard.bodyAsText())
-        val deleted = client.delete(Api.Merchant.ME) { header(HttpHeaders.Authorization, "Bearer ${result.token}") }
+        val denied = client.delete(Api.Merchant.ME) { header(HttpHeaders.Authorization, "Bearer ${result.token}") }
+        assertEquals(HttpStatusCode.Forbidden, denied.status, denied.bodyAsText())
+        partners.requestCode(ownerEmail)
+        val ownerToken = partners.verify(ownerEmail, gateway.lastCode!!).token
+        val deleted = client.delete(Api.Merchant.ME) { header(HttpHeaders.Authorization, "Bearer $ownerToken") }
         assertEquals(HttpStatusCode.OK, deleted.status, deleted.bodyAsText())
         val retry = client.post(Api.Merchant.LOGIN) {
             contentType(ContentType.Application.Json)
@@ -296,7 +300,8 @@ class PartnerAccountDeletionTest {
     @Test
     fun `DELETE merchant me удаляет кабинет, и токен перестаёт работать`() = testApplication {
         application { module(config) }
-        val token = auth.issueToken(shopId, "merchant")
+        partners.requestCode(ownerEmail)
+        val token = partners.verify(ownerEmail, gateway.lastCode!!).token
 
         val deleted = client.delete(Api.Merchant.ME) { header(HttpHeaders.Authorization, "Bearer $token") }
         assertEquals(HttpStatusCode.OK, deleted.status, deleted.bodyAsText())

@@ -40,6 +40,10 @@ fun ReviewsScreen(store: PartnerStore) {
             )
         }
 
+        store.reviewsError?.let { message ->
+            PartnerLoadError(message, store.loading) { store.refresh() }
+            return@Section
+        }
         when {
             data == null -> Div({ classes(PS.sectionGap) }) {
                 Div({ classes(PS.emptyState) }) {

@@ -42,9 +42,9 @@ fun ApplicationsScreen(store: AdminStore) {
         P({ classes(PS.sub) }) {
             Text(
                 t(
-                    "Заведения, которые хотят подключиться. После одобрения владелец входит в кабинет по своему номеру.",
-                    "Қосылғысы келетін мекемелер. Мақұлдағаннан кейін иесі өз нөмірімен кабинетке кіреді.",
-                    "Venues asking to join. Once approved, the owner signs in with their own phone number.",
+                    "Заведения, которые хотят подключиться. После одобрения владелец входит в кабинет по своей почте.",
+                    "Қосылғысы келетін мекемелер. Мақұлдағаннан кейін иесі өз поштасымен кабинетке кіреді.",
+                    "Venues asking to join. Once approved, the owner signs in with their own email.",
                 ),
             )
         }

@@ -35,6 +35,11 @@ services:
       DATABASE_PASSWORD: ${DB_PASSWORD:?нужен DB_PASSWORD в .env}
       LATEST_IOS_APP_VERSION: ${LATEST_IOS_APP_VERSION:-}
       MIN_IOS_APP_VERSION: ${MIN_IOS_APP_VERSION:-}
+      LATEST_ANDROID_APP_VERSION: ${LATEST_ANDROID_APP_VERSION:-}
+      MIN_ANDROID_APP_VERSION: ${MIN_ANDROID_APP_VERSION:-}
+      MIN_PARTNER_IOS_APP_VERSION: ${MIN_PARTNER_IOS_APP_VERSION:-}
+      MIN_PARTNER_ANDROID_APP_VERSION: ${MIN_PARTNER_ANDROID_APP_VERSION:-}
+      LATEST_PARTNER_ANDROID_APP_VERSION: ${LATEST_PARTNER_ANDROID_APP_VERSION:-}
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
       ORDER_SAVED_CO2_KG: ${ORDER_SAVED_CO2_KG:-0}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
@@ -52,6 +57,13 @@ services:
       IPAY_CASHIER_ID: ${IPAY_CASHIER_ID:-}
       IPAY_WEBHOOK_SECRET: ${IPAY_WEBHOOK_SECRET:-}
       IPAY_API_URL: ${IPAY_API_URL:-https://api.ipayment.kz/int/v1}
+      # iiko phase 1: owner-only menu preview; empty connections keep it disabled.
+      IIKO_APP_ID: ${IIKO_APP_ID:-}
+      IIKO_CLIENT_SECRET: ${IIKO_CLIENT_SECRET:-}
+      IIKO_CONNECTIONS_JSON: ${IIKO_CONNECTIONS_JSON:-}
+      POSTER_CONNECTIONS_JSON: ${POSTER_CONNECTIONS_JSON:-}
+      RKEEPER_CONNECTIONS_JSON: ${RKEEPER_CONNECTIONS_JSON:-}
+      SIGEX_ENABLED: ${SIGEX_ENABLED:-true}
       # Сверка оплат с заказами Магазина на Kaspi.kz (не эквайринг):
       # оплаченный там заказ закрывает наш платёж без кнопки в админке.
       KASPI_SHOP_ENABLED: ${KASPI_SHOP_ENABLED:-false}
@@ -86,6 +98,8 @@ services:
       # админ-панели на сервере просто нет, и это нормальное
       # состояние до её настройки.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_MFA_EMAIL: ${ADMIN_MFA_EMAIL:-}
+      SECURITY_AUDIT_DIR: /data/audit
       ADMIN_PATH: ${ADMIN_PATH:-}
       CORS_HOSTS: ${CORS_HOSTS:-https://sarqytapp.com}
       # Ключ сервисного аккаунта Firebase для пушей о новых боксах.
@@ -97,9 +111,15 @@ services:
       JAVA_OPTS: "-Xmx1024m -XX:MaxMetaspaceSize=256m"
     volumes:
       - ./deploy/secrets/firebase-adminsdk.json:/run/secrets/firebase-adminsdk.json:ro
+      - sarqyt-audit:/data/audit
     mem_limit: 1600m
 
   web:
     ports: !override
       - "127.0.0.1:8081:80"
+    volumes:
+      - ./webApp/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     mem_limit: 128m
+
+volumes:
+  sarqyt-audit:

@@ -39,7 +39,19 @@ fun LoginScreen(store: PartnerStore, onJoin: () -> Unit) {
 
     Div({ classes(PSS.loginWrap) }) {
         Div({ classes(PSS.card) }) {
-            if (byCode) CodeLogin(store) { byCode = false } else EmailLogin(store) { byCode = true }
+            if (store.hasSavedSession) {
+                H2({ classes(PSS.cardTitle) }) { Text(t("Вход в кабинет", "Кабинетке кіру", "Sign in to your dashboard")) }
+                if (store.loading) P { Text(t("Восстанавливаем вход…", "Сеанс қалпына келтірілуде…", "Restoring your session…")) }
+                else {
+                    store.loginError?.let { Div({ classes(PSS.alert) }) { Text(it) } }
+                    Button({ classes(PSS.btn, PSS.btnPrimary); onClick { store.refresh() } }) {
+                        Text(t("Повторить", "Қайталау", "Retry"))
+                    }
+                    Button({ classes(PSS.btn); onClick { store.logout() } }) {
+                        Text(t("Войти в другой аккаунт", "Басқа аккаунтқа кіру", "Use another account"))
+                    }
+                }
+            } else if (byCode) CodeLogin(store) { byCode = false } else EmailLogin(store) { byCode = true }
         }
 
         P({ classes(PSS.legal); style { property("margin-top", "22px") } }) {
@@ -61,7 +73,7 @@ private fun EmailLogin(store: PartnerStore, onCodeLogin: () -> Unit) {
 
     // Обратный отсчёт до повторной отправки: сервер всё равно не даст
     // запросить чаще раза в минуту, и лучше показать это заранее.
-    LaunchedEffect(store.codeSentTo) {
+    LaunchedEffect(store.codeSentTo, store.codeRequestVersion) {
         if (store.codeSentTo == null) return@LaunchedEffect
         seconds = 60
         while (seconds > 0) {
@@ -80,9 +92,9 @@ private fun EmailLogin(store: PartnerStore, onCodeLogin: () -> Unit) {
         Text(
             if (sent) {
                 t(
-                    "Отправили шесть цифр на ${store.codeSentTo.orEmpty()}. Нет письма — проверьте «Спам».",
-                    "${store.codeSentTo.orEmpty()} мекенжайына алты сан жібердік. Хат жоқ болса — «Спам» бумасын тексеріңіз.",
-                    "We sent six digits to ${store.codeSentTo.orEmpty()}. No email? Check your spam folder.",
+                    "Если ${store.codeSentTo.orEmpty()} привязана к включённому заведению, письмо с кодом будет отправлено. Нет письма — проверьте «Спам», адрес и статус заведения у менеджера.",
+                    "Егер ${store.codeSentTo.orEmpty()} белсенді мекемеге тіркелсе, код хатпен жіберіледі. Хат жоқ болса, «Спамды», мекенжайды және мекеме мәртебесін менеджермен тексеріңіз.",
+                    "If ${store.codeSentTo.orEmpty()} is linked to an enabled venue, a code will be emailed. If it does not arrive, check spam and confirm the address and venue status with your manager.",
                 )
             } else {
                 t(
@@ -194,6 +206,6 @@ private fun CodeLogin(store: PartnerStore, onSms: () -> Unit) {
     }
 
     Div({ classes(PSS.resend) }) {
-        Span({ classes(PSS.textLink); onClick { onSms() } }) { Text(t("Войти по SMS", "SMS арқылы кіру", "Sign in by SMS")) }
+        Span({ classes(PSS.textLink); onClick { onSms() } }) { Text(t("Войти по почте", "Пошта арқылы кіру", "Sign in by email")) }
     }
 }

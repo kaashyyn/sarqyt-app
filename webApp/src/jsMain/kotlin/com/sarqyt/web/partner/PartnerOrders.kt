@@ -90,6 +90,14 @@ fun PayoutsScreen(store: PartnerStore) {
             )
         }
 
+        store.payoutsError?.let { message ->
+            PartnerLoadError(message, store.loading) { store.refresh() }
+            return@Section
+        }
+        if (summary == null) {
+            P({ classes(PS.sub) }) { Text(t("Загружаем выплаты…", "Төлемдер жүктелуде…", "Loading payouts…")) }
+            return@Section
+        }
         // Без реквизитов перевод сделать некуда, а сумма при этом растёт:
         // на экране выплат это выглядит как «деньги есть, но не приходят».
         // Пусть причина стоит рядом с суммой, а не находится случайно.

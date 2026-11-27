@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.sarqyt.data.rememberFormDraft
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,7 +107,8 @@ fun AuthScreen(
     val inputBg = if (isDark) DarkBackground else SlateBackground
     val circleBg = if (isDark) DarkSurfaceAlt else SlateBackground
 
-    var email by remember { mutableStateOf("") }
+    val formDraft = rememberFormDraft("auth.email")
+    var email by formDraft.string("email")
     var code by remember { mutableStateOf("") }
 
     // Адрес считаем годным по той же грубой проверке, что и сервер:

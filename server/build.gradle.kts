@@ -20,6 +20,12 @@ dependencies {
     implementation(platform(libs.netty.bom))
     implementation(platform(libs.jackson.bom))
 
+    constraints {
+        implementation("com.google.guava:guava:33.8.0-jre") {
+            because("Fix CVE-2026-102554 and CVE-2026-118042 in the transitive jwks-rsa dependency")
+        }
+    }
+
     // Модели и контракт API — те же классы, что у клиентов.
     implementation(project(":core"))
 
@@ -62,4 +68,16 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// Образец договора присоединения для сайта: блоки текста из ContractDocument
+// в JSON, из которого tools/generate_legal_package.py собирает .docx.
+tasks.register<JavaExec>("exportContractSample") {
+    group = "documentation"
+    description = "Выгрузить текст договора присоединения для образца .docx"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.sarqyt.server.tools.ContractSampleExportKt")
+    val out = providers.gradleProperty("out").orElse(layout.buildDirectory.file("contract-sample.json").map { it.asFile.path })
+    val date = providers.gradleProperty("date").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(out.get(), date.get()) })
 }

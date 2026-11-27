@@ -67,13 +67,6 @@ fun MapScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        NearbyCounter(
-            count = available.size,
-            surface = surface,
-            onSurface = onSurface,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
-        )
-
         if (available.isEmpty()) {
             EmptyHint(
                 surface = surface,
@@ -81,12 +74,26 @@ fun MapScreen(
                 muted = muted,
                 modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp)
             )
-        } else {
+        }
+
+        // Счётчик — внизу, а не сверху: наверху он попадал под островок
+        // и статус-бар. Над лентой заведений, если она есть.
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            NearbyCounter(
+                count = available.size,
+                surface = surface,
+                onSurface = onSurface,
+            )
+            if (available.isNotEmpty()) {
             // Лента внизу: по ней видно все заведения сразу, а не только
             // то, в чью метку удалось попасть пальцем.
             LazyRow(
                 state = railState,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp),
+                modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -101,6 +108,7 @@ fun MapScreen(
                         onOpen = { onListingClick(listing) }
                     )
                 }
+            }
             }
         }
     }

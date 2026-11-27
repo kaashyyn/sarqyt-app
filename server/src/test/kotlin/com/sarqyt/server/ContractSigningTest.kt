@@ -15,6 +15,14 @@ import com.sarqyt.server.service.MgovDocument
 import com.sarqyt.server.service.MgovFile
 import com.sarqyt.server.service.MgovFileWrapper
 import com.sarqyt.server.service.MgovSignPayload
+import com.sarqyt.server.service.SigexClient
+import com.sarqyt.server.service.SigexUnavailable
+import kotlinx.serialization.json.*
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -133,11 +141,12 @@ class ContractSigningTest {
     fun tearDown() = transaction { SchemaUtils.drop(*ALL_TABLES) }
 
     /** Сервис с нашим выдуманным НУЦ в доверенных: цепочка обязана сходиться. */
-    private fun service(anchors: Set<X509Certificate> = setOf(root)) = ContractService(
+    private fun service(anchors: Set<X509Certificate> = setOf(root), sigex: SigexClient? = null) = ContractService(
         config = config,
         documents = ContractDocument(),
         verifier = CmsVerifier(anchors),
         email = null,
+        sigex = sigex,
     )
 
     @Test
@@ -297,6 +306,29 @@ class ContractSigningTest {
     }
 
     @Test
+    fun `неподписанный договор старой редакции пересобирается, подписанный остаётся`() {
+        val contracts = service()
+        val old = assertNotNull(contracts.ensure(shopId))
+        transaction {
+            Contracts.update({ Contracts.number eq old.number }) { it[templateVersion] = "2000-01-01" }
+        }
+
+        val fresh = assertNotNull(contracts.ensure(shopId))
+        assertTrue(fresh.number != old.number, "старый текст партнёру на подпись больше не уходит")
+        assertEquals(com.sarqyt.server.service.CONTRACT_TEMPLATE_VERSION, fresh.templateVersion)
+
+        val (_, pdf) = contracts.document(shopId)
+        contracts.sign(shopId, cms(pdf), ip = "203.0.113.7")
+        transaction {
+            Contracts.update({ Contracts.number eq fresh.number }) { it[templateVersion] = "2000-01-01" }
+        }
+
+        val kept = assertNotNull(contracts.ensure(shopId))
+        assertEquals(fresh.number, kept.number, "подписанный договор в силе, пока не подписан новый")
+        assertEquals(ContractStatus.SIGNED, kept.status)
+    }
+
+    @Test
     fun `без реквизитов договора нет`() {
         transaction {
             Merchants.update({ Merchants.id eq shopId }) {
@@ -436,6 +468,362 @@ class ContractSigningTest {
             ),
         ),
     )
+
+    @Test
+    fun `local verification accepts NCALayer PEM and stores the original CMS bytes`() {
+        val contracts = service()
+        contracts.ensure(shopId)
+        val pdf = contracts.document(shopId).second
+        val original = cms(pdf)
+        val pem = "-----BEGIN CMS-----\r\n${original.chunked(64).joinToString("\r\n")}\r\n-----END CMS-----"
+        val signed = contracts.sign(shopId, pem, "203.0.113.8")
+        assertEquals(ContractStatus.SIGNED, signed.status)
+        assertTrue(contracts.signature(shopId).second.contentEquals(Base64.getDecoder().decode(original)))
+    }
+
+    @Test
+    fun `SIGEX receives normalized base64 for a real PEM CMS signature`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val pdf = contracts.document(shopId).second
+                val original = cms(pdf)
+                val pem = "-----BEGIN PKCS7-----\n${original.chunked(64).joinToString("\n")}\n-----END PKCS7-----"
+                assertEquals(ContractStatus.SIGNED, contracts.sign(shopId, pem, "").status)
+                assertEquals(original, fixture.verifiedCms)
+            }
+        }
+    }
+
+    @Test
+    fun `PEM encoding does not bypass document or signer checks`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                fun pem(value: String) = "-----BEGIN CMS-----\n${value.chunked(64).joinToString("\n")}\n-----END CMS-----"
+                assertEquals(400, assertFailsWith<ApiException> { contracts.sign(shopId, pem(cms("wrong document".toByteArray())), "") }.status)
+                assertTrue(fixture.requests.isEmpty())
+                transaction { Merchants.update({ Merchants.id eq shopId }) { it[payoutBin] = "999999999999" } }
+                assertEquals(400, assertFailsWith<ApiException> { contracts.sign(shopId, pem(cms(contracts.document(shopId).second)), "") }.status)
+                assertEquals(ContractStatus.PREPARED, contracts.contract(shopId)?.status)
+            }
+        }
+    }
+
+    @Test
+    fun `SIGEX проверяет подпись без локального провайдера и сохраняет комплект`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val pdf = contracts.document(shopId).second
+                val signed = contracts.sign(shopId, cms(pdf), "203.0.113.8")
+                assertEquals(ContractStatus.SIGNED, signed.status)
+                assertTrue(signed.chainVerified)
+                assertEquals(partnerBin, signed.signerId)
+                assertTrue(signed.sigexDocumentUrl.contains(fixture.documentId))
+                val row = transaction { Contracts.selectAll().where { Contracts.merchantId eq shopId }.first() }
+                assertEquals(fixture.documentId, row[Contracts.sigexDocumentId])
+                assertEquals(1, row[Contracts.sigexSignId])
+                assertTrue(row[Contracts.sigexEvidence].contains("verification"))
+                assertTrue((org.bouncycastle.cms.CMSSignedData(contracts.signature(shopId).second)
+                    .signedContent.content as ByteArray).contentEquals(pdf))
+                assertEquals(listOf("POST /api", "POST /api/testDocument/data"), fixture.requests.toList())
+            }
+        }
+    }
+
+    @Test
+    fun `SIGEX не закрывает договор при чужом БИН или подмене файла`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val pdf = contracts.document(shopId).second
+                transaction { Merchants.update({ Merchants.id eq shopId }) { it[payoutBin] = "999999999999" } }
+                assertEquals(400, assertFailsWith<ApiException> { contracts.sign(shopId, cms(pdf), "") }.status)
+                val calls = fixture.requests.size
+                assertEquals(400, assertFailsWith<ApiException> { contracts.sign(shopId, cms("подмена".toByteArray()), "") }.status)
+                assertEquals(calls, fixture.requests.size, "Подменённый PDF отсекается до регистрации в SIGEX")
+                assertEquals(ContractStatus.PREPARED, contracts.contract(shopId)?.status)
+            }
+        }
+    }
+
+    @Test
+    fun `ошибка проверки SIGEX и недоступность не превращаются в подпись`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val signature = cms(contracts.document(shopId).second)
+                fixture.rejectSignature = true
+                assertEquals(400, assertFailsWith<ApiException> { contracts.sign(shopId, signature, "") }.status)
+                fixture.rejectSignature = false
+                fixture.unavailable = true
+                assertEquals(503, assertFailsWith<ApiException> { contracts.sign(shopId, signature, "") }.status)
+                assertEquals(ContractStatus.PREPARED, contracts.contract(shopId)?.status)
+            }
+        }
+    }
+
+    @Test
+    fun `мобильное подписание проходит через SIGEX и выдаёт QR и обе ссылки`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                fixture.signature = cms(contracts.document(shopId).second)
+                val started = contracts.startMobileSign(shopId)
+                assertTrue(started.qrPngBase64.isNotBlank())
+                assertEquals("", started.qrSvg)
+                assertEquals("https://egov.kz/mobile", started.deeplink)
+                assertEquals("https://egov.kz/business", started.businessDeeplink)
+                assertEquals(404, assertFailsWith<ApiException> { contracts.mobileSignStatus("merchant-2", started.token) }.status)
+                val result = awaitSigex(contracts, started.token)
+                assertEquals(MobileSignStatus.SIGNED, result.status, result.error)
+                assertEquals(partnerBin, result.contract?.signerId)
+                assertEquals(ContractStatus.SIGNED, contracts.contract(shopId)?.status)
+            }
+        }
+    }
+
+    @Test
+    fun `отмена eGov через SIGEX оставляет договор неподписанным`() {
+        SigexFixture().use { fixture ->
+            fixture.canceled = true
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val started = contracts.startMobileSign(shopId)
+                val result = awaitSigex(contracts, started.token)
+                assertEquals(MobileSignStatus.REJECTED, result.status)
+                assertTrue(result.error.contains("отменено"), result.error)
+                assertEquals(ContractStatus.PREPARED, contracts.contract(shopId)?.status)
+                assertTrue(fixture.requests.none { it == "POST /api" })
+            }
+        }
+    }
+
+    @Test
+    fun `после перезапуска SIGEX процедура продолжается по сохранённым адресам`() {
+        SigexFixture().use { fixture ->
+            val first = service(emptySet(), fixture.client)
+            first.ensure(shopId)
+            fixture.signature = cms(first.document(shopId).second)
+            // A stopped worker cannot exchange data; polling on a new instance resumes it.
+            first.close()
+            val started = first.startMobileSign(shopId)
+            service(emptySet(), fixture.client).use { second ->
+                val result = awaitSigex(second, started.token)
+                assertEquals(MobileSignStatus.SIGNED, result.status, result.error)
+            }
+        }
+    }
+
+    @Test
+    fun `SIGEX не разрешает отправить договор на посторонний адрес`() {
+        SigexFixture().use { fixture ->
+            fixture.foreignDataUrl = true
+            assertFailsWith<SigexUnavailable> { fixture.client.start("Тест", "https://sarqytapp.com/partner") }
+            assertEquals(listOf("POST /api/egovQr"), fixture.requests.toList())
+        }
+    }
+
+    @Test
+    fun `SIGEX errors identify the failed stage and leave the contract unsigned`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val signature = cms(contracts.document(shopId).second)
+                val stages = mapOf("/api" to "зарегистрировать подпись",
+                    "/api/testDocument/data" to "связать подпись с договором")
+                for ((path, description) in stages) {
+                    fixture.errorAt = path
+                    fixture.errorMessage = "Authentication required"
+                    val error = assertFailsWith<ApiException> { contracts.sign(shopId, signature, "127.0.0.1") }
+                    assertEquals(400, error.status)
+                    assertTrue(description in error.message, error.message)
+                    assertTrue("требуется аутентификация" in error.message, error.message)
+                    assertTrue("sigex-" in error.message)
+                    assertEquals("POST $path", fixture.requests.last(), "Stop at the failed operation")
+                    val row = transaction { Contracts.selectAll().where { Contracts.merchantId eq shopId }.first() }
+                    assertEquals(ContractStatus.PREPARED, row[Contracts.status])
+                    assertNull(row[Contracts.signature])
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `private registration verifies the signature without protected registry calls`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val signature = cms(contracts.document(shopId).second)
+                assertEquals(ContractStatus.SIGNED, contracts.sign(shopId, signature, "").status)
+                assertEquals(listOf("POST /api", "POST /api/testDocument/data"), fixture.requests.toList())
+                assertTrue(contracts.signature(shopId).second.contentEquals(Base64.getDecoder().decode(signature)))
+            }
+        }
+    }
+
+    @Test
+    fun `provider digest mismatch and invalid cryptographic signature cannot sign a contract`() {
+        SigexFixture().use { fixture ->
+            service(emptySet(), fixture.client).use { contracts ->
+                contracts.ensure(shopId)
+                val pdf = contracts.document(shopId).second
+                // Correct CMS structure and matching PDF, but signed with a key
+                // unrelated to the embedded certificate: registration must fail.
+                assertEquals(400, assertFailsWith<ApiException> {
+                    contracts.sign(shopId, cms(pdf, key = keys().private), "")
+                }.status)
+                assertEquals(listOf("POST /api"), fixture.requests.toList())
+                fixture.wrongDigest = true
+                assertEquals(400, assertFailsWith<ApiException> { contracts.sign(shopId, cms(pdf), "") }.status)
+                fixture.wrongDigest = false
+                fixture.omitDigest = true
+                assertEquals(503, assertFailsWith<ApiException> { contracts.sign(shopId, cms(pdf), "") }.status)
+                assertEquals(ContractStatus.PREPARED, contracts.contract(shopId)?.status)
+            }
+        }
+    }
+
+    @Test
+    fun `unknown SIGEX error data and secret URLs do not enter response or logs`() {
+        val logger = org.slf4j.LoggerFactory.getLogger(SigexClient::class.java) as ch.qos.logback.classic.Logger
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>()
+        appender.start()
+        logger.addAppender(appender)
+        try {
+            SigexFixture().use { fixture ->
+                fixture.errorAt = "/api"
+                fixture.errorMessage = "private-cms-contents https://sigex.kz/api/qr/secret-token\nforged log line"
+                fixture.errorRequestId = "private-request-id"
+                val error = assertFailsWith<com.sarqyt.server.security.SignatureRejected> {
+                    fixture.client.verify(cms("document".toByteArray()), "document".toByteArray(), "test.pdf")
+                }
+                assertTrue("неизвестную ошибку" in error.message.orEmpty())
+                val logs = appender.list.joinToString { it.formattedMessage }
+                for (secret in listOf("private-cms", "secret-token", "forged log", "private-request-id")) {
+                    assertTrue(secret !in error.message.orEmpty())
+                    assertTrue(secret !in logs)
+                }
+                assertTrue("operation=REGISTER" in logs)
+                assertTrue("reason=unknown:" in logs)
+            }
+        } finally { logger.detachAppender(appender); appender.stop() }
+    }
+
+    private fun awaitSigex(contracts: ContractService, token: String): com.sarqyt.api.MobileSignStatusResponse {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        while (true) {
+            val result = contracts.mobileSignStatus(shopId, token)
+            if (result.status != MobileSignStatus.WAITING) return result
+            assertTrue(System.nanoTime() < deadline, "SIGEX signing did not finish")
+            Thread.sleep(30)
+        }
+    }
+
+    /** HTTP fixture: exercises the actual client, JSON, binary uploads and concurrent QR calls. */
+    private inner class SigexFixture : AutoCloseable {
+        val documentId = "testDocument"
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        @Volatile var signature = ""
+        @Volatile var rejectSignature = false
+        @Volatile var unavailable = false
+        @Volatile var canceled = false
+        var errorAt = ""
+        var errorMessage = ""
+        var errorRequestId = "1570108542768139099"
+        var wrongDigest = false
+        var omitDigest = false
+        var foreignDataUrl = false
+        var verifiedCms = ""
+            private set
+        private val dataSent = CountDownLatch(1)
+        private val executor = Executors.newCachedThreadPool()
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        private val baseUrl = "http://127.0.0.1:${server.address.port}"
+        val client = SigexClient(baseUrl)
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        init {
+            server.executor = executor
+            server.createContext("/") { exchange ->
+                val path = exchange.requestURI.path
+                requests.add("${exchange.requestMethod} $path")
+                try {
+                    val body = exchange.requestBody.readBytes()
+                    if (unavailable) {
+                        exchange.sendResponseHeaders(503, -1)
+                    } else {
+                        val result = if (path == errorAt) buildJsonObject {
+                            put("message", errorMessage); put("requestID", errorRequestId)
+                        } else when (path) {
+                            "/api/egovQr" -> buildJsonObject {
+                                put("expireAt", Instant.now().plusSeconds(60).toEpochMilli())
+                                put("qrCode", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwioAAAAASUVORK5CYII=")
+                                put("eGovMobileLaunchLink", "https://egov.kz/mobile")
+                                put("eGovBusinessLaunchLink", "https://egov.kz/business")
+                                put("dataURL", if (foreignDataUrl) "https://attacker.example/steal" else "$baseUrl/api/qr/data")
+                                put("signURL", "$baseUrl/api/qr/sign")
+                            }
+                            "/api/qr/data" -> {
+                                val payload = json.decodeFromString<MgovSignPayload>(body.decodeToString())
+                                assertEquals("CMS_WITH_DATA", payload.signMethod)
+                                assertEquals(1, payload.documentsToSign.single().id)
+                                dataSent.countDown()
+                                buildJsonObject { put("signURL", "$baseUrl/api/qr/sign") }
+                            }
+                            "/api/qr/sign" -> {
+                                assertTrue(dataSent.await(3, TimeUnit.SECONDS))
+                                if (canceled) buildJsonObject { put("status", "CANCELED") }
+                                else json.encodeToJsonElement(MgovSignPayload.serializer(), MgovSignPayload(documentsToSign = listOf(
+                                    MgovDocument(nameRu = "Договор", nameKz = "Шарт", nameEn = "Contract",
+                                        document = MgovFileWrapper(MgovFile(data = signature)))
+                                ))).jsonObject
+                            }
+                            "/api" -> {
+                                val request = json.parseToJsonElement(body.decodeToString()).jsonObject
+                                assertEquals(true, request["settings"]?.jsonObject?.get("private")?.jsonPrimitive?.boolean)
+                                assertEquals(true, request["settings"]?.jsonObject?.get("strictSignersRequirements")?.jsonPrimitive?.boolean)
+                                assertEquals("nca", request["settings"]?.jsonObject?.get("signersRequirements")?.jsonArray?.single()?.jsonObject?.get("ca")?.jsonPrimitive?.content)
+                                if (rejectSignature) buildJsonObject { put("message", "Certificate is revoked"); put("requestID", 1) }
+                                else {
+                                    verifiedCms = request["signature"]!!.jsonPrimitive.content
+                                    val embedded = org.bouncycastle.cms.CMSSignedData(Base64.getDecoder().decode(verifiedCms)).signedContent.content as ByteArray
+                                    if (runCatching { CmsVerifier(setOf(root)).verify(verifiedCms, embedded) }.isFailure) {
+                                        buildJsonObject { put("message", "Invalid signature"); put("requestID", 2) }
+                                    } else buildJsonObject { put("documentId", documentId); put("signId", 1) }
+                                }
+                            }
+                            "/api/testDocument/data" -> {
+                                CmsVerifier(setOf(root)).verify(verifiedCms, body)
+                                buildJsonObject {
+                                    put("documentId", documentId)
+                                    put("signedDataSize", body.size)
+                                    if (!omitDigest) putJsonObject("digests") {
+                                        put("2.16.840.1.101.3.4.2.1", Base64.getEncoder().encodeToString(
+                                            java.security.MessageDigest.getInstance("SHA-256").digest(if (wrongDigest) byteArrayOf(0) else body)))
+                                    }
+                                }
+                            }
+                            "/api/testDocument/verify", "/api/testDocument/buildEzSigner" -> {
+                                buildJsonObject { put("message", "Authentication required"); put("requestID", 3) }
+                            }
+                            else -> error("Unexpected request $path (private document metadata must not be fetched)")
+                        }
+                        val bytes = result.toString().toByteArray()
+                        exchange.responseHeaders.add("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, bytes.size.toLong())
+                        exchange.responseBody.write(bytes)
+                    }
+                } catch (e: Throwable) {
+                    exchange.sendResponseHeaders(500, -1)
+                } finally { exchange.close() }
+            }
+            server.start()
+        }
+
+        override fun close() { server.stop(0); executor.shutdownNow() }
+    }
 
     // ── Вспомогательное: свой удостоверяющий центр ───────────
 

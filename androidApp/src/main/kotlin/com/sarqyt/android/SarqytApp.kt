@@ -10,6 +10,7 @@ class SarqytApp : Application() {
         // Общий код обращается к файлам и Intent'ам через Context — отдаём его
         // до того, как ViewModel полезет в хранилище.
         initSarqytPlatform(this)
+        com.sarqyt.push.initFirebasePush(this)
         AppConfig.apiBaseUrl = BuildConfig.API_BASE_URL
         AppConfig.kaspiPayUrl = BuildConfig.KASPI_PAY_URL
         AppConfig.appVersion = BuildConfig.VERSION_NAME

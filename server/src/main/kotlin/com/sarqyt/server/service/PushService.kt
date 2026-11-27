@@ -56,7 +56,8 @@ fun interface PushSender {
  * Рассылка о новых боксах.
  *
  * Кому: вошедшим пользователям из города заведения, у которых есть
- * push-токен. Ограничения держат уведомления полезными, а не шумом:
+ * push-токен и которые сами включили «Новые боксы» ([Users.marketingPushAt]):
+ * это реклама, и без предварительного согласия её слать нельзя. Ограничения держат уведомления полезными, а не шумом:
  * тихие часы, не больше [DAILY_LIMIT] в день и одно заведение не чаще
  * раза в [MERCHANT_COOLDOWN].
  *
@@ -98,7 +99,7 @@ class PushService(
                         city = it[Merchants.city],
                         title = if (it[Listings.kind] == ListingKind.ITEM) it[Listings.title] else "",
                         pickupFrom = it[Listings.pickupFrom],
-                        available = it[Listings.active] && it[Listings.bagsLeft] > 0,
+                        available = it[Listings.active] && it[Listings.bagsLeft] > 0 && it[Listings.pickupTo].isAfter(now),
                     )
                 }
                 .firstOrNull()
@@ -107,7 +108,7 @@ class PushService(
 
         val recipients: Map<String, List<String>> = transaction {
             PushTokens.join(Users, JoinType.INNER, PushTokens.userId, Users.id)
-                .selectAll().where { (Users.city eq box.city) and Users.deletedAt.isNull() }
+                .selectAll().where { (Users.city eq box.city) and Users.deletedAt.isNull() and Users.marketingPushAt.isNotNull() }
                 .map { it[PushTokens.userId] to it[PushTokens.token] }
                 .groupBy({ it.first }, { it.second })
         }
@@ -143,7 +144,7 @@ class PushService(
 
             var reached = false
             for (token in tokens) {
-                when (push.send(token, title, body, data)) {
+                when (runCatching { push.send(token, title, body, data) }.getOrDefault(SendResult.FAILED)) {
                     SendResult.OK -> reached = true
                     SendResult.INVALID_TOKEN -> transaction {
                         // Приложение удалили или токен сменился: слать туда больше нечего.
@@ -164,7 +165,7 @@ class PushService(
                 delivered++
             }
         }
-        log.info("Бокс {}: пуш получили {} из {}", listingId, delivered, recipients.size)
+        log.info("Бокс {}: Firebase принял пуши для {} из {}", listingId, delivered, recipients.size)
         return delivered
     }
 
@@ -215,6 +216,9 @@ class FcmSender(
                     put("body", body)
                 }
                 putJsonObject("data") { data.forEach { (k, v) -> put(k, v) } }
+                putJsonObject("android") {
+                    putJsonObject("notification") { put("channel_id", "sarqyt_messages"); put("sound", "default") }
+                }
                 putJsonObject("apns") {
                     putJsonObject("payload") {
                         putJsonObject("aps") { put("sound", "default") }
@@ -226,7 +230,7 @@ class FcmSender(
         repeat(2) { attempt ->
             val request = HttpRequest.newBuilder(URI("https://fcm.googleapis.com/v1/projects/$projectId/messages:send"))
                 .timeout(Duration.ofSeconds(15))
-                .header("Authorization", "Bearer ${bearer(forceRefresh = attempt > 0)}")
+                .header("Authorization", "Bearer ${runCatching { bearer(forceRefresh = attempt > 0) }.getOrElse { return SendResult.FAILED }}")
                 .header("Content-Type", "application/json; charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString(message))
                 .build()
@@ -238,7 +242,7 @@ class FcmSender(
             when {
                 response.statusCode() in 200..299 -> return SendResult.OK
                 response.statusCode() == 401 && attempt == 0 -> Unit // токен доступа протух — берём новый
-                response.statusCode() == 404 || "UNREGISTERED" in response.body() ||
+                "UNREGISTERED" in response.body() ||
                     (response.statusCode() == 400 && "registration token" in response.body()) -> return SendResult.INVALID_TOKEN
                 else -> {
                     log.warn("FCM ответил {}: {}", response.statusCode(), response.body().take(300))

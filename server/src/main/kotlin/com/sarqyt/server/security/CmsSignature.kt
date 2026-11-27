@@ -97,8 +97,7 @@ class CmsVerifier(private val anchors: Set<X509Certificate>) {
      * @param expectedContent те самые байты PDF, что лежат у нас в базе.
      */
     fun verify(cmsBase64: String, expectedContent: ByteArray, now: Instant = Instant.now()): SignerIdentity {
-        val raw = runCatching { Base64.getDecoder().decode(cmsBase64.trim()) }
-            .getOrElse { throw SignatureRejected("Подпись пришла в непонятном виде") }
+        val raw = decodeCmsSignature(cmsBase64)
 
         val signed = runCatching { CMSSignedData(raw) }
             .getOrElse { throw SignatureRejected("Это не подпись формата CMS") }

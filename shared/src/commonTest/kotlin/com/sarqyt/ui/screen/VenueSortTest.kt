@@ -27,7 +27,7 @@ class VenueSortTest {
     private fun ids(sort: VenueSort, favourites: Set<String> = emptySet()) =
         VenueCard.arrange(listOf(far, near, mid), sort, origin, favourites).map { it.venue.merchantId }
 
-    @Test fun nearbyOrdersByDistance() = assertEquals(listOf("near", "mid", "far"), ids(VenueSort.NEARBY))
+    @Test fun nearbyPutsAvailableFirstThenOrdersEachGroupByDistance() = assertEquals(listOf("mid", "far", "near"), ids(VenueSort.NEARBY))
 
     @Test fun withBoxesHidesSoldOutVenues() = assertEquals(listOf("mid", "far"), ids(VenueSort.WITH_BOXES))
 
@@ -36,4 +36,32 @@ class VenueSortTest {
 
     @Test fun favouritesShowOnlyFavourites() =
         assertEquals(listOf("far"), ids(VenueSort.FAVOURITES, favourites = setOf("far")))
+
+    @Test fun venueWithoutBoxesStaysBelowAvailableVenuesEvenWithBetterRating() {
+        val soldOut = card("sold-out", 43.2501, reviews = 100, rating = 5f)
+        val ordered = VenueCard.arrange(listOf(soldOut, mid), VenueSort.RATING, origin, emptySet())
+        assertEquals(listOf("mid", "sold-out"), ordered.map { it.venue.merchantId })
+    }
+
+    @Test fun distanceIsRecalculatedWhenUserMoves() {
+        val first = card("first", 43.251, boxes = 1)
+        val second = card("second", 43.30, boxes = 1)
+        val cards = listOf(first, second)
+        assertEquals("first", VenueCard.arrange(cards, VenueSort.NEARBY, origin, emptySet()).first().venue.merchantId)
+        assertEquals("second", VenueCard.arrange(cards, VenueSort.NEARBY, GeoPoint(43.301, 76.95), emptySet()).first().venue.merchantId)
+    }
+
+    @Test fun soldOutVenuesAreStillOrderedByDistanceAtBottom() {
+        val secondEmpty = card("second-empty", 43.45)
+        val ordered = VenueCard.arrange(listOf(secondEmpty, near, mid, far), VenueSort.NEARBY, origin, emptySet())
+        assertEquals(listOf("mid", "far", "near", "second-empty"), ordered.map { it.venue.merchantId })
+    }
+
+    @Test fun nearestAvailableVenueIsSelectedBeforeCarouselLimit() {
+        val empty = (1..12).map { card("empty-$it", 43.25 + it / 10000.0) }
+        var profileReads = 0
+        val shown = nearbyAvailableFirst(empty + far + mid, origin, { profileReads++; it.venue }, { it.boxCount > 0 }).take(10)
+        assertEquals(listOf("mid", "far"), shown.take(2).map { it.venue.merchantId })
+        assertEquals(14, profileReads)
+    }
 }

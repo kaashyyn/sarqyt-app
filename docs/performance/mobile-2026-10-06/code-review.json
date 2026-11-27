@@ -1,0 +1,40 @@
+{
+  "date": "2026-10-06",
+  "implemented": {
+    "startup": [
+      "Splash minimum 1600 to 250 ms; fade-out 450 to 150 ms",
+      "Session and avatar disk reads on Dispatchers.Default",
+      "Listings and venues load concurrently; listings displayed without waiting for venue profiles",
+      "Catalogue parsing off UI thread"
+    ],
+    "scrolling_and_photos": [
+      "Lazy list content types added",
+      "Grid rows cached per data and column count",
+      "Venue distance computed once per item for default ranking",
+      "Existing constrained AsyncImage and shared Coil loader retained"
+    ],
+    "network_and_storage": [
+      "In-flight order refreshes coalesced",
+      "Reviews cooldown 60 seconds; support unread cooldown 30 seconds",
+      "Separate support unread request skipped while chat polls",
+      "Unchanged orders do not cause persistence",
+      "Only changed JSON fields serialized",
+      "Terminal-order reminder cancellation on initial reconciliation or changed status",
+      "Push registration and expiry loops wait for foreground"
+    ],
+    "venue_ranking": "Available boxes first, distance ascending within availability groups; same ordering before nearby top-10 limit",
+    "venue_map": "Visible localized 2GIS action under distance and address; HTTPS coordinates use longitude,latitude"
+  },
+  "verified": {
+    "unit_tests": 31,
+    "failures": 0,
+    "errors": 0,
+    "android_shared_compile": true,
+    "ios_simulator_shared_compile": true
+  },
+  "limits": [
+    "No store publication",
+    "Emulator cannot measure real battery drain or device temperature",
+    "Synthetic scrolling workload excludes network and remote photo download speed"
+  ]
+}

@@ -57,6 +57,31 @@ class AppUpdateTest {
         assertTrue(isOlderVersion("0.1", "2147483647.0"))
     }
 
+    private fun partnerRelease(version: String) = PublishedIosRelease(
+        trackId = 6808230695L, bundleId = "com.sarqytapp.partner", version = version, minimumOsVersion = "15.0",
+    )
+
+    @Test fun partnerIsForcedOnlyByItsOwnMinimum() {
+        val customerOnly = info().copy(minIosAppVersion = "9.0", minAndroidAppVersion = "9.0", minAppVersion = "9.0")
+        assertNull(resolveAppUpdate("1.1.0", "ios", customerOnly, partnerRelease("1.1.0"), app = StoreApp.PARTNER))
+        assertNull(resolveAppUpdate("1.1.0", "android", customerOnly, app = StoreApp.PARTNER))
+
+        val ios = resolveAppUpdate("1.1.0", "ios", info().copy(minPartnerIosAppVersion = "1.1.1"),
+            partnerRelease("1.1.1"), osVersion = "18.0", app = StoreApp.PARTNER)!!
+        assertTrue(ios.required)
+        assertEquals(SARQYT_PARTNER_APP_STORE_URL, ios.storeUrl)
+
+        val android = resolveAppUpdate("1.1.0", "android", info().copy(minPartnerAndroidAppVersion = "1.1.1"), app = StoreApp.PARTNER)!!
+        assertTrue(android.required)
+        assertEquals(SARQYT_PARTNER_PLAY_STORE_URL, android.storeUrl)
+    }
+
+    @Test fun partnerIgnoresCustomerReleaseAndUnpublishedMinimum() {
+        assertNull(resolveAppUpdate("1.1.0", "ios", info(), release("1.3.0"), app = StoreApp.PARTNER))
+        assertNull(resolveAppUpdate("1.1.0", "ios", info().copy(minPartnerIosAppVersion = "1.1.1"),
+            partnerRelease("1.1.0"), app = StoreApp.PARTNER))
+    }
+
     @Test fun storeLinkMustBeActionable() {
         assertNull(resolveAppUpdate("1.0", "android", info().copy(latestAppVersion = "2.0", playStoreUrl = "")))
     }

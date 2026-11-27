@@ -61,6 +61,7 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation("com.google.firebase:firebase-messaging:25.1.3")
             implementation(libs.ktor.client.android)
             implementation(libs.kotlinx.coroutines.android)
             // Карта и QR есть только здесь — на iOS их заменяют

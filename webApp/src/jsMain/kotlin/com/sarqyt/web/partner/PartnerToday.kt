@@ -107,7 +107,7 @@ private fun PickupBox(store: PartnerStore) {
     var result by remember { mutableStateOf<PartnerStore.PickupResult?>(null) }
 
     fun submit() {
-        if (code.length < 4) return
+        if (code.length != 6 || store.pickupSubmitting) return
         store.confirmPickup(code) { r ->
             result = r
             if (r is PartnerStore.PickupResult.Ok) code = ""
@@ -131,20 +131,20 @@ private fun PickupBox(store: PartnerStore) {
         Div({ classes(PS.pickupRow) }) {
             Input(InputType.Text) {
                 classes(PS.codeInput)
-                attr("placeholder", "0000")
+                attr("placeholder", "000000")
                 attr("inputmode", "numeric")
                 attr("maxlength", "6")
                 attr("aria-label", t("Код выдачи", "Беру коды", "Pickup code"))
                 value(code)
                 onInput { ev ->
-                    code = ev.value.filter { it.isDigit() }.take(4)
+                    code = ev.value.filter { it.isDigit() }.take(6)
                     result = null
                 }
                 onKeyDown { if (it.key == "Enter") submit() }
             }
             Button({
                 classes(PS.btnBig)
-                if (code.length < 4) attr("disabled", "")
+                if (code.length != 6 || store.pickupSubmitting) attr("disabled", "")
                 onClick { submit() }
             }) {
                 Icon(Ic.check(17))

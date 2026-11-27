@@ -55,7 +55,7 @@ private fun Hero() {
         Div({ classes(LS.heroText) }) {
             Div({ classes(PSS.eyebrow) }) {
                 Span({ classes(PSS.pulseDot) })
-                Text(t("Уже в App Store · Google Play — скоро", "App Store-да бар · Google Play — жақында", "Out on the App Store · Google Play soon"))
+                Text(t("App Store · Google Play", "App Store · Google Play", "App Store · Google Play"))
             }
 
             H1({ classes(PSS.heroTitle) }) {
@@ -96,10 +96,6 @@ private fun Hero() {
 
 /**
  * Значки магазинов.
- *
- * Google Play виден, но не нажимается: пустая ссылка на ещё не
- * опубликованное приложение ведёт на «не найдено» в сторе, а метка
- * «скоро» честно говорит Android-пользователю, что ждать осталось недолго.
  */
 @Composable
 fun StoreBadges() {
@@ -116,17 +112,17 @@ fun StoreBadges() {
         }
     }
 
-    Div({
-        classes(LS.badge, LS.badgeSoon)
-        attr("role", "img")
-        attr("aria-label", t("Google Play — скоро", "Google Play — жақында", "Google Play — coming soon"))
+    A(PLAY_URL, {
+        classes(LS.badge)
+        attr("target", "_blank")
+        attr("rel", "noopener noreferrer")
+        attr("aria-label", t("Скачать в Google Play", "Google Play-ден жүктеу", "Get it on Google Play"))
     }) {
         Icon(PLAY_LOGO)
         Span({ classes(LS.badgeText) }) {
-            Span({ classes(LS.badgeCaption) }) { Text(t("Скоро в", "Жақында", "Coming soon to")) }
+            Span({ classes(LS.badgeCaption) }) { Text(t("Скачать в", "Жүктеп алу", "Get it on")) }
             Text("Google Play")
         }
-        Span({ classes(LS.soonChip) }) { Text(t("скоро", "жақында", "soon")) }
     }
 }
 
@@ -449,14 +445,11 @@ private fun Questions() {
                         "No, reserving and paying work only in the Sarqyt App: that is where you see boxes nearby, " +
                             "your pickup code and a reminder about the pickup window.",
                     ),
-                t("Когда появится версия для Android?", "Android нұсқасы қашан шығады?", "When is the Android version coming?") to
+                t("Где скачать версию для Android?", "Android нұсқасын қайдан жүктеуге болады?", "Where can I download the Android version?") to
                     t(
-                        "Скоро — приложение готовится к публикации в Google Play. Как только оно выйдет, " +
-                            "кнопка на этой странице станет активной.",
-                        "Жақында — қосымша Google Play-де жариялауға дайындалып жатыр. Шыққан бойда " +
-                            "осы беттегі батырма белсенді болады.",
-                        "Soon — the app is being prepared for Google Play. As soon as it is out, " +
-                            "the button on this page will become active.",
+                        "Перейдите в Google Play по кнопке на этой странице.",
+                        "Осы беттегі батырма арқылы Google Play-ге өтіңіз.",
+                        "Open Google Play using the button on this page.",
                     ),
                 t("Что лежит в боксе?", "Бокске не салынған?", "What is in the box?") to
                     t(
@@ -500,9 +493,9 @@ private fun DownloadBand() {
                 P({ classes(PSS.sectionLead) }) {
                     Text(
                         t(
-                            "Для iPhone — уже в App Store. Версия для Android скоро появится в Google Play.",
-                            "iPhone үшін — App Store-да бар. Android нұсқасы жақында Google Play-де шығады.",
-                            "For iPhone — out now on the App Store. The Android version is coming soon to Google Play.",
+                            "Для iPhone — App Store. Для Android — Google Play.",
+                            "iPhone үшін — App Store. Android үшін — Google Play.",
+                            "For iPhone — the App Store. For Android — Google Play.",
                         ),
                     )
                 }

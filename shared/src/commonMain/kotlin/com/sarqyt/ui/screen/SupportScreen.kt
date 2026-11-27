@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.sarqyt.data.rememberFormDraft
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +55,8 @@ fun SupportScreen(
     val muted = if (isDark) DarkTextMuted else SlateTextMuted
     val subtle = if (isDark) DarkTextLight else SlateTextLight
 
-    var draft by remember { mutableStateOf("") }
+    val formDraft = rememberFormDraft("consumer.support")
+    var draft by formDraft.string("message")
     val messages = thread?.messages.orEmpty()
     val listState = rememberLazyListState()
 
@@ -132,6 +134,13 @@ fun SupportScreen(
             }
         }
 
+        if (draft.isNotBlank()) Text(
+            t("Черновик сохраняется автоматически", "Жоба автоматты түрде сақталады", "Draft is saved automatically"),
+            color = muted,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -173,7 +182,7 @@ fun SupportScreen(
                     .background(if (canSend) SarqytGreen else (if (isDark) DarkSurfaceAlt else SlateSurfaceAlt))
                     .clickable(enabled = canSend) {
                         val sentDraft = draft
-                        onSend(sentDraft) { if (draft == sentDraft) draft = "" }
+                        onSend(sentDraft) { if (draft == sentDraft) formDraft.clearIfValue("message", sentDraft) }
                     },
                 contentAlignment = Alignment.Center,
             ) {

@@ -4,6 +4,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import com.sarqyt.api.AdminPaths
 import com.sarqyt.api.isValidAdminSlug
+import com.sarqyt.server.security.Totp
 import com.sarqyt.server.service.KaspiShopClient
 import com.sarqyt.server.service.IPayClient
 
@@ -204,9 +205,8 @@ data class Config(
      */
     val mediaDir: String,
     /**
-     * Каталог с корневыми сертификатами НУЦ РК. Пустой или отсутствующий —
-     * подписи принимаются, но цепочка до корня не проверяется, и в панели
-     * это видно (см. docs/LEGAL_SIGNING.md).
+     * Корни НУЦ для локального режима SIGEX_ENABLED=false.
+     * Без корней локальное подписание недоступно.
      */
     val ncaTrustDir: String,
     /**
@@ -216,10 +216,21 @@ data class Config(
     val contractFont: String,
     /** Куда присылать второй экземпляр подписанного договора. */
     val legalEmail: String,
+    /** Use SIGEX for QR signing and certificate verification, including GOST and OCSP. */
+    val sigexEnabled: Boolean = true,
     /** Отдельный аккаунт App Review с постоянным шестизначным кодом. */
     val appReviewEmail: String = "",
     /** Секрет задаётся только в окружении прод-сервера и в App Store Connect. */
     val appReviewCode: String = "",
+    /** Separate mailbox challenge after the administrator password. */
+    val adminMfaEmail: String = "",
+    /**
+     * Секрет TOTP администратора (Base32) — код из Google Authenticator
+     * вторым фактором после пароля. Если задан, письмо с кодом больше
+     * не отправляется: приложение на телефоне не зависит ни от почты,
+     * ни от Resend.
+     */
+    val adminTotpSecret: String = "",
     /**
      * Куда `/go/<код>` отправляет Android.
      *
@@ -254,6 +265,10 @@ data class Config(
     val minIosAppVersion: String? = null,
     val latestAndroidAppVersion: String? = null,
     val minAndroidAppVersion: String? = null,
+    /** Минимумы и последняя Android-версия кабинета Sarqyt Partner. */
+    val minPartnerIosAppVersion: String? = null,
+    val minPartnerAndroidAppVersion: String? = null,
+    val latestPartnerAndroidAppVersion: String? = null,
     /**
      * Версия, ниже которой клиента не пускают дальше экрана обновления.
      *
@@ -393,8 +408,11 @@ data class Config(
                 ncaTrustDir = str("NCA_TRUST_DIR", "data/nca-roots"),
                 contractFont = str("CONTRACT_FONT", ""),
                 legalEmail = str("LEGAL_EMAIL", "info@sarqytapp.com"),
+                sigexEnabled = bool("SIGEX_ENABLED", true),
                 appReviewEmail = str("APP_REVIEW_EMAIL", "").trim().lowercase(),
                 appReviewCode = str("APP_REVIEW_CODE", "").trim(),
+                adminMfaEmail = str("ADMIN_MFA_EMAIL", "").trim().lowercase(),
+                adminTotpSecret = Totp.normalizeSecret(str("ADMIN_TOTP_SECRET", "")),
                 playStoreUrl = str("PLAY_STORE_URL", DEFAULT_PLAY_STORE_URL).trim(),
                 appStoreUrl = str("APP_STORE_URL", DEFAULT_APP_STORE_URL).trim(),
                 latestAppVersion = str("LATEST_APP_VERSION", "").trim(),
@@ -402,6 +420,9 @@ data class Config(
                 minIosAppVersion = env("MIN_IOS_APP_VERSION")?.trim(),
                 latestAndroidAppVersion = env("LATEST_ANDROID_APP_VERSION")?.trim(),
                 minAndroidAppVersion = env("MIN_ANDROID_APP_VERSION")?.trim(),
+                minPartnerIosAppVersion = env("MIN_PARTNER_IOS_APP_VERSION")?.trim(),
+                minPartnerAndroidAppVersion = env("MIN_PARTNER_ANDROID_APP_VERSION")?.trim(),
+                latestPartnerAndroidAppVersion = env("LATEST_PARTNER_ANDROID_APP_VERSION")?.trim(),
                 minAppVersion = str("MIN_APP_VERSION", "").trim(),
                 appUpdateNotesRu = parseUpdateNotes(str("APP_UPDATE_NOTES_RU", "")),
                 appUpdateNotesKz = parseUpdateNotes(str("APP_UPDATE_NOTES_KZ", "")),
@@ -485,6 +506,12 @@ data class Config(
             "kaspiEnabled=$kaspiEnabled, kaspiShopEnabled=$kaspiShopEnabled, ipayEnabled=$ipayEnabled, " +
             "adminEnabled=$adminEnabled, instances=$serverInstances, " +
             "corsHosts=$corsHosts, секреты скрыты)"
+
+    /** Второй фактор админки — код из приложения-аутентификатора. */
+    val adminTotpEnabled: Boolean get() = adminTotpSecret.isNotBlank()
+
+    /** Хоть какой-то второй фактор после пароля включён. */
+    val adminMfaEnabled: Boolean get() = adminTotpEnabled || adminMfaEmail.isNotBlank()
 
     /** Пути панели. Обращаться только когда [adminEnabled]. */
     val adminPaths: AdminPaths get() = AdminPaths(adminPath)
@@ -652,6 +679,22 @@ data class Config(
         require(!(isPublicDeployment && paymentsSimulated)) {
             "PAYMENTS_SIMULATED=true запрещён на публичном сервере: " +
                 "подключи PAYMENTS_MANUAL=true или боевой платёжный провайдер."
+        }
+
+        require(adminMfaEmail.isBlank() || (adminMfaEmail.contains('@') && adminMfaEmail.length <= 200)) {
+            "ADMIN_MFA_EMAIL должен быть адресом почты администратора."
+        }
+        // 128 бит — минимум из RFC 4226 (рекомендовано 160): короткий
+        // секрет восстанавливается по паре подсмотренных кодов.
+        require(adminTotpSecret.isBlank() || (Totp.isValidSecret(adminTotpSecret) && adminTotpSecret.length >= 26)) {
+            "ADMIN_TOTP_SECRET должен быть Base32 (A–Z, 2–7) длиной от 26 символов. " +
+                "Сгенерируй: deploy/admin-totp.sh"
+        }
+        require(!(isProduction && adminEnabled && !adminMfaEnabled)) {
+            "Для production-админки обязателен второй фактор: укажите ADMIN_TOTP_SECRET или ADMIN_MFA_EMAIL."
+        }
+        require(adminTotpEnabled || adminMfaEmail.isBlank() || emailEnabled || smsCodeInResponse) {
+            "Для ADMIN_MFA_EMAIL требуется настроенная доставка почты."
         }
 
         // Симуляция доставки кода наружу — только осознанно. Проверка идёт

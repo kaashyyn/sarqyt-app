@@ -44,6 +44,7 @@ class AdminPaths(slug: String) {
 
     val login: String = "$root/login"
     val logout: String = "$root/logout"
+    val pushes: String = "$root/pushes"
     val overview: String = "$root/overview"
     val security: String = "$root/security"
     val bans: String = "$root/security/bans"
@@ -79,6 +80,11 @@ class AdminPaths(slug: String) {
     val comingSoon: String = "$root/coming-soon"
 
     fun comingSoonItem(id: String) = "$comingSoon/$id"
+
+    /** «Новости Sarqyt»: посты ленты на главной приложения. */
+    val news: String = "$root/news"
+
+    fun newsItem(id: String) = "$news/$id"
     fun reviewVisibility(id: String) = "$reviews/$id/visibility"
     /** Заявки заведений на подключение: их рассматривает человек. */
     val applications: String = "$root/applications"
@@ -206,7 +212,7 @@ fun isValidAdminSlug(value: String): Boolean =
 // ── Вход ─────────────────────────────────────────────────────
 
 @Serializable
-data class AdminLoginRequest(val password: String)
+data class AdminLoginRequest(val password: String, val code: String = "")
 
 
 /**
@@ -249,8 +255,23 @@ data class AdminComingSoonItem(
     val liveInCatalog: Boolean = false,
 )
 
+/** Каким вторым фактором подтверждается вход в панель. */
 @Serializable
-data class AdminAuthResponse(val token: String)
+enum class AdminMfaMethod {
+    /** Код из письма на ADMIN_MFA_EMAIL. */
+    EMAIL,
+
+    /** Код из приложения-аутентификатора (Google Authenticator и т. п.). */
+    TOTP,
+}
+
+@Serializable
+data class AdminAuthResponse(
+    val token: String = "",
+    val mfaRequired: Boolean = false,
+    /** null — старый сервер без поля: значит, почта. */
+    val mfaMethod: AdminMfaMethod? = null,
+)
 
 @Serializable
 data class ReviewVisibilityRequest(val hidden: Boolean)
@@ -307,6 +328,8 @@ data class EndpointStat(
     val count: Int,
     val errors: Int,
     val avgMs: Int,
+    /** Отказы по HTTP-коду; 499 — соединение закрыто при отправке ответа. */
+    val errorStatuses: Map<Int, Int> = emptyMap(),
 )
 
 @Serializable
@@ -345,7 +368,20 @@ data class BusinessStats(
     val usersOnline: Int = 0,
     /** Платежи, зависшие в PENDING дольше получаса, — деньги в воздухе. */
     val paymentsStuck: Int,
+    /** null when served by an older backend. Excludes deleted accounts. */
+    val ageStats: AdminAgeStats? = null,
 )
+
+@Serializable
+data class AdminAgeStats(
+    val usersTotal: Int,
+    val usersWithAge: Int,
+    val averageAge: Double?,
+    val groups: List<AdminAgeGroup>,
+)
+
+@Serializable
+data class AdminAgeGroup(val minAge: Int, val maxAge: Int?, val users: Int)
 
 /**
  * Уровни: `info`, `warn`, `crit`. Сортируются по убыванию тяжести.
@@ -1094,4 +1130,25 @@ data class SocialSnapshotRequest(
     val views: Int = 0,
     val posts: Int = 0,
     val note: String = "",
+)
+
+/** Пост ленты: новый (id ещё нет в базе) или правка существующего. */
+@Serializable
+data class NewsUpsertRequest(
+    val id: String,
+    val title: String,
+    val body: String,
+    val imageUrl: String = "",
+    /** Снятая галочка прячет пост от покупателей, но не удаляет его. */
+    val published: Boolean = true,
+)
+
+/** Все посты, включая скрытые, свежие первыми. */
+@Serializable
+data class AdminNewsResponse(val items: List<AdminNewsItem> = emptyList())
+
+@Serializable
+data class AdminNewsItem(
+    val post: com.sarqyt.model.NewsPost,
+    val published: Boolean,
 )

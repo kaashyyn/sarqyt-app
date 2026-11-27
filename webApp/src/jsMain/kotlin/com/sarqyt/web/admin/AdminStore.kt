@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import com.sarqyt.api.AdminApplicationDto
 import com.sarqyt.api.CreateMerchantRequest
 import com.sarqyt.api.AdminComingSoonItem
+import com.sarqyt.api.AdminNewsItem
+import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.api.ComingSoonUpsertRequest
 import com.sarqyt.api.GeocodeResponse
 import com.sarqyt.api.AdminMerchantDto
@@ -17,6 +19,7 @@ import com.sarqyt.api.SocialSnapshotRequest
 import com.sarqyt.api.TractionResponse
 import com.sarqyt.api.AdminPayoutsResponse
 import com.sarqyt.api.ApproveApplicationRequest
+import com.sarqyt.api.AdminMfaMethod
 import com.sarqyt.api.ErrorCode
 import com.sarqyt.api.PayoutAccountDto
 import com.sarqyt.api.PayoutStatus
@@ -56,6 +59,31 @@ private const val K_TOKEN = "sq.admin.token"
  * осознанно, и дёргать базу каждые пятнадцать секунд ради этого незачем.
  */
 class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
+
+    var pushes by mutableStateOf<com.sarqyt.api.PushCampaignsResponse?>(null)
+        private set
+    var pushPreview by mutableStateOf<com.sarqyt.api.PushCampaignDto?>(null)
+        private set
+    var pushBusy by mutableStateOf(false)
+        private set
+    fun loadPushes() { scope.launch { runCatching { api.adminPushes() }.onSuccess { pushes = it }.onFailure { failed(it) } } }
+    fun clearPushPreview() { pushPreview = null }
+    fun previewPush(request: com.sarqyt.api.PushCampaignRequest) {
+        if (pushBusy) return
+        pushBusy = true
+        scope.launch {
+            runCatching { api.adminPreviewPush(request) }.onSuccess { pushPreview = it; loadPushes() }.onFailure { failed(it) }
+            pushBusy = false
+        }
+    }
+    fun sendPush(id: String) {
+        if (pushBusy) return
+        pushBusy = true
+        scope.launch {
+            runCatching { api.adminSendPush(id) }.onSuccess { pushPreview = null; loadPushes() }.onFailure { failed(it) }
+            pushBusy = false
+        }
+    }
 
     var overview by mutableStateOf<AdminOverview?>(null)
         private set
@@ -104,6 +132,7 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     /** «Скоро в Sarqyt»: обещания, включая скрытые от покупателей. */
     var comingSoon by mutableStateOf<List<AdminComingSoonItem>>(emptyList())
+    var news by mutableStateOf<List<AdminNewsItem>>(emptyList())
         private set
 
     /**
@@ -148,6 +177,11 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var loginError by mutableStateOf<String?>(null)
         private set
+    var mfaRequired by mutableStateOf(false)
+        private set
+    /** Код из аутентификатора, а не из письма: другая подпись и нечего «отправлять снова». */
+    var mfaTotp by mutableStateOf(false)
+        private set
     /** Связь с сервером потеряна — показывается полосой, панель не очищается. */
     var offline by mutableStateOf(false)
         private set
@@ -180,13 +214,23 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
 
     // ── Вход ─────────────────────────────────────────────────
 
-    fun login(password: String) {
-        if (password.isBlank()) return
+    fun login(password: String, code: String = "") {
+        if (password.isBlank() || loading) return
         scope.launch {
             loading = true
             loginError = null
-            runCatching { api.adminLogin(password) }
+            runCatching { api.adminLogin(password, code) }
                 .onSuccess { auth ->
+                    if (auth.mfaRequired) {
+                        mfaRequired = true
+                        mfaTotp = auth.mfaMethod == AdminMfaMethod.TOTP
+                        return@onSuccess
+                    }
+                    if (auth.token.isBlank()) {
+                        loginError = t("Вход не подтверждён", "Кіру расталмады", "Sign-in was not verified")
+                        return@onSuccess
+                    }
+                    mfaRequired = false
                     api.setToken(auth.token)
                     sessionStorage[K_TOKEN] = auth.token
                     authorized = true
@@ -332,6 +376,36 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     fun deleteComingSoon(id: String) {
         scope.launch {
             runCatching { api.adminDeleteComingSoon(id) }.onSuccess { loadComingSoon() }.onFailure { failed(it) }
+        }
+    }
+
+    fun loadNews() {
+        scope.launch {
+            runCatching { api.adminNews() }.onSuccess { news = it.items }.onFailure { failed(it) }
+        }
+    }
+
+    var newsSaving by mutableStateOf(false)
+        private set
+
+    fun saveNews(request: NewsUpsertRequest, onDone: () -> Unit = {}) {
+        if (newsSaving) return
+        newsSaving = true
+        scope.launch {
+            runCatching { api.adminSaveNews(request) }
+                .onSuccess {
+                    loadNews()
+                    toast = t("Сохранено", "Сақталды", "Saved")
+                    onDone()
+                }
+                .onFailure { failed(it) }
+            newsSaving = false
+        }
+    }
+
+    fun deleteNews(id: String) {
+        scope.launch {
+            runCatching { api.adminDeleteNews(id) }.onSuccess { loadNews() }.onFailure { failed(it) }
         }
     }
 
@@ -502,6 +576,25 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
     ) {
         api.adminPrepareContract(merchant.id)
         loadMerchants()
+    }
+
+    var contractDownloads by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun downloadContract(merchant: AdminMerchantDto, signature: Boolean = false) {
+        val token = sessionStorage[K_TOKEN]?.takeIf { authorized && it.isNotBlank() } ?: return
+        if (merchant.contract == null || merchant.id in contractDownloads) return
+        contractDownloads = contractDownloads + merchant.id
+        scope.launch {
+            try {
+                val (filename, bytes) = api.adminContractFile(merchant.id, signature)
+                if (authorized && sessionStorage[K_TOKEN] == token) {
+                    downloadBytes(bytes, filename, if (signature) "application/pkcs7-signature" else "application/pdf")
+                }
+            } catch (e: Exception) {
+                if (authorized && sessionStorage[K_TOKEN] == token) failed(e)
+            } finally { contractDownloads = contractDownloads - merchant.id }
+        }
     }
 
     fun setPayoutAccount(merchantId: String, account: PayoutAccountDto) = act(
@@ -782,9 +875,9 @@ class AdminStore(private val api: WebApi, private val scope: CoroutineScope) {
                         )
                     } else if (it.ownerCanSignInHimself) {
                         t(
-                            "«${app.name}» подключено. Код кабинета: ${it.loginCode} — запишите. Владелец ${it.ownerPhone} войдёт по своему номеру.",
-                            "«${app.name}» қосылды. Кабинет коды: ${it.loginCode} — жазып алыңыз. Иесі ${it.ownerPhone} өз нөмірімен кіреді.",
-                            "“${app.name}” is connected. Dashboard code: ${it.loginCode} — write it down. The owner ${it.ownerPhone} signs in with their own number.",
+                            "«${app.name}» подключено. Код кабинета: ${it.loginCode} — запишите. Владелец войдёт в кабинет по своей почте.",
+                            "«${app.name}» қосылды. Кабинет коды: ${it.loginCode} — жазып алыңыз. Иесі кабинетке өз поштасымен кіреді.",
+                            "“${app.name}” is connected. Dashboard code: ${it.loginCode} — write it down. The owner signs in with their own email.",
                         )
                     } else {
                         t(

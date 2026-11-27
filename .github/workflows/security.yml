@@ -1,0 +1,100 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  schedule:
+    - cron: '30 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install verified Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan full Git history with secrets redacted
+        run: >-
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts=--all
+          --report-format=json --report-path="$RUNNER_TEMP/gitleaks.json" .
+
+  tests-and-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Server and shared model regression tests
+        run: ./gradlew :server:test :core:jvmTest :server:installDist --no-daemon --console=plain
+      - name: Mobile storage and logout regression tests
+        run: >-
+          ./gradlew :shared:testDebugUnitTest
+          --tests 'com.sarqyt.data.*' --tests 'com.sarqyt.network.LogoutSessionTest'
+          --no-daemon --console=plain
+      - name: Scan actual server runtime JARs including transitive dependencies
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
+        with:
+          path: server/build/install/server
+          grype-version: v0.121.1
+          fail-build: true
+          severity-cutoff: high
+          output-format: json
+          output-file: dependency-scan.json
+      - name: Retain test and dependency results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: security-check-results
+          path: |
+            server/build/reports/tests/
+            core/build/reports/tests/
+            shared/build/reports/tests/
+            dependency-scan.json
+          retention-days: 7
+
+  ios-keychain:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test shared iOS code and build the matching simulator framework
+        shell: bash
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            ./gradlew :shared:iosSimulatorArm64Test :shared:linkDebugFrameworkIosSimulatorArm64 --no-daemon --console=plain
+          else
+            ./gradlew :shared:iosX64Test :shared:linkDebugFrameworkIosX64 --no-daemon --console=plain
+          fi
+      - name: Verify real Keychain in an isolated simulator app
+        run: python3 tools/security/ios_keychain_probe.py

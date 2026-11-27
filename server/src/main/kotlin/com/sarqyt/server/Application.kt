@@ -8,7 +8,11 @@ import com.sarqyt.api.SecurityKind
 import com.sarqyt.server.db.connectDatabase
 import com.sarqyt.server.db.seedIfEmpty
 import com.sarqyt.server.monitor.Monitoring
+import com.sarqyt.server.monitor.isClientDisconnect
+import com.sarqyt.server.monitor.monitoringStatus
+import com.sarqyt.server.monitor.recordClientDisconnect
 import com.sarqyt.server.monitor.installMonitoring
+import com.sarqyt.server.monitor.normalizePath
 import com.sarqyt.server.routes.adminRoutes
 import com.sarqyt.server.routes.authRoutes
 import com.sarqyt.server.routes.catalogRoutes
@@ -21,6 +25,7 @@ import com.sarqyt.server.routes.referralRoutes
 import com.sarqyt.server.routes.reviewRoutes
 import com.sarqyt.server.routes.supportRoutes
 import com.sarqyt.server.routes.comingSoonRoutes
+import com.sarqyt.server.routes.newsRoutes
 import com.sarqyt.server.security.clientIp
 import com.sarqyt.server.security.CmsVerifier
 import com.sarqyt.server.security.loadTrustAnchors
@@ -160,12 +165,18 @@ fun main() {
     }.start(wait = true)
 }
 
-fun Application.module(config: Config) {
+fun Application.module(
+    config: Config,
+    emailGateway: com.sarqyt.server.service.EmailGateway? = com.sarqyt.server.service.EmailGateway.fromConfig(config),
+    posIntegration: com.sarqyt.server.pos.PosIntegrationService = com.sarqyt.server.pos.PosIntegrationService(
+        com.sarqyt.server.pos.PosConfiguration.fromEnv(),
+    ),
+) {
     // Секретный сегмент прячется в журнале и в метриках: панель показывают
     // с экрана и присылают её скриншоты, а на них не должен быть виден
     // адрес самой панели.
     val monitor = Monitoring(secretSegment = config.adminPath)
-    val authService = AuthService(config)
+    val authService = AuthService(config, emailGateway)
     val catalogService = CatalogService(cacheTtlMillis = 5_000)
     // Журнал платежей идёт в тот же кольцевой буфер, что и события
     // безопасности: спор «деньги ушли, заказа нет» разбирают там же,
@@ -173,24 +184,31 @@ fun Application.module(config: Config) {
     val orderService = OrderService(config, PaymentAudit(monitor.security))
     val merchantService = MerchantService(config)
     // Пуши о новых боксах. Без ключа Firebase сервер работает как раньше.
-    val pushService = PushService(FcmSender.fromFile(System.getenv("FIREBASE_CREDENTIALS_FILE")))
+    val pushSender = FcmSender.fromFile(System.getenv("FIREBASE_CREDENTIALS_FILE"))
+    val pushService = PushService(pushSender)
+    val pushCampaigns = com.sarqyt.server.service.PushCampaignService(pushSender)
+    pushCampaigns.start()
+    environment.monitor.subscribe(io.ktor.server.application.ApplicationStopping) { pushCampaigns.close() }
     merchantService.onListingPublished = pushService::listingPublished
     val mediaService = MediaService(config)
     val partnerService = PartnerService(authService, merchantService, config)
     val reviewService = ReviewService(config, mediaService)
     // Ссылки блогеров: `/go/<код>` и отчёт в панели.
     val referralService = ReferralService(config)
-    // Договоры: PDF собирается здесь же, а подпись проверяется по корневым
-    // сертификатам НУЦ, если они положены на сервер (docs/LEGAL_SIGNING.md).
+    // Договоры: PDF собирается здесь; SIGEX выполняет QR-обмен и проверку ЭЦП.
+    // Корни НУЦ нужны для явно выбранного локального режима.
     val contractService = ContractService(
         config = config,
         documents = ContractDocument(config.contractFont),
         verifier = CmsVerifier(loadTrustAnchors(config.ncaTrustDir)),
         email = EmailGateway.fromConfig(config),
+        sigex = if (config.sigexEnabled) com.sarqyt.server.service.SigexClient() else null,
     )
+    environment.monitor.subscribe(io.ktor.server.application.ApplicationStopping) { contractService.close() }
     val geocoder = Geocoder()
     val adminService = AdminService(config, monitor, orderService)
     val comingSoonService = ComingSoonService(catalogService)
+    val newsService = com.sarqyt.server.service.NewsService().also { it.seedLaunchOnce() }
     // Трекшн: рост продукта и цифры соцсетей. Состояния нет — всё в базе.
     val tractionService = TractionService()
     // Поддержка: переписка покупателя с нами. Состояния у сервиса нет —
@@ -289,12 +307,13 @@ fun Application.module(config: Config) {
         level = Level.INFO
         // По умолчанию в лог уходит путь с query-строкой; в ней ездят
         // координаты и фильтры, а логи хранятся дольше и читаются шире.
-        format { call -> "${call.response.status()?.value} ${call.request.httpMethod.value} ${call.request.path()}" }
+        format { call -> "${call.monitoringStatus} ${call.request.httpMethod.value} ${normalizePath(call.request.path(), config.adminPath)}" }
     }
 
     install(CORS) {
         allowMethod(HttpMethod.Get)
         allowMethod(HttpMethod.Post)
+        allowMethod(HttpMethod.Put)
         allowMethod(HttpMethod.Patch)
         allowMethod(HttpMethod.Delete)
         allowHeader(HttpHeaders.Authorization)
@@ -390,6 +409,11 @@ fun Application.module(config: Config) {
             )
             validate { credential ->
                 val subject = credential.payload.getClaim("sub").asString() ?: return@validate null
+                if (!authService.isAdminMfaClaimValid(
+                        mfa = credential.payload.getClaim("admin_mfa").asBoolean(),
+                        totp = credential.payload.getClaim("admin_totp").asString(),
+                        email = credential.payload.getClaim("admin_email").asString(),
+                    )) return@validate null
                 if (!authService.isSessionAlive("admin", subject, credential.payload.sessionIssuedAt())) {
                     return@validate null
                 }
@@ -410,6 +434,65 @@ fun Application.module(config: Config) {
         }
     }
 
+    installApiErrorHandling(config, monitor)
+
+    routing {
+        get("/health") { call.respond(mapOf("status" to "ok")) }
+        get(Api.INFO) {
+            call.respond(
+                com.sarqyt.api.ServerInfo(
+                    paymentsSimulated = config.paymentsSimulated,
+                    smsSimulated = config.codeDeliverySimulated,
+                    latestAppVersion = config.latestAppVersion,
+                    latestIosAppVersion = config.latestIosAppVersion,
+                    minIosAppVersion = config.minIosAppVersion,
+                    latestAndroidAppVersion = config.latestAndroidAppVersion,
+                    minAndroidAppVersion = config.minAndroidAppVersion,
+                    minPartnerIosAppVersion = config.minPartnerIosAppVersion,
+                    minPartnerAndroidAppVersion = config.minPartnerAndroidAppVersion,
+                    latestPartnerAndroidAppVersion = config.latestPartnerAndroidAppVersion,
+                    minAppVersion = config.minAppVersion,
+                    appStoreUrl = config.appStoreUrl,
+                    playStoreUrl = config.playStoreUrl,
+                    appUpdateNotesRu = config.appUpdateNotesRu,
+                    appUpdateNotesKz = config.appUpdateNotesKz,
+                    appUpdateNotesEn = config.appUpdateNotesEn,
+                ),
+            )
+        }
+
+        authRoutes(authService, orderService, reviewService, supportService, monitor)
+        catalogRoutes(catalogService)
+        comingSoonRoutes(comingSoonService)
+        newsRoutes(newsService)
+        reviewRoutes(reviewService, mediaService, monitor)
+        supportRoutes(supportService, monitor)
+        orderRoutes(orderService, config, monitor)
+        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService, reviewService, posIntegration)
+        mediaRoutes(config)
+        partnerRoutes(partnerService, monitor)
+        referralRoutes(referralService, config, monitor)
+        if (!config.sigexEnabled) mgovSignRoutes(contractService, monitor)
+        adminRoutes(
+            adminService, authService, monitor, config, orderService, geocoder,
+            contractService, reviewService, referralService,
+            comingSoonService, supportService, tractionService, pushCampaigns, newsService,
+        )
+    }
+}
+
+/**
+ * Origin с этой же машины.
+ *
+ * Порт отбрасывается: дев-сервер сайта живёт на произвольном, а разрешение
+ * выдаётся хосту. Имена сравниваются целиком, а не по вхождению: иначе
+ * `localhost.чужой-домен.kz` прошёл бы как локальный.
+ */
+private fun isLoopbackHost(host: String): Boolean =
+    host.substringBefore(':').lowercase() in setOf("localhost", "127.0.0.1", "::1", "[::1]")
+
+/** Shared by the API and real-transport regression tests. */
+internal fun Application.installApiErrorHandling(config: Config, monitor: Monitoring) {
     install(StatusPages) {
         exception<ApiException> { call, cause ->
             // Одна точка учёта вместо записи в каждом обработчике: перебор
@@ -437,6 +520,14 @@ fun Application.module(config: Config) {
             )
         }
         exception<Throwable> { call, cause ->
+            // Cancellation is coroutine control flow, not an internal server error.
+            if (cause is kotlinx.coroutines.CancellationException) throw cause
+            if (cause.isClientDisconnect()) {
+                monitor.recordClientDisconnect(call)
+                log.info("499 {} {}: соединение закрыто при отправке ответа",
+                    call.request.httpMethod.value, normalizePath(call.request.path(), config.adminPath))
+                return@exception
+            }
             monitor.security.record(
                 SecurityKind.SERVER_ERROR, call.clientIp(), call.request.path(),
                 cause::class.simpleName.orEmpty(),
@@ -449,57 +540,7 @@ fun Application.module(config: Config) {
             )
         }
     }
-
-    routing {
-        get("/health") { call.respond(mapOf("status" to "ok")) }
-        get(Api.INFO) {
-            call.respond(
-                com.sarqyt.api.ServerInfo(
-                    paymentsSimulated = config.paymentsSimulated,
-                    smsSimulated = config.codeDeliverySimulated,
-                    latestAppVersion = config.latestAppVersion,
-                    latestIosAppVersion = config.latestIosAppVersion,
-                    minIosAppVersion = config.minIosAppVersion,
-                    latestAndroidAppVersion = config.latestAndroidAppVersion,
-                    minAndroidAppVersion = config.minAndroidAppVersion,
-                    minAppVersion = config.minAppVersion,
-                    appStoreUrl = config.appStoreUrl,
-                    playStoreUrl = config.playStoreUrl,
-                    appUpdateNotesRu = config.appUpdateNotesRu,
-                    appUpdateNotesKz = config.appUpdateNotesKz,
-                    appUpdateNotesEn = config.appUpdateNotesEn,
-                ),
-            )
-        }
-
-        authRoutes(authService, orderService, reviewService, supportService, monitor)
-        catalogRoutes(catalogService)
-        comingSoonRoutes(comingSoonService)
-        reviewRoutes(reviewService, mediaService, monitor)
-        supportRoutes(supportService, monitor)
-        orderRoutes(orderService, config, monitor)
-        merchantRoutes(merchantService, authService, monitor, mediaService, geocoder, contractService, reviewService)
-        mediaRoutes(config)
-        partnerRoutes(partnerService, monitor)
-        referralRoutes(referralService, config, monitor)
-        mgovSignRoutes(contractService, monitor)
-        adminRoutes(
-            adminService, authService, monitor, config, orderService, geocoder,
-            contractService, reviewService, referralService,
-            comingSoonService, supportService, tractionService,
-        )
-    }
 }
-
-/**
- * Origin с этой же машины.
- *
- * Порт отбрасывается: дев-сервер сайта живёт на произвольном, а разрешение
- * выдаётся хосту. Имена сравниваются целиком, а не по вхождению: иначе
- * `localhost.чужой-домен.kz` прошёл бы как локальный.
- */
-private fun isLoopbackHost(host: String): Boolean =
-    host.substringBefore(':').lowercase() in setOf("localhost", "127.0.0.1", "::1", "[::1]")
 
 /**
  * Какие ошибки достойны журнала безопасности.

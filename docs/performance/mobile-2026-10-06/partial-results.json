@@ -1,0 +1,82 @@
+{
+  "date": "2026-10-06",
+  "status": "partial; publish dialog automation initially failed; rerun pending",
+  "workload": "Partner benchmark build on Android 16 ARM64 emulator; 60 catalogue items and 12 local 960x720 JPEGs, warmed cache",
+  "limitations": [
+    "Emulator results do not measure physical battery drain or heat",
+    "Network requests and production image downloads excluded",
+    "No comparable before/after performance claim"
+  ],
+  "scenarios": [
+    {
+      "scenario": "catalogue-1",
+      "frames": 392,
+      "janky_frames": 2,
+      "janky_percent": 0.51,
+      "legacy_janky_frames": 0,
+      "p50_ms": 17,
+      "p95_ms": 18,
+      "p99_ms": 19
+    },
+    {
+      "scenario": "catalogue-2",
+      "frames": 390,
+      "janky_frames": 1,
+      "janky_percent": 0.26,
+      "legacy_janky_frames": 0,
+      "p50_ms": 16,
+      "p95_ms": 17,
+      "p99_ms": 18
+    },
+    {
+      "scenario": "catalogue-3",
+      "frames": 392,
+      "janky_frames": 1,
+      "janky_percent": 0.26,
+      "legacy_janky_frames": 0,
+      "p50_ms": 17,
+      "p95_ms": 18,
+      "p99_ms": 19
+    },
+    {
+      "scenario": "history-1",
+      "frames": 393,
+      "janky_frames": 1,
+      "janky_percent": 0.25,
+      "legacy_janky_frames": 0,
+      "p50_ms": 17,
+      "p95_ms": 18,
+      "p99_ms": 19
+    },
+    {
+      "scenario": "history-2",
+      "frames": 391,
+      "janky_frames": 1,
+      "janky_percent": 0.26,
+      "legacy_janky_frames": 0,
+      "p50_ms": 17,
+      "p95_ms": 18,
+      "p99_ms": 19
+    },
+    {
+      "scenario": "history-3",
+      "frames": 392,
+      "janky_frames": 1,
+      "janky_percent": 0.26,
+      "legacy_janky_frames": 0,
+      "p50_ms": 16,
+      "p95_ms": 17,
+      "p99_ms": 18
+    },
+    {
+      "scenario": "tabs",
+      "frames": 163,
+      "janky_frames": 0,
+      "janky_percent": 0.0,
+      "legacy_janky_frames": 0,
+      "p50_ms": 17,
+      "p95_ms": 18,
+      "p99_ms": 18
+    }
+  ]
+}

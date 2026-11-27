@@ -19,6 +19,8 @@ import platform.Foundation.NSString
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
+import platform.Security.SecItemUpdate
+import platform.Security.errSecItemNotFound
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
@@ -43,16 +45,26 @@ import platform.Security.kSecValueData
 private class KeychainSlot(private val service: String, private val account: String) {
 
     fun save(token: String) {
-        clear()
-        if (token.isBlank()) return
-        val data = (token as NSString).dataUsingEncoding(NSUTF8StringEncoding) ?: return
+        val data = (token as NSString).dataUsingEncoding(NSUTF8StringEncoding)
+            ?: error("Could not encode protected data")
         val value = CFBridgingRetain(data)
-        withQuery(capacity = 5) { query ->
-            CFDictionarySetValue(query, kSecValueData, value)
-            CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
-            SecItemAdd(query, null)
+        val attributes = CFDictionaryCreateMutable(kCFAllocatorDefault, 2, null, null)
+        try {
+            CFDictionarySetValue(attributes, kSecValueData, value)
+            CFDictionarySetValue(attributes, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+            val status = withQuery(capacity = 3) { query ->
+                val updated = SecItemUpdate(query, attributes)
+                if (updated == errSecItemNotFound) {
+                    CFDictionarySetValue(query, kSecValueData, value)
+                    CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                    SecItemAdd(query, null)
+                } else updated
+            }
+            check(status == errSecSuccess) { "Protected storage write failed ($status)" }
+        } finally {
+            CFRelease(attributes)
+            CFRelease(value)
         }
-        CFRelease(value)
     }
 
     fun load(): String? = memScoped {
@@ -61,13 +73,15 @@ private class KeychainSlot(private val service: String, private val account: Str
             CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
             SecItemCopyMatching(query, result.ptr)
         }
-        if (status != errSecSuccess) return@memScoped null
+        if (status == errSecItemNotFound) return@memScoped null
+        check(status == errSecSuccess) { "Protected storage read failed ($status)" }
         val data = CFBridgingRelease(result.value) as? NSData ?: return@memScoped null
         NSString.create(data, NSUTF8StringEncoding) as String?
     }
 
     fun clear() {
-        withQuery(capacity = 3) { query -> SecItemDelete(query) }
+        val status = withQuery(capacity = 3) { query -> SecItemDelete(query) }
+        check(status == errSecSuccess || status == errSecItemNotFound) { "Protected storage erase failed ($status)" }
     }
 
     /** Запрос к записи этого слота; всё, что создано под него, освобождается здесь же. */
@@ -92,13 +106,20 @@ private val session = KeychainSlot(service = "com.sarqytapp.session", account = 
 private val partnerSession = KeychainSlot(service = "com.sarqytapp.partner.session", account = "partner-jwt")
 
 actual object SecureTokenStore {
-    actual fun save(token: String) = session.save(token)
+    actual fun save(token: String) { if (token.isBlank()) clear() else session.save(token) }
     actual fun load(): String? = session.load()
     actual fun clear() = session.clear()
 }
 
 actual object PartnerTokenStore {
-    actual fun save(token: String) = partnerSession.save(token)
+    actual fun save(token: String) { if (token.isBlank()) clear() else partnerSession.save(token) }
     actual fun load(): String? = partnerSession.load()
     actual fun clear() = partnerSession.clear()
+}
+
+actual object PrivateDataStorage {
+    private fun slot(key: String) = KeychainSlot(service = "com.sarqytapp.private", account = key)
+    actual fun load(key: String): String? = slot(key).load()
+    actual fun save(key: String, value: String) = slot(key).save(value)
+    actual fun remove(key: String) = slot(key).clear()
 }

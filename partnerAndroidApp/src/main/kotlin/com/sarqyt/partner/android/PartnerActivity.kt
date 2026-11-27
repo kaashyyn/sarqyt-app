@@ -10,6 +10,7 @@ import com.sarqyt.platform.initPartnerPhotoPicker
 class PartnerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.sarqyt.platform.initNotificationPermission(this)
         initPartnerPhotoPicker(this)
         enableEdgeToEdge()
         setContent { PartnerRoot(demoPage = intent.getIntExtra("screenshot_page", -1)) }

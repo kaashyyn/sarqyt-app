@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuite name="com.sarqyt.partner.android.PartnerFrameBenchmark" tests="1" failures="0" errors="0" skipped="0" time="26.738" timestamp="2026-09-25T10:23:21" hostname="localhost">
+  <properties>
+    <property name="device" value="sarqyt_partner(AVD) - 16" />
+    <property name="flavor" value="" />
+    <property name="project" value=":partnerAndroidApp" />
+  </properties>
+  <testcase name="catalogueHistoryTabsAndPublishDialog" classname="com.sarqyt.partner.android.PartnerFrameBenchmark" time="26.317" />
+</testsuite>

@@ -36,6 +36,9 @@ import com.sarqyt.api.BanRequest
 import com.sarqyt.api.ApproveApplicationRequest
 import com.sarqyt.api.GeocodeRequest
 import com.sarqyt.api.AdminComingSoonResponse
+import com.sarqyt.api.AdminNewsItem
+import com.sarqyt.api.AdminNewsResponse
+import com.sarqyt.api.NewsUpsertRequest
 import com.sarqyt.api.AdminComingSoonItem
 import com.sarqyt.api.ComingSoonUpsertRequest
 import com.sarqyt.api.GeocodeResponse
@@ -123,7 +126,7 @@ import org.w3c.fetch.RequestInit
 import kotlin.js.json
 import kotlinx.serialization.json.Json
 
-class WebApiException(val code: String, override val message: String) : Exception(message)
+class WebApiException(val code: String, override val message: String, val status: Int = 0) : Exception(message)
 
 /** Чем закончилась попытка оформить один бокс. */
 sealed interface CheckoutResult {
@@ -359,6 +362,15 @@ class WebApi(
         checked(r)
     }
 
+    /** Capture the departing token before clearing the browser session. */
+    suspend fun logoutSession(sessionToken: String) {
+        checked(client.post(url(Api.Merchant.LOGOUT_SESSION)) {
+            header(HttpHeaders.Authorization, "Bearer $sessionToken")
+            contentType(ContentType.Application.Json)
+            setBody(com.sarqyt.api.LogoutSessionRequest())
+        })
+    }
+
     suspend fun merchantState(): MerchantStateResponse {
         val r = client.get(url(Api.Merchant.ME)) { auth() }
         return checked(r).body()
@@ -380,8 +392,11 @@ class WebApi(
      * в NCALayer на подпись — второй раз с сервера их не запрашиваем,
      * иначе подписан окажется другой запрос того же файла.
      */
-    suspend fun merchantContractDocument(): ByteArray =
-        checked(client.get(url(Api.Merchant.CONTRACT_DOCUMENT)) { auth() }).body()
+    suspend fun merchantContractDocument(forSigning: Boolean = false): ByteArray =
+        checked(client.get(url(Api.Merchant.CONTRACT_DOCUMENT)) {
+            auth()
+            if (forSigning) url.parameters.append("forSigning", "true")
+        }).body()
 
     suspend fun merchantContractSignature(): ByteArray =
         checked(client.get(url(Api.Merchant.CONTRACT_SIGNATURE)) { auth() }).body()
@@ -505,8 +520,8 @@ class WebApi(
     suspend fun adminExists(): Boolean =
         runCatching { client.get(url(admin.ping)).status.isSuccess() }.getOrDefault(false)
 
-    suspend fun adminLogin(password: String): AdminAuthResponse {
-        val r = client.post(url(admin.login)) { jsonBody(AdminLoginRequest(password)) }
+    suspend fun adminLogin(password: String, code: String = ""): AdminAuthResponse {
+        val r = client.post(url(admin.login)) { jsonBody(AdminLoginRequest(password, code)) }
         return checked(r).body()
     }
 
@@ -516,6 +531,12 @@ class WebApi(
 
     suspend fun adminOverview(): AdminOverview =
         checked(client.get(url(admin.overview)) { auth() }).body()
+
+    suspend fun adminPushes(): com.sarqyt.api.PushCampaignsResponse = checked(client.get(url(admin.pushes)) { auth() }).body()
+    suspend fun adminPreviewPush(request: com.sarqyt.api.PushCampaignRequest): com.sarqyt.api.PushCampaignDto =
+        checked(client.post(url(admin.pushes)) { jsonBody(request) }).body()
+    suspend fun adminSendPush(id: String): com.sarqyt.api.PushCampaignDto =
+        checked(client.post(url("${admin.pushes}/$id/send")) { auth() }).body()
 
     suspend fun adminTraction(): TractionResponse =
         checked(client.get(url(admin.traction)) { auth() }).body()
@@ -536,6 +557,16 @@ class WebApi(
 
     suspend fun adminDeleteComingSoon(id: String) {
         checked(client.delete(url(admin.comingSoonItem(id))) { auth() })
+    }
+
+    suspend fun adminNews(): AdminNewsResponse =
+        checked(client.get(url(admin.news)) { auth() }).body()
+
+    suspend fun adminSaveNews(request: NewsUpsertRequest): AdminNewsItem =
+        checked(client.post(url(admin.news)) { jsonBody(request) }).body()
+
+    suspend fun adminDeleteNews(id: String) {
+        checked(client.delete(url(admin.newsItem(id))) { auth() })
     }
 
     suspend fun adminReviews(): AdminReviewsResponse =
@@ -643,6 +674,15 @@ class WebApi(
     /** Собрать договор заведению: обычно он появляется сам, это ручной случай. */
     suspend fun adminPrepareContract(id: String) {
         checked(client.post(url(admin.merchantContract(id))))
+    }
+
+    suspend fun adminContractFile(id: String, signature: Boolean): Pair<String, ByteArray> {
+        val suffix = if (signature) "/signature" else "/document"
+        val response = checked(client.get(url(admin.merchantContract(id) + suffix)) { auth() })
+        val filename = response.headers[HttpHeaders.ContentDisposition]?.let {
+            io.ktor.http.ContentDisposition.parse(it).parameter(io.ktor.http.ContentDisposition.Parameters.FileName)
+        } ?: throw WebApiException(ErrorCode.INTERNAL, "File name missing")
+        return filename to response.body()
     }
 
     suspend fun adminSetPayoutAccount(id: String, account: PayoutAccountDto) {
@@ -759,6 +799,7 @@ class WebApi(
         throw WebApiException(
             code = error?.error ?: fallbackCode(response.status),
             message = error?.message ?: "HTTP ${response.status.value}",
+            status = response.status.value,
         )
     }
 

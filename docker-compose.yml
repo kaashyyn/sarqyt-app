@@ -63,6 +63,12 @@ services:
       IPAY_CASHIER_ID: ${IPAY_CASHIER_ID:-}
       IPAY_WEBHOOK_SECRET: ${IPAY_WEBHOOK_SECRET:-}
       IPAY_API_URL: ${IPAY_API_URL:-https://api.ipayment.kz/int/v1}
+      # Read-only iiko pilot; no connections means no provider calls.
+      IIKO_APP_ID: ${IIKO_APP_ID:-}
+      IIKO_CLIENT_SECRET: ${IIKO_CLIENT_SECRET:-}
+      IIKO_CONNECTIONS_JSON: ${IIKO_CONNECTIONS_JSON:-}
+      POSTER_CONNECTIONS_JSON: ${POSTER_CONNECTIONS_JSON:-}
+      RKEEPER_CONNECTIONS_JSON: ${RKEEPER_CONNECTIONS_JSON:-}
       KASPI_SHOP_ENABLED: ${KASPI_SHOP_ENABLED:-false}
       KASPI_SHOP_TOKEN: ${KASPI_SHOP_TOKEN:-}
       KASPI_SHOP_API_URL: ${KASPI_SHOP_API_URL:-https://kaspi.kz/shop/api/v2}

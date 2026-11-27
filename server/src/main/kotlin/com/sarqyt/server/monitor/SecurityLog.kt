@@ -4,6 +4,9 @@ import com.sarqyt.api.OffenderDto
 import com.sarqyt.api.SecurityEventDto
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
 
 /**
  * Журнал подозрительных событий: отказы лимитера, неверные коды входа,
@@ -29,6 +32,15 @@ class SecurityLog(private val secretSegment: String = "") {
             path = normalizePath(path, secretSegment),
             detail = detail.take(160),
         )
+        // JSON escaping prevents forged lines from user-controlled messages.
+        // A dedicated rolling file appender survives process/container restart.
+        audit.info(buildJsonObject {
+            put("at", event.at.toString())
+            put("kind", event.kind.take(80))
+            put("ip", event.ip)
+            put("path", event.path)
+            put("detail", event.detail)
+        }.toString())
         synchronized(lock) {
             events.addLast(event)
             while (events.size > CAPACITY) events.removeFirst()
@@ -84,6 +96,7 @@ class SecurityLog(private val secretSegment: String = "") {
     )
 
     private companion object {
+        val audit = LoggerFactory.getLogger("SecurityAudit")
         const val CAPACITY = 400
         val ISO: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
     }

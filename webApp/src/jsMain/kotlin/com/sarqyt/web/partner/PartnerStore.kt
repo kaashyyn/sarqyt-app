@@ -29,8 +29,15 @@ import com.sarqyt.web.net.WebApiException
 import kotlinx.browser.sessionStorage
 import org.w3c.files.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.js.Date
 import org.w3c.dom.get
 import org.w3c.dom.set
 
@@ -48,6 +55,32 @@ private const val POLL_INTERVAL_MS = 2000L
  * работают с одними данными.
  */
 class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
+
+    private var sessionJob = SupervisorJob(scope.coroutineContext[Job])
+    private var sessionScope = CoroutineScope(scope.coroutineContext + sessionJob)
+    private var refreshing = false
+    private var mobileSignJob: Job? = null
+    private var desktopSignJob: Job? = null
+
+    /** Canceled requests must never update a later login, even on error. */
+    private suspend fun <T> request(block: suspend () -> T): Result<T> = try {
+        currentCoroutineContext().ensureActive()
+        val value = block()
+        currentCoroutineContext().ensureActive()
+        Result.success(value)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        Result.failure(failure)
+    }
+
+    private fun cancelSessionWork() {
+        sessionJob.cancel()
+        sessionJob = SupervisorJob(scope.coroutineContext[Job])
+        sessionScope = CoroutineScope(scope.coroutineContext + sessionJob)
+        refreshing = false
+    }
 
     var merchant by mutableStateOf<MerchantDto?>(null)
         private set
@@ -69,9 +102,24 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         private set
     var loginError by mutableStateOf<String?>(null)
         private set
+    var refreshError by mutableStateOf<String?>(null)
+        private set
+    var payoutsError by mutableStateOf<String?>(null)
+        private set
+    var reviewsError by mutableStateOf<String?>(null)
+        private set
+    var contractError by mutableStateOf<String?>(null)
+        private set
+    var contractLoading by mutableStateOf(false)
+        private set
+    var pickupSubmitting by mutableStateOf(false)
+        private set
+    val hasSavedSession: Boolean get() = !sessionStorage[K_TOKEN].isNullOrBlank()
 
     /** Номер, на который ушёл код (10 цифр без +7). null — код ещё не запрашивали. */
     var codeSentTo by mutableStateOf<String?>(null)
+        private set
+    var codeRequestVersion by mutableStateOf(0)
         private set
 
     /** Код из ответа сервера — только когда он запущен в режиме разработки. */
@@ -89,6 +137,8 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     var contractNeedsAccount by mutableStateOf(false)
         private set
     var signing by mutableStateOf(false)
+        private set
+    var mobileSignStarting by mutableStateOf(false)
         private set
 
     /**
@@ -122,11 +172,11 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     // ── Вход ─────────────────────────────────────────────────
 
     fun login(code: String) {
-        if (code.isBlank()) return
-        scope.launch {
-            loading = true
+        if (code.isBlank() || loading) return
+        loading = true
+        sessionScope.launch {
             loginError = null
-            runCatching { api.merchantLogin(code) }
+            request { api.merchantLogin(code) }
                 .onSuccess { auth ->
                     api.setToken(auth.token)
                     sessionStorage[K_TOKEN] = auth.token
@@ -145,13 +195,14 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      */
     fun requestCode(rawEmail: String) {
         val address = rawEmail.trim().lowercase()
-        if (!looksLikeEmail(address)) return
-        scope.launch {
-            loading = true
+        if (!looksLikeEmail(address) || loading) return
+        loading = true
+        sessionScope.launch {
             loginError = null
-            runCatching { api.partnerRequestCode(address) }
+            request { api.partnerRequestCode(address) }
                 .onSuccess {
                     codeSentTo = address
+                    codeRequestVersion += 1
                     devCode = it.devCode
                 }
                 .onFailure { loginError = it.loginMessage() }
@@ -161,10 +212,11 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
 
     fun verifyCode(code: String) {
         val address = codeSentTo ?: return
-        scope.launch {
-            loading = true
+        if (loading || code.length != 6 || code.any { !it.isDigit() }) return
+        loading = true
+        sessionScope.launch {
             loginError = null
-            runCatching { api.partnerVerify(address, code) }
+            request { api.partnerVerify(address, code) }
                 .onSuccess { auth ->
                     api.setToken(auth.token)
                     sessionStorage[K_TOKEN] = auth.token
@@ -181,15 +233,25 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
 
     /** Вернуться к вводу номера. */
     fun resetLogin() {
+        if (!isAuthorized) {
+            cancelSessionWork()
+            loading = false
+        }
         codeSentTo = null
         devCode = null
         loginError = null
     }
 
     fun logout() {
-        // Сначала гасим сессию на сервере: стереть токен только у себя мало,
-        // если его успели скопировать.
-        scope.launch { runCatching { api.logout() } }
+        val departingToken = sessionStorage[K_TOKEN]
+        clearSession()
+        if (!departingToken.isNullOrBlank()) {
+            scope.launch { request { api.logoutSession(departingToken) } }
+        }
+    }
+
+    private fun clearSession() {
+        cancelSessionWork()
         api.setToken(null)
         sessionStorage.removeItem(K_TOKEN)
         merchant = null
@@ -199,29 +261,66 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         payouts = null
         reviews = null
         pickupQr = null
-        resetLogin()
+        contract = null
+        mobileSign = null
+        mobileSignJob = null
+        desktopSignJob = null
+        contractNeedsAccount = false
+        ncaLayerMissing = false
+        signError = null
+        contractError = null
+        refreshError = null
+        payoutsError = null
+        reviewsError = null
+        toast = null
+        loading = false
+        signing = false
+        mobileSignStarting = false
+        contractLoading = false
+        listingSaving = false
+        profileSaving = false
+        photoUploading = false
+        pickupSubmitting = false
+        publicationDraft.complete()
+        codeSentTo = null
+        devCode = null
+        loginError = null
     }
 
     // ── Данные ───────────────────────────────────────────────
 
     fun refresh(silent: Boolean = false) {
-        scope.launch {
-            if (!silent) loading = true
-            runCatching { api.merchantState() }
+        if (refreshing || !hasSavedSession) return
+        refreshing = true
+        if (!silent || !isAuthorized) loading = true
+        sessionScope.launch {
+            request { api.merchantState() }
                 .onSuccess { state ->
+                    refreshError = null
+                    loginError = null
                     merchant = state.merchant
                     listings = state.listings
                     orders = state.orders
                 }
-                .onFailure {
-                    // Токен протух или сервер недоступен — просим войти заново,
-                    // а не показываем пустой кабинет как рабочий.
-                    if (it is WebApiException) logout()
+                .onFailure { failure ->
+                    if (failure is WebApiException && (failure.status == 401 || failure.code == com.sarqyt.api.ErrorCode.UNAUTHORIZED)) {
+                        clearSession()
+                        loginError = t("Сессия завершилась. Войдите заново.", "Сеанс аяқталды. Қайта кіріңіз.", "Your session has expired. Sign in again.")
+                    } else {
+                        refreshError = failure.userMessage()
+                        if (!isAuthorized) loginError = refreshError
+                        refreshing = false
+                        loading = false
+                    }
+                    return@launch
                 }
-            runCatching { api.payouts() }.onSuccess { payouts = it }
+            request { api.payouts() }.onSuccess { payouts = it; payoutsError = null }
+                .onFailure { payoutsError = it.userMessage() }
             // Отзывы вместе с остальным состоянием кабинета: их читают
             // между делом, а не открывают ради них вкладку специально.
-            runCatching { api.merchantOwnReviews() }.onSuccess { reviews = it }
+            request { api.merchantOwnReviews() }.onSuccess { reviews = it; reviewsError = null }
+                .onFailure { reviewsError = it.userMessage() }
+            refreshing = false
             loading = false
         }
     }
@@ -239,9 +338,10 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      * форма живёт своей жизнью, и фотография — её поле, наравне с ценой.
      */
     fun uploadPhoto(file: File, onDone: (String) -> Unit) {
-        scope.launch {
-            photoUploading = true
-            runCatching { api.uploadPhoto(file) }
+        if (photoUploading) return
+        photoUploading = true
+        sessionScope.launch {
+            request { api.uploadPhoto(file) }
                 .onSuccess {
                     onDone(it)
                     toast = t("Фото загружено", "Фото жүктелді", "Photo uploaded")
@@ -272,9 +372,10 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         payoutAccount: PayoutAccountDto,
         onDone: () -> Unit = {},
     ) {
-        scope.launch {
-            profileSaving = true
-            runCatching {
+        if (profileSaving) return
+        profileSaving = true
+        sessionScope.launch {
+            request {
                 api.updateMerchantProfile(
                     UpdateMerchantProfileRequest(
                         name = name,
@@ -303,21 +404,25 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      * сервером сам, как только у заведения появляются БИН и счёт.
      */
     fun loadContract() {
-        scope.launch {
-            runCatching { api.merchantContract() }
+        if (contractLoading) return
+        contractLoading = true
+        contractError = null
+        sessionScope.launch {
+            request { api.merchantContract() }
                 .onSuccess {
                     contract = it
                     contractNeedsAccount = it == null
                 }
-                .onFailure { toast = it.userMessage() }
+                .onFailure { contractError = it.userMessage() }
+            contractLoading = false
         }
     }
 
     /** Скачать договор — те самые байты, которые подписываются. */
     fun downloadContract() {
         val number = contract?.number ?: return
-        scope.launch {
-            runCatching { api.merchantContractDocument() }
+        sessionScope.launch {
+            request { api.merchantContractDocument() }
                 .onSuccess { downloadBytes(it, "$number.pdf", "application/pdf") }
                 .onFailure { toast = it.userMessage() }
         }
@@ -326,8 +431,8 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     /** Скачать файл подписи: его отдают вместе с договором тому, кто проверяет. */
     fun downloadSignature() {
         val number = contract?.number ?: return
-        scope.launch {
-            runCatching { api.merchantContractSignature() }
+        sessionScope.launch {
+            request { api.merchantContractSignature() }
                 .onSuccess { downloadBytes(it, "$number.p7s", "application/pkcs7-signature") }
                 .onFailure { toast = it.userMessage() }
         }
@@ -342,12 +447,13 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      * встанет под чужой файл.
      */
     fun signContract() {
-        scope.launch {
-            signing = true
+        if (signing || mobileSignStarting || mobileSign != null || contract?.status != com.sarqyt.api.ContractStatus.PREPARED) return
+        signing = true
+        desktopSignJob = sessionScope.launch {
             signError = null
             ncaLayerMissing = false
-            runCatching {
-                val document = api.merchantContractDocument()
+            request {
+                val document = api.merchantContractDocument(forSigning = true)
                 val cms = NcaLayer.signCms(document.toBase64())
                 api.signMerchantContract(cms)
             }
@@ -362,9 +468,9 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                         is NcaLayer.NotRunning -> {
                             ncaLayerMissing = true
                             signError = t(
-                                "NCALayer не отвечает. Установите его и запустите — без него подписать ЭЦП нельзя.",
-                                "NCALayer жауап бермейді. Оны орнатып, іске қосыңыз — онсыз ЭЦҚ қою мүмкін емес.",
-                                "NCALayer is not responding. Install and start it — signing is impossible without it.",
+                                "Не удалось подключиться к NCALayer. Запустите программу и обновите страницу. Если браузер запросит доступ к локальной сети, разрешите его для этого сайта.",
+                                "NCALayer-ге қосылу мүмкін болмады. Бағдарламаны іске қосып, бетті жаңартыңыз. Браузер жергілікті желіге кіруге рұқсат сұраса, осы сайтқа рұқсат беріңіз.",
+                                "Could not connect to NCALayer. Start the application and refresh the page. If your browser asks for local network access, allow it for this site.",
                             )
                         }
                         is NcaLayer.Failed -> signError = failure.message
@@ -384,21 +490,41 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      * и нужен: связи между телефоном и этой вкладкой нет никакой.
      */
     fun startMobileSign() {
-        scope.launch {
+        if (signing || mobileSignStarting || mobileSign != null || contract?.status != com.sarqyt.api.ContractStatus.PREPARED) return
+        mobileSignStarting = true
+        mobileSignJob = sessionScope.launch {
             signError = null
             ncaLayerMissing = false
-            runCatching { api.startMobileSign() }
-                .onSuccess {
-                    mobileSign = it
-                    awaitMobileSignature(it.token)
-                }
-                .onFailure { signError = it.userMessage() }
+            try {
+                val session = request { api.startMobileSign() }.getOrThrow()
+                mobileSign = session
+                mobileSignStarting = false
+                awaitMobileSignature(session.token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mobileSign = null
+                signError = e.userMessage()
+            } finally {
+                if (currentCoroutineContext().isActive) mobileSignStarting = false
+            }
         }
     }
 
     /** Закрыть QR: человек передумал или подписал с компьютера. */
     fun cancelMobileSign() {
+        mobileSignJob?.cancel()
+        mobileSignJob = null
         mobileSign = null
+        mobileSignStarting = false
+        signError = null
+    }
+
+    fun cancelDesktopSign() {
+        desktopSignJob?.cancel()
+        desktopSignJob = null
+        signing = false
+        signError = null
     }
 
     private suspend fun awaitMobileSignature(token: String) {
@@ -406,13 +532,35 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         // одного события — это лишний слой, который придётся чинить.
         // Раз в две секунды человек не замечает задержки.
         while (mobileSign?.token == token) {
+            val expiresAt = Date.parse(mobileSign!!.expiresAt)
+            if (!expiresAt.isFinite() || Date.now() >= expiresAt) {
+                mobileSign = null
+                signError = expiredSigningMessage()
+                return
+            }
             delay(POLL_INTERVAL_MS)
-            val answer = runCatching { api.mobileSignStatus(token) }.getOrNull() ?: continue
-            when (answer.status) {
-                MobileSignStatus.WAITING -> Unit
-                MobileSignStatus.SIGNED -> {
-                    contract = answer.contract ?: contract
+            if (mobileSign?.token != token) return
+            val result = request { api.mobileSignStatus(token) }
+            if (mobileSign?.token != token) return
+            val failure = result.exceptionOrNull()
+            if (failure != null) {
+                if (failure is WebApiException && failure.status in setOf(401, 403, 404, 410)) {
                     mobileSign = null
+                    signError = if (failure.status == 404 || failure.status == 410) expiredSigningMessage() else failure.userMessage()
+                    return
+                }
+                signError = t("Не удалось проверить подпись. Повторяем проверку…", "Қолтаңбаны тексеру мүмкін болмады. Қайта тексерілуде…", "Could not check the signature. Retrying…")
+                continue
+            }
+            val answer = result.getOrThrow()
+            when (answer.status) {
+                MobileSignStatus.WAITING -> signError = null
+                MobileSignStatus.SIGNED -> {
+                    val signed = answer.contract ?: request { api.merchantContract() }.getOrThrow()
+                    check(signed?.status == com.sarqyt.api.ContractStatus.SIGNED)
+                    contract = signed
+                    mobileSign = null
+                    signError = null
                     toast = t("Договор подписан", "Шарт қол қойылды", "Contract signed")
                     return
                 }
@@ -425,11 +573,7 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
                 }
                 MobileSignStatus.EXPIRED -> {
                     mobileSign = null
-                    signError = t(
-                        "Ссылка на подписание устарела — начните заново",
-                        "Қол қою сілтемесі ескірді — қайтадан бастаңыз",
-                        "The signing link has expired — start again",
-                    )
+                    signError = expiredSigningMessage()
                     return
                 }
             }
@@ -455,8 +599,8 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     ) {
         if (listingSaving) return
         listingSaving = true
-        scope.launch {
-            runCatching {
+        sessionScope.launch {
+            request {
                 api.createListing(
                     publicationDraft.prepare(CreateListingRequest(
                         description = description,
@@ -509,8 +653,8 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     ) {
         if (listingSaving) return
         listingSaving = true
-        scope.launch {
-            runCatching {
+        sessionScope.launch {
+            request {
                 api.updateListing(
                     listingId,
                     UpdateListingRequest(
@@ -540,8 +684,8 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
     }
 
     fun withdraw(listingId: Int) {
-        scope.launch {
-            runCatching { api.withdrawListing(listingId) }
+        sessionScope.launch {
+            request { api.withdrawListing(listingId) }
                 .onSuccess {
                     val active = activeOrdersFor(listingId).size
                     toast = if (active == 0) {
@@ -576,21 +720,23 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      */
     fun confirmPickup(rawCode: String, onResult: (PickupResult) -> Unit) {
         val code = rawCode.trim().filter { it.isDigit() }
-        if (code.length < 6) return
-        scope.launch {
-            runCatching { api.confirmPickup(code) }
+        if (code.length != 6 || pickupSubmitting) return
+        pickupSubmitting = true
+        sessionScope.launch {
+            request { api.confirmPickup(code) }
                 .onSuccess { order ->
                     toast = t("Выдано: ${order.id} · ${order.customer}", "Берілді: ${order.id} · ${order.customer}", "Handed over: ${order.id} · ${order.customer}")
                     onResult(PickupResult.Ok(order))
                     refresh(silent = true)
                 }
                 .onFailure { onResult(PickupResult.Failed(it.userMessage())) }
+            pickupSubmitting = false
         }
     }
 
     fun markNoShow(orderId: String) {
-        scope.launch {
-            runCatching { api.markNoShow(orderId) }
+        sessionScope.launch {
+            request { api.markNoShow(orderId) }
                 .onSuccess {
                     toast = t("Отмечено: не забрали", "Белгіленді: алынбады", "Marked as not collected")
                     refresh(silent = true)
@@ -612,16 +758,16 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
      */
     fun loadPickupQr() {
         if (pickupQr != null) return
-        scope.launch {
-            runCatching { api.pickupQr() }
+        sessionScope.launch {
+            request { api.pickupQr() }
                 .onSuccess { pickupQr = it }
                 .onFailure { toast = it.userMessage() }
         }
     }
 
     fun rotatePickupQr() {
-        scope.launch {
-            runCatching { api.rotatePickupQr() }
+        sessionScope.launch {
+            request { api.rotatePickupQr() }
                 .onSuccess {
                     pickupQr = it
                     toast = t(
@@ -673,8 +819,18 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
             .sumOf { (it.pricePaid - it.serviceFee).coerceAtLeast(0) }
 }
 
+private fun expiredSigningMessage(): String = t(
+    "Ссылка на подписание устарела — начните заново",
+    "Қол қою сілтемесі ескірді — қайтадан бастаңыз",
+    "The signing link has expired — start again",
+)
+
 private fun Throwable.userMessage(): String = when (this) {
-    is WebApiException -> apiErrorText(code, message)
+    // Validation messages are written for the partner: they identify the
+    // certificate, business ID or field that needs attention. Preserve them.
+    is WebApiException -> if (code in setOf(com.sarqyt.api.ErrorCode.VALIDATION, com.sarqyt.api.ErrorCode.FORBIDDEN) && message.isNotBlank()) {
+        message
+    } else apiErrorText(code, message)
     else -> t("Нет связи с сервером", "Сервермен байланыс жоқ", "No connection to the server")
 }
 
