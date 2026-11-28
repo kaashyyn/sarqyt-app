@@ -1115,9 +1115,13 @@ private fun Tab.label(): String = when (this) {
 }
 
 /**
- * Нижняя навигация: плавающая белая «таблетка» с мягкой тенью. Выбранная
- * вкладка подсвечена мятной плашкой и зелёным цветом, остальные — тёмно-
- * серые. У корзины — число товаров, у заказов — точка, пока есть активный.
+ * Нижняя навигация: плавающая белая «таблетка» с мягкой тенью.
+ *
+ * Выбранную вкладку отмечает одна мятная плашка, которая переезжает под
+ * неё пружиной. Цвета плашек не анимируются: переход «мятный →
+ * прозрачный» шёл через серый, и при переключении мигали серые пятна.
+ * Панель прижата к полоске «домой», а не стоит над ней на полный отступ.
+ * У корзины — число товаров, у заказов — точка, пока есть активный.
  */
 @Composable
 private fun SarqytBottomNav(
@@ -1127,15 +1131,24 @@ private fun SarqytBottomNav(
     onTabSelect: (Tab) -> Unit,
 ) {
     val barShape = RoundedCornerShape(28.dp)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val inset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    // На iPhone полоска «домой» занимает 34 dp; панели хватает половины.
+    val bottom = if (inset > 0.dp) (inset - 16.dp).coerceAtLeast(6.dp) else 8.dp
+    val selectedIndex = Tab.entries.indexOf(currentTab)
+    val indicator by androidx.compose.animation.core.animateFloatAsState(
+        selectedIndex.toFloat(),
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f),
+        label = "tabIndicator",
+    )
     Box(
         Modifier
             .fillMaxWidth()
             .background(Color.White)
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottom),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
+        BoxWithConstraints(
             Modifier
                 .widthIn(max = SarqytReadableWidth)
                 .fillMaxWidth()
@@ -1144,47 +1157,47 @@ private fun SarqytBottomNav(
                 .background(Color.White)
                 .border(1.dp, Color(0xFFF0F0F0), barShape)
                 .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Tab.entries.forEach { tab ->
-                val selected = tab == currentTab
-                val tint by androidx.compose.animation.animateColorAsState(
-                    if (selected) Sq.GreenText else Color(0xFF4B5563),
-                    label = "tabTint",
-                )
-                val pill by androidx.compose.animation.animateColorAsState(
-                    if (selected) Sq.Mint else Color.Transparent,
-                    label = "tabPill",
-                )
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(pill)
-                        .clickable(
-                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                            indication = null,
-                        ) { onTabSelect(tab) }
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    BadgedBox(
-                        badge = {
-                            when {
-                                tab == Tab.CART && cartCount > 0 -> Badge(containerColor = Sq.Green) {
-                                    Text(cartCount.coerceAtMost(99).toString(), color = Color.White, fontSize = 10.sp)
-                                }
-                                tab == Tab.ORDERS && orderCount > 0 -> Badge(containerColor = Sq.Red)
-                            }
-                        },
+            val slot = maxWidth / Tab.entries.size
+            Box(
+                Modifier
+                    .offset(x = slot * indicator)
+                    .width(slot)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Sq.Mint),
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Tab.entries.forEach { tab ->
+                    val selected = tab == currentTab
+                    val tint = if (selected) Sq.GreenText else Color(0xFF4B5563)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                            ) { onTabSelect(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
-                        Icon(tab.icon, contentDescription = tab.label(), tint = tint, modifier = Modifier.size(24.dp))
+                        BadgedBox(
+                            badge = {
+                                when {
+                                    tab == Tab.CART && cartCount > 0 -> Badge(containerColor = Sq.Green) {
+                                        Text(cartCount.coerceAtMost(99).toString(), color = Color.White, fontSize = 10.sp)
+                                    }
+                                    tab == Tab.ORDERS && orderCount > 0 -> Badge(containerColor = Sq.Red)
+                                }
+                            },
+                        ) {
+                            Icon(tab.icon, contentDescription = tab.label(), tint = tint, modifier = Modifier.size(24.dp))
+                        }
+                        // Вес шрифта одинаковый у всех: жирная подпись у
+                        // выбранной вкладки меняла ширину, и текст прыгал.
+                        Text(tab.label(), color = tint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = SqMedium, maxLines = 1)
                     }
-                    Text(
-                        tab.label(), color = tint, fontSize = 11.sp, lineHeight = 14.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else SqMedium, maxLines = 1,
-                    )
                 }
             }
         }

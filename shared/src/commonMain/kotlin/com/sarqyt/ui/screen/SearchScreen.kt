@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -163,7 +164,8 @@ fun SearchScreen(
                         body = if (emptyBoxes) t("Загляните в «Рестораны» — там все заведения. Боксы обычно появляются к вечеру.", "«Мейрамханалар» бөлімін қараңыз — онда барлық мекеме бар. Бокстар әдетте кешке қарай шығады.", "Check Restaurants for all venues. Boxes usually appear towards the evening.")
                         else t("Попробуйте другое слово или снимите фильтры.", "Басқа сөзді байқап көріңіз немесе сүзгілерді алып тастаңыз.", "Try another word or clear the filters."),
                         imageSize = 120.dp,
-                        modifier = Modifier.padding(top = 24.dp),
+                        // По центру свободного места, а не прилипшим к фильтрам.
+                        modifier = Modifier.fillParentMaxHeight(0.75f).wrapContentHeight(Alignment.CenterVertically),
                     )
                 }
             }
