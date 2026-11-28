@@ -66,6 +66,8 @@ fun SearchScreen(
     query: String,
     onQueryChange: (String) -> Unit,
     listings: List<Listing>,
+    /** Все заведения города, в том числе без боксов сегодня: для «Рестораны». */
+    venues: List<HomeVenue>,
     venueImages: Map<String, String>,
     origin: GeoPoint,
     hasLocation: Boolean,
@@ -90,11 +92,12 @@ fun SearchScreen(
             SearchMode.ALL -> listings
             SearchMode.DEALS -> listings.filter { it.discountPercent >= 50 }
             // Одна карточка на заведение: лучшая из того, что ещё продаётся.
-            SearchMode.VENUES -> listings.groupBy { it.venueKey }.values.map { group ->
-                group.firstOrNull { !it.soldOut } ?: group.first()
-            }
+            // Заведения идут отдельным списком [venues].
+            SearchMode.VENUES -> emptyList()
         }
     }
+    val count = if (mode == SearchMode.VENUES) venues.size else shown.size
+    val nothingToday = query.isBlank() && !filtersActive
 
     Column(modifier.fillMaxSize().background(Color.White).statusBarsPadding().imePadding()) {
         Row(
@@ -144,18 +147,37 @@ fun SearchScreen(
             item {
                 Text(
                     if (query.isBlank()) t("Рекомендуем для вас", "Сізге ұсынамыз", "Recommended for you")
-                    else t("Нашли: ${shown.size}", "Табылды: ${shown.size}", "Found: ${shown.size}"),
+                    else t("Нашли: $count", "Табылды: $count", "Found: $count"),
                     color = Color.Black, fontSize = 16.sp, fontWeight = SqMedium,
                 )
             }
-            if (shown.isEmpty()) {
+            if (count == 0) {
                 item {
+                    // Без запроса и фильтров пусто не потому, что «не нашли»:
+                    // сегодня просто ещё никто не выложил боксы.
+                    val emptyBoxes = nothingToday && mode != SearchMode.VENUES
                     SqEmptyState(
                         image = Res.drawable.sq_cat_think,
-                        title = t("Ничего не нашли", "Ештеңе табылмады", "Nothing found"),
-                        body = t("Попробуйте другое слово или снимите фильтры.", "Басқа сөзді байқап көріңіз немесе сүзгілерді алып тастаңыз.", "Try another word or clear the filters."),
+                        title = if (emptyBoxes) t("Сегодня боксов пока нет", "Бүгін әзірге бокс жоқ", "No boxes yet today")
+                        else t("Ничего не нашли", "Ештеңе табылмады", "Nothing found"),
+                        body = if (emptyBoxes) t("Загляните в «Рестораны» — там все заведения. Боксы обычно появляются к вечеру.", "«Мейрамханалар» бөлімін қараңыз — онда барлық мекеме бар. Бокстар әдетте кешке қарай шығады.", "Check Restaurants for all venues. Boxes usually appear towards the evening.")
+                        else t("Попробуйте другое слово или снимите фильтры.", "Басқа сөзді байқап көріңіз немесе сүзгілерді алып тастаңыз.", "Try another word or clear the filters."),
                         imageSize = 120.dp,
                         modifier = Modifier.padding(top = 24.dp),
+                    )
+                }
+            }
+            if (mode == SearchMode.VENUES) {
+                items(venues, key = { "venue-${it.id}" }) { venue ->
+                    HomeVenueCard(
+                        venue = venue,
+                        origin = origin,
+                        hasLocation = hasLocation,
+                        onClick = {
+                            keyboard?.hide()
+                            onVenueClick(venue.anyListing)
+                        },
+                        width = null,
                     )
                 }
             }
@@ -168,7 +190,7 @@ fun SearchScreen(
                     imageHeight = 112.dp,
                     onClick = {
                         keyboard?.hide()
-                        if (mode == SearchMode.VENUES) onVenueClick(listing) else onListingClick(listing)
+                        onListingClick(listing)
                     },
                 )
             }

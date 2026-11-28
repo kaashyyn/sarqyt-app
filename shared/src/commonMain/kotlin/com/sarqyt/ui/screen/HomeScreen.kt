@@ -732,10 +732,18 @@ private fun newsDate(epochSeconds: Long): String {
 
 /** Заведение: обложка, логотип, название, категория, расстояние и оценка. */
 @Composable
-private fun HomeVenueCard(venue: HomeVenue, origin: GeoPoint, hasLocation: Boolean, onClick: () -> Unit) {
+internal fun HomeVenueCard(
+    venue: HomeVenue,
+    origin: GeoPoint,
+    hasLocation: Boolean,
+    onClick: () -> Unit,
+    width: Dp? = 272.dp,
+    modifier: Modifier = Modifier,
+) {
     HomeCard(
-        width = 272.dp,
+        width = width,
         onClick = onClick,
+        modifier = modifier,
         photo = {
             AsyncImage(venue.coverUrl, venue.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(Sq.Field))
             if (venue.boxesLeft <= 0) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.35f)))

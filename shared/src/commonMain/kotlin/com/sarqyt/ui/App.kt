@@ -482,7 +482,9 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         if (quick == null) base else base.filter { quick.matches(it, uiState::isFavourite) }
     }
     val hasLocation = uiState.userLocation != null
-    val homeVenues = remember(uiState.venues, uiState.listings, uiState.origin, hasLocation) {
+    // Все заведения города, включая те, у кого сегодня боксов нет: их
+    // показывает «Все» у подборки «Заведения рядом». На главной — первые 20.
+    val allVenues = remember(uiState.venues, uiState.listings, uiState.origin, hasLocation) {
         val byVenue = uiState.listings.groupBy { it.merchantId }
         val venues = uiState.venues.map { venue ->
             val own = byVenue[venue.id].orEmpty()
@@ -511,7 +513,13 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                     .thenByDescending { if (it.reviewCount > 0) it.rating else 0f }
                     .thenByDescending { it.reviewCount },
             )
-        }.take(20)
+        }
+    }
+    val homeVenues = remember(allVenues) { allVenues.take(20) }
+    val searchVenues = remember(allVenues, uiState.query, lang) {
+        val q = uiState.query.trim()
+        if (q.isBlank()) allVenues
+        else allVenues.filter { it.name.contains(q, ignoreCase = true) || it.category.title(lang).contains(q, ignoreCase = true) }
     }
     val address = uiState.userAddress ?: uiState.selectedCity.title()
 
@@ -545,9 +553,9 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         CatalogSort.DISTANCE -> t("Ближе", "Жақынырақ", "Nearest")
     }
 
-    fun openSearch(sort: CatalogSort?, focus: Boolean) {
+    fun openSearch(sort: CatalogSort?, focus: Boolean, mode: SearchMode = SearchMode.ALL) {
         if (sort != null) catalogFilter = catalogFilter.copy(sort = sort)
-        searchMode = SearchMode.ALL
+        searchMode = mode
         searchAutoFocus = focus
         showSearch = true
     }
@@ -616,10 +624,13 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                             onQuickFilter = { quickFilter = it },
                             onListingClick = { viewModel.selectListing(it) },
                             onSeeAll = { section ->
-                                openSearch(
-                                    if (section == HomeSection.NEARBY) CatalogSort.DISTANCE else CatalogSort.POPULAR,
-                                    focus = false,
-                                )
+                                // «Заведения рядом → Все» — список заведений, а не
+                                // боксов: вечером боксов может не быть ни у кого.
+                                if (section == HomeSection.NEARBY) {
+                                    openSearch(CatalogSort.DISTANCE, focus = false, mode = SearchMode.VENUES)
+                                } else {
+                                    openSearch(CatalogSort.POPULAR, focus = false)
+                                }
                             },
                             onVenueClick = { viewModel.openVenue(it) },
                             onMapClick = { showMap = true },
@@ -768,6 +779,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 query = uiState.query,
                 onQueryChange = viewModel::setQuery,
                 listings = catalog,
+                venues = searchVenues,
                 venueImages = venueImages,
                 origin = uiState.origin,
                 hasLocation = uiState.userLocation != null,
@@ -1086,7 +1098,7 @@ private fun PaymentStatusDialog(
 }
 
 enum class Tab(val icon: ImageVector) {
-    FEED(SqUi.Compass),
+    FEED(SqUi.Home),
     ORDERS(SqUi.Orders),
     CART(SqUi.Basket),
     PROFILE(SqUi.User),
@@ -1103,9 +1115,9 @@ private fun Tab.label(): String = when (this) {
 }
 
 /**
- * Нижняя навигация макета: иконка 24 dp и подпись 12 Medium. Активная —
- * чёрная, остальные серые #9CA4AF; плашки-индикатора Material нет.
- * У корзины — число товаров, у заказов — точка, пока есть активный.
+ * Нижняя навигация: плавающая белая «таблетка» с мягкой тенью. Выбранная
+ * вкладка подсвечена мятной плашкой и зелёным цветом, остальные — тёмно-
+ * серые. У корзины — число товаров, у заказов — точка, пока есть активный.
  */
 @Composable
 private fun SarqytBottomNav(
@@ -1114,29 +1126,48 @@ private fun SarqytBottomNav(
     cartCount: Int,
     onTabSelect: (Tab) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().background(Color.White)) {
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFFF1F1F1)))
+    val barShape = RoundedCornerShape(28.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Row(
             Modifier
-                .navigationBarsPadding()
                 .widthIn(max = SarqytReadableWidth)
                 .fillMaxWidth()
-                .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 16.dp)
-                .padding(top = 8.dp, bottom = 6.dp),
+                .shadow(16.dp, barShape, ambientColor = Color(0x22000000), spotColor = Color(0x22000000))
+                .clip(barShape)
+                .background(Color.White)
+                .border(1.dp, Color(0xFFF0F0F0), barShape)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Tab.entries.forEach { tab ->
                 val selected = tab == currentTab
-                val tint = if (selected) Sq.Ink else Sq.Muted
+                val tint by androidx.compose.animation.animateColorAsState(
+                    if (selected) Sq.GreenText else Color(0xFF4B5563),
+                    label = "tabTint",
+                )
+                val pill by androidx.compose.animation.animateColorAsState(
+                    if (selected) Sq.Mint else Color.Transparent,
+                    label = "tabPill",
+                )
                 Column(
                     Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(pill)
                         .clickable(
                             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                             indication = null,
-                        ) { onTabSelect(tab) },
+                        ) { onTabSelect(tab) }
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     BadgedBox(
                         badge = {
@@ -1150,7 +1181,10 @@ private fun SarqytBottomNav(
                     ) {
                         Icon(tab.icon, contentDescription = tab.label(), tint = tint, modifier = Modifier.size(24.dp))
                     }
-                    Text(tab.label(), color = tint, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = SqMedium, maxLines = 1)
+                    Text(
+                        tab.label(), color = tint, fontSize = 11.sp, lineHeight = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else SqMedium, maxLines = 1,
+                    )
                 }
             }
         }

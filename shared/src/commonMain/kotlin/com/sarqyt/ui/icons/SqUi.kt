@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
  * и признаки заливки/обводки.
  */
 object SqUi {
+    val Home: ImageVector by lazy { vec(24.0f, 24.0f, P("M10 19v-5h4v5c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-7h1.7c.46 0 .68-.57.33-.87L12.67 3.6c-.38-.34-.96-.34-1.34 0l-8.36 7.53c-.34.3-.13.87.33.87H5v7c0 .55.45 1 1 1h3c.55 0 1-.45 1-1z", fill = true, stroke = 0f, evenOdd = false)) }
     val Compass: ImageVector by lazy { vec(24.0f, 24.0f, P("M2 12C2 6.477 6.477 2 12 2s10 4.477 10 10s-4.477 10-10 10S2 17.523 2 12m14.243-4.243L9.879 9.88l-2.122 6.364l6.364-2.122l2.122-6.364z", fill = true, stroke = 0f, evenOdd = true)) }
     val Orders: ImageVector by lazy { vec(24.0f, 24.0f, P("M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zm5 1a1 1 0 0 0 0 2h8a1 1 0 1 0 0-2zm0 4a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2zm0 4a1 1 0 1 0 0 2h4a1 1 0 1 0 0-2z", fill = true, stroke = 0f, evenOdd = true)) }
     val Basket: ImageVector by lazy { vec(24.0f, 24.0f, P("M9.612 6.084C9.16 6.711 9 7.494 9 8v1h6V8c0-.507-.16-1.289-.611-1.916C13.974 5.508 13.274 5 12 5s-1.974.508-2.388 1.084M17 9V8c0-.827-.24-2.044-.988-3.084C15.226 3.825 13.926 3 12 3s-3.226.825-4.012 1.916C7.24 5.956 7 7.173 7 8v1H3a1 1 0 0 0 0 2h.095l.91 9.1A1 1 0 0 0 5 21h14a1 1 0 0 0 .995-.9l.91-9.1H21a1 1 0 1 0 0-2zm-8 5a1 1 0 1 0-2 0v2a1 1 0 1 0 2 0zm4 0a1 1 0 1 0-2 0v2a1 1 0 1 0 2 0zm4 0a1 1 0 1 0-2 0v2a1 1 0 1 0 2 0z", fill = true, stroke = 0f, evenOdd = true)) }
