@@ -46,6 +46,7 @@ import com.sarqyt.ui.icons.SqIcons
 import com.sarqyt.ui.icons.SqUi
 import com.sarqyt.platform.shareText
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
 import com.sarqyt.ui.screen.*
 import com.sarqyt.ui.i18n.LocalLang
 import com.sarqyt.ui.i18n.t
@@ -541,9 +542,9 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
 
     val shareCartText = t("Смотри, что я нашёл в Sarqyt", "Sarqyt-тан не таптым, қара", "Look what I found on Sarqyt")
     val inviteText = t(
-        "Спасаю еду со скидкой до 70% в Sarqyt — присоединяйся: https://sarqytapp.com",
-        "Sarqyt-та тағамды 70%-ға дейін жеңілдікпен құтқарамын — қосыл: https://sarqytapp.com",
-        "I rescue food at up to 70% off with Sarqyt — join me: https://sarqytapp.com",
+        "Спасаю еду со скидкой до 66% в Sarqyt — присоединяйся: https://sarqytapp.com",
+        "Sarqyt-та тағамды 66%-ға дейін жеңілдікпен құтқарамын — қосыл: https://sarqytapp.com",
+        "I rescue food at up to 66% off with Sarqyt — join me: https://sarqytapp.com",
     )
     val sortLabel = when (catalogFilter.sort) {
         CatalogSort.POPULAR -> t("Сортировка", "Сұрыптау", "Sort")
@@ -582,10 +583,17 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
+        // Слои, закрытые целиком, не рисуем: вкладки под поиском или картой
+        // и всё, что под полностью открытым заведением. Раньше главная со
+        // всеми картинками и тенями рисовалась каждый кадр, хотя её не видно.
+        val tabsCovered = showSearch || showMap
+        val venueCovers = { shownVenue != null && venueSlide.value == 0f }
         Scaffold(
-            modifier = Modifier.graphicsLayer {
-                if (shownVenue != null) translationX = -(1f - venueSlide.value) * size.width
-            },
+            modifier = Modifier
+                .graphicsLayer {
+                    if (shownVenue != null) translationX = -(1f - venueSlide.value) * size.width
+                }
+                .drawWithContent { if (!tabsCovered && !venueCovers()) drawContent() },
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 SarqytBottomNav(
@@ -741,6 +749,58 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         // ── Полноэкранные слои поверх вкладок ──
         // Слои, а не ранний выход из функции: шторки ниже (карточка товара,
         // оформление) должны открываться и над поиском, и над картой.
+        // Поиск и карта остаются под страницей заведения и уезжают влево
+        // вместе с ней. Раньше они скрывались, пока заведение открыто, и
+        // на въезде и выезде под ним мелькала главная.
+        val underVenue = Modifier
+            .graphicsLayer {
+                if (shownVenue != null) translationX = -(1f - venueSlide.value) * size.width
+            }
+            .drawWithContent { if (!venueCovers()) drawContent() }
+        if (showSearch) {
+            SarqytBackHandler(enabled = shownVenue == null) { closeSearch() }
+            SearchScreen(
+                query = uiState.query,
+                onQueryChange = viewModel::setQuery,
+                listings = catalog,
+                venues = searchVenues,
+                venueImages = venueImages,
+                origin = uiState.origin,
+                hasLocation = uiState.userLocation != null,
+                mode = searchMode,
+                onModeChange = { searchMode = it },
+                filtersActive = catalogFilter.copy(sort = CatalogSort.POPULAR).isActive,
+                onOpenFilters = { showFilters = true },
+                onOpenSort = { showFilters = true },
+                sortLabel = sortLabel,
+                autoFocus = searchAutoFocus,
+                onListingClick = { viewModel.selectListing(it) },
+                onVenueClick = { viewModel.openVenue(it) },
+                onClose = { closeSearch() },
+                modifier = underVenue,
+            )
+        }
+
+        if (showMap) {
+            SarqytBackHandler(enabled = shownVenue == null) { showMap = false }
+            Box(underVenue.fillMaxSize().background(Color.White)) {
+                MapScreen(listings = catalog, onListingClick = { viewModel.selectListing(it) })
+                Box(
+                    Modifier
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                        .size(40.dp)
+                        .shadow(8.dp, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .clickable { showMap = false },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SqChevron(rotation = -90f, tint = Sq.Ink)
+                }
+            }
+        }
+
         shownVenue?.let { venue ->
             SarqytBackHandler(enabled = uiState.selectedVenue != null) { viewModel.closeVenue() }
             val venueListings = remember(uiState.listings, venue.venueKey) { uiState.venueListings(venue.venueKey) }
@@ -770,49 +830,6 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                     reviewReports = uiState.reviewReports,
                     modifier = Modifier.fillMaxSize(),
                 )
-            }
-        }
-
-        if (showSearch && shownVenue == null) {
-            SarqytBackHandler { closeSearch() }
-            SearchScreen(
-                query = uiState.query,
-                onQueryChange = viewModel::setQuery,
-                listings = catalog,
-                venues = searchVenues,
-                venueImages = venueImages,
-                origin = uiState.origin,
-                hasLocation = uiState.userLocation != null,
-                mode = searchMode,
-                onModeChange = { searchMode = it },
-                filtersActive = catalogFilter.copy(sort = CatalogSort.POPULAR).isActive,
-                onOpenFilters = { showFilters = true },
-                onOpenSort = { showFilters = true },
-                sortLabel = sortLabel,
-                autoFocus = searchAutoFocus,
-                onListingClick = { viewModel.selectListing(it) },
-                onVenueClick = { viewModel.openVenue(it) },
-                onClose = { closeSearch() },
-            )
-        }
-
-        if (showMap && shownVenue == null) {
-            SarqytBackHandler { showMap = false }
-            Box(Modifier.fillMaxSize().background(Color.White)) {
-                MapScreen(listings = catalog, onListingClick = { viewModel.selectListing(it) })
-                Box(
-                    Modifier
-                        .statusBarsPadding()
-                        .padding(16.dp)
-                        .size(40.dp)
-                        .shadow(8.dp, RoundedCornerShape(10.dp))
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White)
-                        .clickable { showMap = false },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SqChevron(rotation = -90f, tint = Sq.Ink)
-                }
             }
         }
 

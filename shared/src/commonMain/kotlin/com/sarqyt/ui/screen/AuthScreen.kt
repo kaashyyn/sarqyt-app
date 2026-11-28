@@ -73,7 +73,7 @@ private val CARD_OVERLAP = 30.dp
  * @param title заголовок формы; null — «Вход в Sarqyt» покупательского приложения
  * @param subtitle строка под заголовком; null — про код на почту
  * @param tagline подпись под локапом в шапке
- * @param banner плашка в шапке; null — витринная «до −70%». Кабинету партнёра
+ * @param banner плашка в шапке; null — витринная «до −66%». Кабинету партнёра
  *   она не подходит: скидка — это про покупателя, а не про заведение
  * @param dismissLabel подпись ссылки выхода; null — «Продолжить без аккаунта»
  */
@@ -539,7 +539,7 @@ private fun DiscountBanner() {
     ) {
         Icon(SqIcons.ShoppingBasket, contentDescription = null, tint = SarqytGreenLight, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
-        Text(t("До −70% на еду рядом", "Жақын тағамға −70% дейін", "Up to −70% on food nearby"), color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(t("До −66% на еду рядом", "Жақын тағамға −66% дейін", "Up to −66% on food nearby"), color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, modifier = Modifier.weight(1f))
         Icon(SqIcons.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
     }
 }
