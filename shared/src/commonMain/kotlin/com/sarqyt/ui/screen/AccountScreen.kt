@@ -173,7 +173,10 @@ fun AccountScreen(
             SqMenuRow(t("Условия использования", "Пайдалану шарттары", "Terms of use"), { openUrl("https://sarqytapp.com/legal") })
             SqMenuRow(t("Выбор языка: ", "Тіл: ", "Language: ") + language.code.uppercase(), { sheet = AccountSheet.LANGUAGE })
             if (!isGuest) {
-                SqMenuRow(t("Выйти из аккаунта", "Аккаунттан шығу", "Sign out"), { confirmLogout = true }, divider = false)
+                SqMenuRow(t("Выйти из аккаунта", "Аккаунттан шығу", "Sign out"), { confirmLogout = true })
+                // Apple 5.1.1(v): удаление должно находиться без поиска, поэтому
+                // оно на самом экране профиля, а не в листе «О приложении».
+                SqMenuRow(t("Удалить аккаунт", "Аккаунтты жою", "Delete account"), { confirmDelete = true }, color = Sq.Red, divider = false)
             }
             Spacer(Modifier.height(20.dp))
             CommunityLinks()
@@ -205,10 +208,7 @@ fun AccountScreen(
                 }
             }
             SqMenuRow(t("Политика конфиденциальности", "Құпиялық саясаты", "Privacy policy"), { openUrl("https://sarqytapp.com/privacy") })
-            SqMenuRow(t("Сайт Sarqyt", "Sarqyt сайты", "Sarqyt website"), { openUrl("https://sarqytapp.com") }, divider = !isGuest)
-            if (!isGuest) {
-                SqMenuRow(t("Удалить аккаунт", "Аккаунтты жою", "Delete account"), { confirmDelete = true }, color = Sq.Red, divider = false)
-            }
+            SqMenuRow(t("Сайт Sarqyt", "Sarqyt сайты", "Sarqyt website"), { openUrl("https://sarqytapp.com") }, divider = false)
             Text(
                 "Sarqyt" + if (AppConfig.appVersion.isNotBlank()) " ${AppConfig.appVersion}" else "",
                 color = Sq.Muted, fontSize = 12.sp,
