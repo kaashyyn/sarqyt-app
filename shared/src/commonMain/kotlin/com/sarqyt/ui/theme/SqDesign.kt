@@ -95,6 +95,12 @@ object Sq {
     val Muted = Color(0xFF9CA4AF)
     val Field = Color(0xFFF8F8F8)
     val Divider = Color(0xFFF2F2F2)
+    /** Невыбранная вкладка нижней панели. */
+    val TabIdle = Color(0xFF4B5563)
+    /** Рамка плавающей нижней панели. */
+    val BarBorder = Color(0xFFF0F0F0)
+    /** Мягкая тень плавающих элементов. */
+    val SoftShadow = Color(0x22000000)
     val Red = Color(0xFFF33636)
     val Disabled = Color(0xFFD9D9D9)
     val DisabledText = Color(0xFF9CA4AF)

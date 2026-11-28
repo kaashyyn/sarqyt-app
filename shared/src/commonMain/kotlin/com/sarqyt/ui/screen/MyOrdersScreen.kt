@@ -136,9 +136,9 @@ fun MyOrdersScreen(
                         image = Res.drawable.sq_cat_bag,
                         title = t("Активных заказов нет", "Белсенді тапсырыстар жоқ", "No active orders"),
                         body = t(
-                            "Загляните на главную — там боксы дня со скидкой до 66%.",
-                            "Басты бетке кіріңіз — онда 66%-ға дейін жеңілдікпен күн бокстары.",
-                            "Check the home screen — today's boxes are up to 66% off.",
+                            "Загляните на главную — там заведения рядом и боксы дня со скидкой.",
+                            "Басты бетке кіріңіз — онда жақын мекемелер мен жеңілдікті күн бокстары.",
+                            "Check the home screen for venues nearby and today's discounted boxes.",
                         ),
                         imageSize = 150.dp,
                         button = t("Перейти к покупкам", "Сатып алуға өту", "Start shopping"),

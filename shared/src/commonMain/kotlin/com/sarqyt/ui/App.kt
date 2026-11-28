@@ -1152,10 +1152,10 @@ private fun SarqytBottomNav(
             Modifier
                 .widthIn(max = SarqytReadableWidth)
                 .fillMaxWidth()
-                .shadow(16.dp, barShape, ambientColor = Color(0x22000000), spotColor = Color(0x22000000))
+                .shadow(16.dp, barShape, ambientColor = Sq.SoftShadow, spotColor = Sq.SoftShadow)
                 .clip(barShape)
                 .background(Color.White)
-                .border(1.dp, Color(0xFFF0F0F0), barShape)
+                .border(1.dp, Sq.BarBorder, barShape)
                 .padding(6.dp),
         ) {
             val slot = maxWidth / Tab.entries.size
@@ -1163,18 +1163,18 @@ private fun SarqytBottomNav(
                 Modifier
                     .offset(x = slot * indicator)
                     .width(slot)
-                    .height(56.dp)
+                    .height(TabItemHeight)
                     .clip(RoundedCornerShape(22.dp))
                     .background(Sq.Mint),
             )
             Row(Modifier.fillMaxWidth()) {
                 Tab.entries.forEach { tab ->
                     val selected = tab == currentTab
-                    val tint = if (selected) Sq.GreenText else Color(0xFF4B5563)
+                    val tint = if (selected) Sq.GreenText else Sq.TabIdle
                     Column(
                         Modifier
                             .weight(1f)
-                            .height(56.dp)
+                            .height(TabItemHeight)
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null,
@@ -1245,6 +1245,9 @@ private fun BoxScope.ConnectionBanner(status: ConnectionStatus) {
         )
     }
 }
+
+/** Высота вкладки и бегущей под ней плашки. */
+private val TabItemHeight = 56.dp
 
 /** Въезд и уезд страницы заведения. */
 private const val VENUE_SLIDE_MS = 320
