@@ -266,6 +266,8 @@ private fun VenueReviewsSheet(
         shape = Sq.SheetShape,
         containerColor = Color.White,
         scrimColor = Sq.Scrim,
+        // Без верхнего отступа: он зависит от положения шторки и раскачивает её.
+        contentWindowInsets = com.sarqyt.ui.theme.SqSheetInsets,
     ) {
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = sqSheetHeight(0.85f))) {
             item {

@@ -100,18 +100,17 @@ xcrun simctl launch "iPhone 17" com.sarqytapp
 #    App Store Connect не принимает второй раз ту же пару версия+сборка.
 
 # 2. Архив
+# Подпись автоматическая. Ручной профиль «Sarqyt App Store» больше не
+# годится: в нём нет пушей (aps-environment), а пакеты Firebase из SPM
+# не принимают заданный вручную профиль.
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
   -destination 'generic/platform=iOS' -archivePath ~/Desktop/Sarqyt.xcarchive \
-  CODE_SIGN_STYLE=Manual \
-  CODE_SIGN_IDENTITY="Apple Distribution" \
-  PROVISIONING_PROFILE_SPECIFIER="Sarqyt App Store" \
-  DEVELOPMENT_TEAM=XJKVN53Y82 \
-  archive
+  -allowProvisioningUpdates archive
 
 # 3. Экспорт с загрузкой (destination=upload в ExportOptions.plist)
 xcodebuild -exportArchive -archivePath ~/Desktop/Sarqyt.xcarchive \
   -exportOptionsPlist store/appstore/ExportOptions.plist \
-  -exportPath ~/Desktop/sarqyt-export
+  -exportPath ~/Desktop/sarqyt-export -allowProvisioningUpdates
 ```
 
 Авторизацию берёт аккаунт, подключённый в Xcode. Рядом лежит

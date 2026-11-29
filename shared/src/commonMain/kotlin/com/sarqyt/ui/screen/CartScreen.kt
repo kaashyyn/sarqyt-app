@@ -33,9 +33,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +66,9 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.icons.SqUi
 import com.sarqyt.ui.theme.Sq
 import com.sarqyt.ui.theme.sqSheetHeight
+import com.sarqyt.ui.theme.SqSheetInsets
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import com.sarqyt.ui.theme.SqButton
 import com.sarqyt.ui.theme.SqDiscountBadge
 import com.sarqyt.ui.theme.SqDottedRow
@@ -252,6 +260,30 @@ fun CheckoutSheet(
     val fee = lines.sumOf { it.listing.serviceFee * it.qty }
     val total = goods + fee
     val old = lines.sumOf { maxOf(it.listing.oldPrice, it.listing.price) * it.qty } + fee
+    // Крестик сначала уводит шторку вниз, потом закрывает — как в ItemSheet.
+    val scope = rememberCoroutineScope()
+    val dismiss by rememberUpdatedState(onDismiss)
+    var closing by remember { mutableStateOf(false) }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                try {
+                    sheetState.hide()
+                    dismiss()
+                } finally {
+                    closing = false
+                }
+            }
+        }
+    }
+    // Карта создаётся, когда шторка доехала, чтобы не отнимать кадры у анимации.
+    var mapReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { sheetState.currentValue == SheetValue.Expanded && sheetState.targetValue == SheetValue.Expanded }
+            .first { it }
+        mapReady = true
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -260,6 +292,7 @@ fun CheckoutSheet(
         containerColor = Color.White,
         scrimColor = Sq.Scrim,
         dragHandle = null,
+        contentWindowInsets = SqSheetInsets,
     ) {
         // Без «резиновой» прокрутки: на iOS она спорит с жестом самой
         // шторки — тянешь список, а едет вся карточка.
@@ -267,7 +300,7 @@ fun CheckoutSheet(
             SqTopBar(
                 title = t("Оформление заказа", "Тапсырысты рәсімдеу", "Checkout"),
                 navIcon = SqUi.Close,
-                onNav = onDismiss,
+                onNav = close,
                 navDescription = t("Закрыть", "Жабу", "Close"),
                 modifier = Modifier.padding(top = 8.dp),
             )
@@ -276,7 +309,12 @@ fun CheckoutSheet(
             ) {
                 PickupPlaces(groups.map { it.first().listing }, venueImages)
                 Spacer(Modifier.height(12.dp))
-                MapPreview(groups.map { it.first().listing }, Modifier.fillMaxWidth().height(117.dp))
+                val places = remember(groups) { groups.map { it.first().listing } }
+                if (mapReady) {
+                    MapPreview(places, Modifier.fillMaxWidth().height(117.dp))
+                } else {
+                    Box(Modifier.fillMaxWidth().height(117.dp).clip(Sq.Shape).background(Sq.Field))
+                }
                 Spacer(Modifier.height(8.dp))
                 // Заведений несколько — по кнопке на каждое: одна кнопка
                 // открыла бы на карте только первое из них.

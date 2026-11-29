@@ -398,16 +398,14 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     // Оплата прошла — поверх приложения экран «Заказ оформлен».
     var orderPlaced by rememberSaveable { mutableStateOf(false) }
 
-    var showDetailSheet by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
     var showCitySheet by remember { mutableStateOf(false) }
     var showSessionsSheet by remember { mutableStateOf(false) }
     var returnToCheckoutAfterAuth by remember { mutableStateOf(false) }
-    val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val checkoutSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val citySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sessionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val reviewSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Состояния шторок создаются внутри их `if`, а не здесь: шторка, которую
+    // убрали из композиции открытой (крестик, выбор города, оплата), иначе
+    // оставляла состояние «открыта», и следующее открытие появлялось за один
+    // кадр без анимации выезда.
 
     // Гостя отправили входить с «Оформить заказ» — после входа
     // возвращаем его ровно туда, а не на главную.
@@ -419,10 +417,6 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         } else if (uiState.authPrompt == null && uiState.isGuest) {
             returnToCheckoutAfterAuth = false
         }
-    }
-
-    LaunchedEffect(uiState.selectedListing) {
-        if (uiState.selectedListing != null) showDetailSheet = true
     }
 
     // Оплата подтвердилась: закрываем оформление и показываем «Заказ
@@ -609,42 +603,38 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             BoxWithConstraints(Modifier.padding(innerPadding).fillMaxSize()) {
                 val readable = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight().align(Alignment.TopCenter)
                 when (currentTab) {
-                    Tab.FEED -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                    Tab.FEED -> HomeScreen(
                         isRefreshing = uiState.isLoading && uiState.listings.isNotEmpty(),
                         onRefresh = { viewModel.loadListings(); viewModel.loadComingSoon(); viewModel.loadNews() },
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        HomeScreen(
-                            listings = catalog,
-                            venueImages = venueImages,
-                            venues = homeVenues,
-                            news = uiState.news,
-                            comingSoon = uiState.comingSoon,
-                            origin = uiState.origin,
-                            hasLocation = hasLocation,
-                            address = address,
-                            locating = uiState.locatingUser,
-                            isLoading = uiState.isLoading,
-                            quickFilter = quickFilter,
-                            notifyOn = uiState.notificationsOn,
-                            onAddressClick = { showCitySheet = true },
-                            onSearchClick = { openSearch(null, focus = true) },
-                            onQuickFilter = { quickFilter = it },
-                            onListingClick = { viewModel.selectListing(it) },
-                            onSeeAll = { section ->
-                                // «Заведения рядом → Все» — список заведений, а не
-                                // боксов: вечером боксов может не быть ни у кого.
-                                if (section == HomeSection.NEARBY) {
-                                    openSearch(CatalogSort.DISTANCE, focus = false, mode = SearchMode.VENUES)
-                                } else {
-                                    openSearch(CatalogSort.POPULAR, focus = false)
-                                }
-                            },
-                            onVenueClick = { viewModel.openVenue(it) },
-                            onMapClick = { showMap = true },
-                            onNotify = { viewModel.setNotificationsEnabled(true) },
-                        )
-                    }
+                        listings = catalog,
+                        venueImages = venueImages,
+                        venues = homeVenues,
+                        news = uiState.news,
+                        comingSoon = uiState.comingSoon,
+                        origin = uiState.origin,
+                        hasLocation = hasLocation,
+                        address = address,
+                        locating = uiState.locatingUser,
+                        isLoading = uiState.isLoading,
+                        quickFilter = quickFilter,
+                        notifyOn = uiState.notificationsOn,
+                        onAddressClick = { showCitySheet = true },
+                        onSearchClick = { openSearch(null, focus = true) },
+                        onQuickFilter = { quickFilter = it },
+                        onListingClick = { viewModel.selectListing(it) },
+                        onSeeAll = { section ->
+                            // «Заведения рядом → Все» — список заведений, а не
+                            // боксов: вечером боксов может не быть ни у кого.
+                            if (section == HomeSection.NEARBY) {
+                                openSearch(CatalogSort.DISTANCE, focus = false, mode = SearchMode.VENUES)
+                            } else {
+                                openSearch(CatalogSort.POPULAR, focus = false)
+                            }
+                        },
+                        onVenueClick = { viewModel.openVenue(it) },
+                        onMapClick = { showMap = true },
+                        onNotify = { viewModel.setNotificationsEnabled(true) },
+                    )
                     Tab.ORDERS -> MyOrdersScreen(
                         orders = uiState.orders,
                         venueImages = venueImages,
@@ -897,8 +887,10 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         )
     }
 
-    if (showDetailSheet && uiState.selectedListing != null) {
-        val listing = uiState.selectedListing!!
+    // Карточка открыта, пока выбран товар: без промежуточного флага через
+    // LaunchedEffect шторка начинает выезжать в том же кадре, что и касание.
+    uiState.selectedListing?.let { listing ->
+        val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ItemSheet(
             listing = listing,
             venueImage = venueImages[listing.merchantId],
@@ -907,11 +899,9 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             reviews = uiState.venueReviews,
             sheetState = detailSheetState,
             onDismiss = {
-                showDetailSheet = false
                 viewModel.selectListing(null)
             },
             onAddToCart = { quantity ->
-                showDetailSheet = false
                 viewModel.selectListing(null)
                 viewModel.addToCart(listing, quantity)
                 // Добавили — показываем корзину: следующий шаг всё равно там.
@@ -922,7 +912,6 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             },
             onToggleFavourite = { viewModel.toggleFavourite(listing) },
             onOpenVenue = {
-                showDetailSheet = false
                 viewModel.openVenue(listing)
                 viewModel.selectListing(null)
             },
@@ -930,6 +919,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     }
 
     if (showCheckout && uiState.cart.isNotEmpty()) {
+        val checkoutSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         CheckoutSheet(
             lines = uiState.cart,
             venueImages = venueImages,
@@ -942,6 +932,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     }
 
     uiState.reviewTarget?.let { order ->
+        val reviewSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ReviewBottomSheet(
             order = order,
             sending = uiState.reviewSending,
@@ -966,6 +957,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     }
 
     if (showCitySheet) {
+        val citySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         CityBottomSheet(
             selectedCity = uiState.selectedCity,
             sheetState = citySheetState,
@@ -979,6 +971,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
     }
 
     if (showSessionsSheet) {
+        val sessionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         SessionsBottomSheet(
             sessions = uiState.sessions,
             isLoading = uiState.isSessionsLoading,

@@ -28,10 +28,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
@@ -62,6 +70,7 @@ import com.sarqyt.ui.i18n.t
 import com.sarqyt.ui.icons.SqUi
 import com.sarqyt.ui.theme.Sq
 import com.sarqyt.ui.theme.sqSheetHeight
+import com.sarqyt.ui.theme.SqSheetInsets
 import com.sarqyt.ui.theme.SqButton
 import com.sarqyt.ui.theme.SqChevron
 import com.sarqyt.ui.theme.SqDiscountBadge
@@ -95,6 +104,39 @@ fun ItemSheet(
     onToggleFavourite: () -> Unit,
     onOpenVenue: () -> Unit,
 ) {
+    // Закрываем, только когда шторка уехала вниз: если убрать её из
+    // композиции сразу, она пропадает за один кадр без анимации.
+    // Действие — только когда шторка действительно уехала: если её на ходу
+    // подхватили пальцем, hide() отменяется и действие не выполняется.
+    // Одно закрытие за раз — два быстрых нажатия не добавят товар дважды.
+    // Колбэки берутся свежие: за время анимации товар мог обновиться.
+    val scope = rememberCoroutineScope()
+    val dismiss by rememberUpdatedState(onDismiss)
+    val addToCart by rememberUpdatedState(onAddToCart)
+    val openVenue by rememberUpdatedState(onOpenVenue)
+    var closing by remember { mutableStateOf(false) }
+    val closeThen: (() -> Unit) -> Unit = { action ->
+        if (!closing) {
+            closing = true
+            scope.launch {
+                try {
+                    sheetState.hide()
+                    action()
+                } finally {
+                    closing = false
+                }
+            }
+        }
+    }
+    // Карта MapKit — самый тяжёлый кусок карточки. Создаём её, когда шторка
+    // доехала: иначе первый кадр открытия занят картой и анимация выезда
+    // теряет кадры. Раз появившись, карта остаётся и при перетаскивании.
+    var mapReady by remember(listing.id) { mutableStateOf(false) }
+    LaunchedEffect(listing.id) {
+        snapshotFlow { sheetState.currentValue == SheetValue.Expanded && sheetState.targetValue == SheetValue.Expanded }
+            .first { it }
+        mapReady = true
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -102,12 +144,13 @@ fun ItemSheet(
         containerColor = Color.White,
         scrimColor = Sq.Scrim,
         dragHandle = null,
+        contentWindowInsets = SqSheetInsets,
     ) {
         // Без «резиновой» прокрутки: на iOS она спорит с жестом самой
         // шторки — тянешь список, а едет вся карточка.
         CompositionLocalProvider(LocalOverscrollFactory provides null) { Column(Modifier.fillMaxWidth().height(sqSheetHeight())) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                ItemPhoto(listing, isFavourite, onDismiss, onToggleFavourite)
+                ItemPhoto(listing, isFavourite, { closeThen { dismiss() } }, onToggleFavourite)
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(listing.boxTitle(), color = Sq.Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = SqMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -146,7 +189,7 @@ fun ItemSheet(
                     }
                 }
                 Spacer(Modifier.height(20.dp))
-                VenueBlock(listing, venueImage, onOpenVenue)
+                VenueBlock(listing, venueImage, mapReady) { closeThen { openVenue() } }
                 Spacer(Modifier.height(20.dp))
                 ReviewsBlock(listing, reviews)
                 if (listing.sellerName.isNotBlank()) {
@@ -159,7 +202,7 @@ fun ItemSheet(
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            BuyBar(listing, inCart, onAddToCart)
+            BuyBar(listing, inCart) { qty -> closeThen { addToCart(qty) } }
         } }
     }
 }
@@ -194,7 +237,7 @@ private fun PhotoButton(modifier: Modifier, onClick: () -> Unit, content: @Compo
 }
 
 @Composable
-private fun VenueBlock(listing: Listing, venueImage: String?, onOpenVenue: () -> Unit) {
+private fun VenueBlock(listing: Listing, venueImage: String?, mapReady: Boolean, onOpenVenue: () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenVenue).padding(vertical = 2.dp),
@@ -206,7 +249,14 @@ private fun VenueBlock(listing: Listing, venueImage: String?, onOpenVenue: () ->
             SqChevron(rotation = 90f, size = 18.dp)
         }
         SqInfoRow(SqUi.Location, listing.address)
-        MapPreview(listOf(listing), Modifier.fillMaxWidth().height(117.dp))
+        val mapModifier = Modifier.fillMaxWidth().height(117.dp)
+        if (mapReady) {
+            MapPreview(remember(listing) { listOf(listing) }, mapModifier)
+        } else {
+            // То же место и тот же фон, что у карты: когда она появится,
+            // ничего не сдвинется.
+            Box(mapModifier.clip(Sq.Shape).background(Sq.Field))
+        }
         SqMapButton(listing, Modifier.fillMaxWidth())
     }
 }

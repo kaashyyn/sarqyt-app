@@ -34,6 +34,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import com.sarqyt.ui.theme.SqRefreshDistance
+import com.sarqyt.ui.theme.SqRefreshSpinner
+import com.sarqyt.ui.theme.SqRefreshSpinnerSize
+import com.sarqyt.ui.theme.pullOffset
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -158,6 +167,7 @@ class HomeVenue(
  * Шапка не уезжает вместе со списком — в макете белый лист с поиском
  * наезжает на зелёное поле и остаётся на месте, а под ним листается лента.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     listings: List<Listing>,
@@ -181,6 +191,8 @@ fun HomeScreen(
     onMapClick: () -> Unit,
     onNotify: () -> Unit,
     modifier: Modifier = Modifier,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
 ) {
     val now = nowEpochSeconds()
     val available = remember(listings, now / 60) { listings.filter { !it.soldOut && !it.isExpiredAt(now) } }
@@ -204,8 +216,28 @@ fun HomeScreen(
                 onAddressClick = onAddressClick,
                 onSearchClick = onSearchClick,
             )
+            // Обновление как в iOS: список отъезжает вниз, в зазоре под шапкой
+            // проявляется «лепестковый» спиннер. Материальный кружок, который
+            // падает сверху поверх шапки, выглядел чужим на iPhone.
+            val refreshState = rememberPullToRefreshState()
+            val refreshDistance = with(LocalDensity.current) { SqRefreshDistance.toPx() }
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                state = refreshState,
+                modifier = Modifier.fillMaxSize(),
+                indicator = {
+                    SqRefreshSpinner(
+                        progress = { refreshState.distanceFraction },
+                        refreshing = isRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = (SqRefreshDistance - SqRefreshSpinnerSize) / 2),
+                    )
+                },
+            ) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().graphicsLayer { translationY = refreshState.pullOffset(refreshDistance) },
                 contentPadding = PaddingValues(bottom = 88.dp),
             ) {
                 item("filters") {
@@ -298,6 +330,7 @@ fun HomeScreen(
                         ComingSoonCarousel(comingSoon)
                     }
                 }
+            }
             }
         }
         news.firstOrNull { it.id == openedPost }?.let { post ->
@@ -693,6 +726,8 @@ private fun NewsSheet(post: NewsPost, onDismiss: () -> Unit) {
         shape = Sq.SheetShape,
         containerColor = Color.White,
         scrimColor = Sq.Scrim,
+        // Без верхнего отступа: он зависит от положения шторки и раскачивает её.
+        contentWindowInsets = com.sarqyt.ui.theme.SqSheetInsets,
     ) {
         Column(
             Modifier

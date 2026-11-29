@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -68,17 +72,41 @@ import org.jetbrains.compose.resources.painterResource
  * на каждом экране, и правка одного места меняет все.
  */
 /**
- * Высота шторки во весь рост — от окна, а не от входящих ограничений.
+ * Высота содержимого шторки во весь рост — от окна, а не от входящих
+ * ограничений, и всегда с запасом под статус-баром и нижним отступом.
  *
- * `fillMaxHeight(0.94f)` внутри ModalBottomSheet на iOS дёргает шторку:
- * пока она выезжает, её ограничения и системные отступы меняются, вместе
- * с ними меняется высота, а значит и точка, куда шторка едет. Шторка
- * догоняет новую точку, та снова сдвигается — и карточка скачет вверх-вниз
- * без касаний. От размера окна высота не зависит от положения шторки.
+ * Шторка Material3 даёт содержимому отступ сверху тем больше, чем глубже
+ * она заехала под статус-бар (`consumeWindowInsets(top = offset)` плюс
+ * `windowInsetsPadding(safeDrawing)`). Если шторка выше места под
+ * статус-баром — на iPhone с «островом» это 0.9 экрана + 34 pt снизу
+ * против экрана минус 59 pt сверху, — она заезжает под него, от отступа
+ * становится выше, её точка остановки сдвигается, анимация догоняет новую
+ * точку, отступ снова меняется — и карточка без касаний качается вверх-вниз.
+ * Поэтому высота ограничена местом между статус-баром и нижним отступом,
+ * а шторки с такой высотой передают [SqSheetInsets] (без верхнего отступа).
+ *
+ * `fillMaxHeight` внутри шторки по той же причине нельзя: её ограничения
+ * меняются, пока она выезжает.
  */
 @Composable
-fun sqSheetHeight(fraction: Float = 0.9f): Dp =
-    with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * fraction
+fun sqSheetHeight(fraction: Float = 0.9f): Dp {
+    val density = LocalDensity.current
+    val window = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val insets = WindowInsets.safeDrawing
+    val top = with(density) { insets.getTop(this).toDp() }
+    val bottom = with(density) { insets.getBottom(this).toDp() }
+    return minOf(window * fraction, window - top - bottom - SheetTopGap).coerceAtLeast(0.dp)
+}
+
+/** Сколько видно экрана над шторкой во весь рост, под статус-баром. */
+private val SheetTopGap = 8.dp
+
+/**
+ * Отступы содержимого шторки: только снизу. Верхний отступ у Material3
+ * зависит от положения шторки и раскачивает её — см. [sqSheetHeight].
+ * Снизу отступ постоянный: шторка прижата к низу экрана.
+ */
+val SqSheetInsets: @Composable () -> WindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) }
 
 object Sq {
     /** Карточки лент на главной. */
