@@ -8,7 +8,8 @@
 # в переменных CI и в local.properties / настройках сборки Xcode.
 #
 # Тесты не проверяются: в них нарочно лежат поддельные значения.
-# Осознанное исключение — пометка `hardcode-ok: <почему>` в той же строке.
+# Осознанное исключение — пометка `hardcode-ok: <почему>` в той же строке;
+# пометка без причины не считается.
 #
 # Запуск: ./tools/check-hardcode.sh   (код выхода 1 — есть находки)
 set -uo pipefail
@@ -28,7 +29,7 @@ found=0
 check() {
     local title="$1" pattern="$2" exclude="${3:-}"
     local hits
-    hits=$(grep -rnIE "${INCLUDE[@]}" "$pattern" "${ROOTS[@]}" 2>/dev/null | grep -v 'hardcode-ok' || true)
+    hits=$(grep -rnIE "${INCLUDE[@]}" "$pattern" "${ROOTS[@]}" 2>/dev/null | grep -vE 'hardcode-ok: *[^ ]' || true)
     if [[ -n "$exclude" && -n "$hits" ]]; then
         hits=$(grep -vE "$exclude" <<<"$hits" || true)
     fi

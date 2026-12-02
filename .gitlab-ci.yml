@@ -92,9 +92,13 @@ build:
 deploy-production:
   stage: deploy
   image: alpine:3.22
-  needs: [build, server-tests, secrets]
+  needs: [build, server-tests, secrets, hardcode]
+  # Код на проде пока расходится с git (хотфиксы поверх исходников прода),
+  # а эта задача заменяет API и сайт сборкой из main и стёрла бы их.
+  # Кнопка появится, только когда прод сведут с git и в настройках CI
+  # задать переменную SARQYT_CI_DEPLOY_ENABLED=true.
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SARQYT_CI_DEPLOY_ENABLED == "true"
       when: manual
   environment:
     name: production
@@ -113,9 +117,9 @@ deploy-production:
     - STAMP="ci-$CI_PIPELINE_ID"
     # Точка отката: текущие образы и текущая сборка остаются рядом.
     - >-
-      ssh "$HOST" "cd $DEST && test ! -f deploy/MIGRATED-TO-YANDEX &&
-      for img in sarqyt-api sarqyt-web; do docker image inspect \$img:latest >/dev/null 2>&1 && docker tag \$img:latest \$img:rollback-$STAMP; done;
-      mkdir -p deploy/releases && cp -a deploy/prebuilt deploy/releases/prebuilt-before-$STAMP"
+      ssh "$HOST" "set -e; cd $DEST; if [ -f deploy/MIGRATED-TO-YANDEX ]; then echo 'Сервер помечен как перенесённый' >&2; exit 1; fi;
+      for img in sarqyt-api sarqyt-web; do if docker image inspect \$img:latest >/dev/null 2>&1; then docker tag \$img:latest \$img:rollback-$STAMP; fi; done;
+      mkdir -p deploy/releases; cp -a deploy/prebuilt deploy/releases/prebuilt-before-$STAMP"
     - rsync -az --delete deploy/prebuilt/api/ "$HOST:$DEST/deploy/prebuilt/api/"
     - rsync -az --delete deploy/prebuilt/web/ "$HOST:$DEST/deploy/prebuilt/web/"
     - ssh "$HOST" "cd $DEST && SARQYT_PREBUILT=1 ./deploy/deploy.sh --no-pull"
