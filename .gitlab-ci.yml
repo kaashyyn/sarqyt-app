@@ -48,6 +48,17 @@ secrets:
     - gitleaks git --redact --no-banner --log-opts=--all .
   timeout: 10m
 
+# Хардкоды в боевом коде: Client ID, адреса серверов, ключи, пароли,
+# личные почты. Правила и исключения — в tools/check-hardcode.sh.
+hardcode:
+  stage: check
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache bash grep >/dev/null
+  script:
+    - ./tools/check-hardcode.sh
+  timeout: 5m
+
 server-tests:
   extends: .gradle
   stage: check

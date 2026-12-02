@@ -448,7 +448,7 @@ data class Config(
          * которая лежит в открытом репозитории.
          */
         /** Старое небезопасное значение: сохраняется только для запрета при валидации. */
-        const val DEV_SECRET = "dev-only-insecure-secret-change-me"
+        const val DEV_SECRET = "dev-only-insecure-secret-change-me" // hardcode-ok: запрещённое значение, не ключ
 
         /** Короткий секрет подбирается офлайн по любому выданному токену. */
         const val MIN_SECRET_LENGTH = 32
