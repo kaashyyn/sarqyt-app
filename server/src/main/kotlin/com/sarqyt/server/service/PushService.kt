@@ -300,7 +300,7 @@ class FcmSender(
             return runCatching {
                 val json = Json.parseToJsonElement(file.readText()).jsonObject
                 val pem = json.getValue("private_key").jsonPrimitive.content
-                    .replace("-----BEGIN PRIVATE KEY-----", "")
+                    .replace("-----BEGIN PRIVATE KEY-----", "") // hardcode-ok: вырезаем заголовок PEM из ключа из настроек
                     .replace("-----END PRIVATE KEY-----", "")
                     .replace("\\s".toRegex(), "")
                 val key = KeyFactory.getInstance("RSA")
