@@ -13,6 +13,7 @@ import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.Date
 import kotlin.test.*
 
@@ -82,7 +83,10 @@ class SessionLogoutTest {
     }
 
     @Test fun `legacy logout cutoff preserves newer sessions and cannot move backwards`() {
-        val older = Instant.now().minusSeconds(60)
+        // База хранит микросекунды, а на Linux Instant.now() — наносекунды:
+        // без усечения отметка выхода округлялась вниз, становилась раньше
+        // older, и тест падал только в CI. Настоящие токены — в секундах.
+        val older = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS)
         val newer = auth.issueToken("first-user")
         auth.logoutSession("user", "first-user", null, older)
         assertFalse(auth.isSessionAlive("user", "first-user", older))

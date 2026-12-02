@@ -113,7 +113,9 @@ class RequestMonitoringTest {
         try {
             val port = server.resolvedConnectors().single().port
             Socket("127.0.0.1", port).use { socket ->
-                socket.soTimeout = 5000
+                // На общих раннерах CI запись 8 МБ и учёт запроса бывают медленными;
+                // ожидания длинные, но быстрый прогон они не замедляют.
+                socket.soTimeout = 30_000
                 socket.setSoLinger(true, 0)
                 socket.getOutputStream().write(
                     "GET /api/v1/media/test.png HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray()
@@ -123,7 +125,7 @@ class RequestMonitoringTest {
                 // Closing with unread data produces the same transport failure as
                 // the production nginx 499 / Netty ClosedChannelException.
             }
-            withTimeout(5000) {
+            withTimeout(30_000) {
                 while (monitor.metrics.traffic().requestsHour == 0) delay(10)
             }
             val traffic = monitor.metrics.traffic()
@@ -138,7 +140,7 @@ class RequestMonitoringTest {
             )
             assertEquals(200, response.statusCode())
             assertEquals(bytes.size, response.body().size)
-            withTimeout(5000) {
+            withTimeout(30_000) {
                 while (monitor.metrics.traffic().requestsHour < 2) delay(10)
             }
             assertEquals(2, monitor.metrics.traffic().requestsHour)
