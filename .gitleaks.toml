@@ -1,8 +1,16 @@
-# Настройки gitleaks: стандартные правила плюс известные ложные срабатывания.
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "Имена образов отката (sarqyt-api:before-…, rollback-…) — не ключи"
+description = "Verified Docker rollback image names in two deployment reports"
+condition = "AND"
+paths = ['''(^|/)(docs/partner-fix-2026-09-21/README\.md|store/play/partner-release-2026-09-25/README\.md)$''']
 regexTarget = "match"
-regexes = ['''sarqyt-(api|web):(before|rollback)-[A-Za-z0-9._-]+''']
+regexes = ['''sarqyt-api:before-partner-202609(21|25)`''']
+
+[[allowlists]]
+description = "Verified Docker rollback image name in the SIGEX deployment report (2026-11-04)"
+condition = "AND"
+paths = ['''(^|/)docs/security-audit-2026-11-04/sigex-private-deployment\.json$''']
+regexTarget = "match"
+regexes = ['''sarqyt-api:before-sigex-private-[0-9A-Za-z._-]+''']
