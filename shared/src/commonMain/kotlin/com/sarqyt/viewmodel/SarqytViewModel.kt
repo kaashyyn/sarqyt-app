@@ -162,6 +162,8 @@ data class SarqytUiState(
      */
     val authPrompt: AuthPrompt? = null,
     val isAuthLoading: Boolean = false,
+    /** `apple` или `google` — чья кнопка входа ждёт ответа; null — ничья. */
+    val socialProvider: String? = null,
     val user: UserProfile = UserProfile(),
     /** Фото профиля с устройства; `null` — не выбрано. */
     val avatar: ByteArray? = null,
@@ -973,33 +975,65 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
 
     /** Шаг 2: проверка кода. Новый пользователь уходит в онбординг. */
     fun verifyCode(email: String, code: String) {
+        // Флаг ставим до запуска корутины: два вызова в одном кадре (повторное
+        // событие поля, двойное нажатие) иначе оба уходили на сервер, первый
+        // гасил код, а второй показывал «код уже использован».
+        if (_uiState.value.isAuthLoading) return
+        _uiState.update { it.copy(isAuthLoading = true, errorMessage = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, errorMessage = null) }
             runCatching { api.verify(email, code) }
+                .onSuccess(::completeSignIn)
+                .onFailure { e -> failAuth(e) }
+        }
+    }
+
+    /**
+     * Вход через Apple или Google: окно провайдера, затем токен на сервер.
+     *
+     * [obtainToken] вернул null — человек сам закрыл окно провайдера,
+     * это не ошибка, и экран возвращается в исходное состояние молча.
+     */
+    fun socialSignIn(provider: String, obtainToken: suspend () -> String?) {
+        if (_uiState.value.isAuthLoading) return
+        _uiState.update { it.copy(isAuthLoading = true, socialProvider = provider, errorMessage = null) }
+        viewModelScope.launch {
+            runCatching {
+                val idToken = obtainToken() ?: return@runCatching null
+                api.socialSignIn(provider, idToken)
+            }
                 .onSuccess { auth ->
-                    token = auth.token
-                    _uiState.update {
-                        it.copy(
-                            isAuthLoading = false,
-                            codeSent = false,
-                            devCode = null,
-                            authPrompt = null,
-                            user = auth.user,
-                            // Телефон — часть анкеты и нужен для заказа:
-                            // без него человек дошёл бы до оплаты и упёрся
-                            // в PHONE_REQUIRED, не понимая, что случилось.
-                            appStage = if (auth.isNew || auth.user.firstName.isBlank() || auth.user.phone.isBlank()) {
-                                AppStage.ONBOARDING
-                            } else {
-                                AppStage.MAIN
-                            }
-                        )
+                    if (auth == null) {
+                        _uiState.update { it.copy(isAuthLoading = false, socialProvider = null) }
+                    } else {
+                        completeSignIn(auth)
                     }
-                    persist()
-                    refreshOrders()
                 }
                 .onFailure { e -> failAuth(e) }
         }
+    }
+
+    private fun completeSignIn(auth: com.sarqyt.api.AuthResponse) {
+        token = auth.token
+        _uiState.update {
+            it.copy(
+                isAuthLoading = false,
+                socialProvider = null,
+                codeSent = false,
+                devCode = null,
+                authPrompt = null,
+                user = auth.user,
+                // Телефон — часть анкеты и нужен для заказа:
+                // без него человек дошёл бы до оплаты и упёрся
+                // в PHONE_REQUIRED, не понимая, что случилось.
+                appStage = if (auth.isNew || auth.user.firstName.isBlank() || auth.user.phone.isBlank()) {
+                    AppStage.ONBOARDING
+                } else {
+                    AppStage.MAIN
+                }
+            )
+        }
+        persist()
+        refreshOrders()
     }
 
     fun resetCodeEntry() {
@@ -1009,6 +1043,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
         _uiState.update {
             it.copy(
                 isAuthLoading = false,
+                socialProvider = null,
                 codeSent = false,
                 devCode = null,
                 errorMessage = null,
@@ -1017,7 +1052,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
     }
 
     private fun failAuth(e: Throwable) {
-        _uiState.update { it.copy(isAuthLoading = false, errorMessage = e.userMessage()) }
+        _uiState.update { it.copy(isAuthLoading = false, socialProvider = null, errorMessage = e.userMessage()) }
     }
 
     // ── Onboarding ────────────────────────────────────────
@@ -1994,7 +2029,7 @@ class SarqytViewModel(private val store: SarqytStore) : ViewModel() {
                         scheduleReminder(
                             id = "review-${newlyFinished.id}",
                             title = t(lang, "Как вам бокс?", "Бокс ұнады ма?", "How was your box?"),
-                            body = t(lang, "Оставьте отзыв о ${newlyFinished.listing.name}", "${newlyFinished.listing.name} туралы пікір қалдырыңыз", "Review ${newlyFinished.listing.name}"),
+                            body = t(lang, "Оцените ${newlyFinished.listing.name}", "${newlyFinished.listing.name} бағалаңыз", "Rate ${newlyFinished.listing.name}"),
                             atEpochSeconds = nowEpochSeconds() + 5,
                         )
                     }

@@ -41,7 +41,7 @@ android {
         applicationId = "com.sarqytapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
+        versionCode = 26
         versionName = "1.2.1"
 
         // Ключ Google Maps: из env (CI) или local.properties, иначе плейсхолдер
@@ -59,6 +59,10 @@ android {
         // Ссылка на оплату Kaspi осталась для сборок без бэкенда;
         // при подключённом сервере платёж инициирует он сам.
         buildConfigField("String", "KASPI_PAY_URL", "\"${secret("KASPI_PAY_URL") ?: ""}\"")
+
+        // Web Client ID Google для входа через Credential Manager:
+        // GOOGLE_WEB_CLIENT_ID в local.properties или env CI. Пусто — кнопки нет.
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${secret("GOOGLE_WEB_CLIENT_ID") ?: ""}\"")
     }
 
     signingConfigs {

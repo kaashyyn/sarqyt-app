@@ -83,6 +83,9 @@ fun SearchScreen(
     onVenueClick: (Listing) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    cartQty: (Listing) -> Int = { 0 },
+    onAddToCart: (Listing) -> Unit = {},
+    onOpenCart: () -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -98,6 +101,10 @@ fun SearchScreen(
         }
     }
     val count = if (mode == SearchMode.VENUES) venues.size else shown.size
+    val distanceKmById = remember(shown, origin, hasLocation) {
+        if (hasLocation) shown.associate { it.id to distanceKm(origin, it) } else emptyMap()
+    }
+    val distanceLabels = distanceKmById.mapValues { (_, km) -> distanceLabel(km) }
     val nothingToday = query.isBlank() && !filtersActive
 
     Column(modifier.fillMaxSize().background(Color.White).statusBarsPadding().imePadding()) {
@@ -183,19 +190,22 @@ fun SearchScreen(
                     )
                 }
             }
-            items(shown, key = { "${mode.name}-${it.id}-${it.venueKey}" }) { listing ->
-                ListingCard(
-                    listing = listing,
-                    venueImage = venueImages[listing.merchantId],
-                    distance = if (hasLocation) distanceLabel(distanceKm(origin, listing)) else null,
-                    width = null,
-                    imageHeight = 112.dp,
-                    onClick = {
-                        keyboard?.hide()
-                        onListingClick(listing)
-                    },
-                )
-            }
+            // Позиции — той же витриной в две колонки, что на главной.
+            boxGrid(
+                listings = shown,
+                keyPrefix = "${mode.name}-",
+                venueImage = { venueImages[it.merchantId] },
+                distance = { distanceLabels[it.id] },
+                inCart = cartQty,
+                onClick = { listing ->
+                    keyboard?.hide()
+                    onListingClick(listing)
+                },
+                onAddToCart = onAddToCart,
+                onOpenCart = onOpenCart,
+                // Боковые отступы уже даёт список, промежуток между рядами — тоже.
+                rowPadding = PaddingValues(0.dp),
+            )
             item { Spacer(Modifier.height(8.dp)) }
         }
     }

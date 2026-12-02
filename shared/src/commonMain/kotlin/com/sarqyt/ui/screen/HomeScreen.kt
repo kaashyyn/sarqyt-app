@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -106,18 +108,14 @@ enum class QuickFilter {
 
     fun matches(listing: Listing, isFavourite: (Listing) -> Boolean): Boolean = when (this) {
         BUDGET -> listing.totalPrice <= PRICE_LIMIT
-        BAKERY -> listing.category == Category.BAKERY || listing.category == Category.COFFEE
-        HEARTY -> listing.category in HeartyCategories
-        DESSERTS -> listing.category == Category.DESSERT
+        BAKERY -> FoodKind.BAKERY in listing.foodKinds()
+        HEARTY -> FoodKind.HEARTY in listing.foodKinds()
+        DESSERTS -> FoodKind.DESSERT in listing.foodKinds()
         FAVOURITES -> isFavourite(listing)
     }
 
     companion object {
         const val PRICE_LIMIT = 1_500
-        private val HeartyCategories = setOf(
-            Category.CAFE, Category.FASTFOOD, Category.SUSHI, Category.NATIONAL,
-            Category.PIZZA, Category.HEALTHY, Category.VEGAN, Category.GROCERY, Category.MARKET,
-        )
     }
 }
 
@@ -139,6 +137,9 @@ private fun QuickFilter.label(): String = when (this) {
     QuickFilter.DESSERTS -> t("Десерты", "Десерттер", "Desserts")
     QuickFilter.FAVOURITES -> t("Любимые", "Сүйікті", "Favourites")
 }
+
+/** Сколько боксов дня на главной: два ряда сетки, остальные — по «Все». */
+private const val HOME_BOXES = 4
 
 /** Куда ведёт «Все» у подборки. */
 enum class HomeSection { ENDING_SOON, NEARBY }
@@ -193,16 +194,34 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
+    cartQty: (Listing) -> Int = { 0 },
+    onAddToCart: (Listing) -> Unit = {},
+    onOpenCart: () -> Unit = {},
 ) {
     val now = nowEpochSeconds()
     val available = remember(listings, now / 60) { listings.filter { !it.soldOut && !it.isExpiredAt(now) } }
-    // «Боксы дня»: по одному от заведения — тот, где скидка больше, —
-    // ближние первыми, без геолокации — по размеру скидки.
+    // Расстояние для карточек сетки: километры считаются раз на список,
+    // подпись («1,4 км») — по ним, без пересчёта в каждой карточке.
+    val distanceKmById = remember(available, origin, hasLocation) {
+        if (hasLocation) available.associate { it.id to distanceKm(origin, it) } else emptyMap()
+    }
+    val distanceLabels = distanceKmById.mapValues { (_, km) -> distanceLabel(km) }
+    val distanceOf: (Listing) -> String? = { distanceLabels[it.id] }
+    // «Боксы дня» — все, что сейчас можно забрать: ближние первыми, без
+    // геолокации — по размеру скидки. Раньше здесь был один бокс от
+    // заведения, и у Luma из четырёх позиций на главной была видна одна.
     val boxesOfDay = remember(available, origin, hasLocation) {
-        val best = available.groupBy { it.venueKey }.values.map { own -> own.maxBy { it.discountPercent } }
         // Расстояние — один раз на бокс, а не в каждом сравнении сортировки.
-        if (hasLocation) best.map { it to distanceKm(origin, it) }.sortedBy { it.second }.map { it.first }
-        else best.sortedByDescending { it.discountPercent }
+        if (hasLocation) available.map { it to distanceKm(origin, it) }.sortedBy { it.second }.map { it.first }
+        else available.sortedByDescending { it.discountPercent }
+    }
+
+    // Четыре бокса на главную — в случайном порядке, но одном на весь запуск:
+    // порядок задаёт число из id и «зерна» сессии, поэтому при фоновом
+    // обновлении витрины карточки не прыгают, а новый бокс встаёт на место.
+    val shuffleSeed = androidx.compose.runtime.saveable.rememberSaveable { kotlin.random.Random.nextInt() }
+    val homeBoxes = remember(boxesOfDay, shuffleSeed) {
+        boxesOfDay.sortedBy { (it.id * 1_103_515_245 + shuffleSeed).let { h -> h xor (h ushr 15) } }.take(HOME_BOXES)
     }
 
     var openedPost by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -251,19 +270,43 @@ fun HomeScreen(
                         if (available.isEmpty()) {
                             item("empty") { HomeEmpty(filtered = true, notifyOn, onQuickFilter, onNotify) }
                         } else {
-                            items(available, key = { "f${it.id}" }) { listing ->
-                                BoxOfDayCard(
-                                    listing = listing,
-                                    venueImage = venueImages[listing.merchantId],
-                                    distance = if (hasLocation) distanceLabel(distanceKm(origin, listing)) else null,
-                                    width = null,
-                                    onClick = { onListingClick(listing) },
-                                    modifier = Modifier.padding(horizontal = Sq.Gutter, vertical = 8.dp),
-                                )
-                            }
+                            boxGrid(
+                                listings = available,
+                                keyPrefix = "f",
+                                venueImage = { venueImages[it.merchantId] },
+                                distance = distanceOf,
+                                inCart = cartQty,
+                                onClick = onListingClick,
+                                onAddToCart = onAddToCart,
+                                onOpenCart = onOpenCart,
+                            )
                         }
                     }
                     else -> {
+                        // Сначала боксы — ради них открывают приложение, — потом
+                        // новости Sarqyt, за ними заведения рядом.
+                        if (boxesOfDay.isEmpty()) {
+                            item("empty") { HomeEmpty(filtered = false, notifyOn, onQuickFilter, onNotify) }
+                        } else {
+                            item("boxes") {
+                                HomeSectionTitle(
+                                    t("Боксы дня", "Күн бокстары", "Today's boxes"),
+                                    onAll = { onSeeAll(HomeSection.ENDING_SOON) },
+                                )
+                            }
+                            // На главной — четыре бокса вперемешку, остальные по «Все»:
+                            // дальше сразу новости и заведения.
+                            boxGrid(
+                                listings = homeBoxes,
+                                keyPrefix = "b",
+                                venueImage = { venueImages[it.merchantId] },
+                                distance = distanceOf,
+                                inCart = cartQty,
+                                onClick = onListingClick,
+                                onAddToCart = onAddToCart,
+                                onOpenCart = onOpenCart,
+                            )
+                        }
                         if (news.isNotEmpty()) {
                             item("news") {
                                 HomeSectionTitle(t("Новости Sarqyt", "Sarqyt жаңалықтары", "Sarqyt news"), onAll = null)
@@ -294,30 +337,6 @@ fun HomeScreen(
                                 ) {
                                     items(venues, key = { it.id }) { venue ->
                                         HomeVenueCard(venue, origin, hasLocation, onClick = { onVenueClick(venue.anyListing) })
-                                    }
-                                }
-                            }
-                        }
-                        if (boxesOfDay.isEmpty()) {
-                            item("empty") { HomeEmpty(filtered = false, notifyOn, onQuickFilter, onNotify) }
-                        } else {
-                            item("boxes") {
-                                HomeSectionTitle(
-                                    t("Боксы дня", "Күн бокстары", "Today's boxes"),
-                                    onAll = { onSeeAll(HomeSection.ENDING_SOON) },
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = Sq.Gutter),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    items(boxesOfDay, key = { it.id }) { listing ->
-                                        BoxOfDayCard(
-                                            listing = listing,
-                                            venueImage = venueImages[listing.merchantId],
-                                            distance = null,
-                                            width = 272.dp,
-                                            onClick = { onListingClick(listing) },
-                                        )
                                     }
                                 }
                             }
@@ -543,7 +562,7 @@ fun ListingCard(
                 Text("${listing.totalPrice.formatTenge()} ₸", color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium, modifier = Modifier.padding(start = 8.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(listing.name, color = Sq.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(venueTitle(listing.merchantId, listing.name), color = Sq.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (listing.oldPrice > listing.price) {
                     Text(
                         "${listing.oldPrice.formatTenge()} ₸",
@@ -765,7 +784,14 @@ private fun newsDate(epochSeconds: Long): String {
     }
 }
 
-/** Заведение: обложка, логотип, название, категория, расстояние и оценка. */
+/**
+ * Заведение — как у Wolt и Glovo: крупная скруглённая обложка без рамки
+ * и тени, под ней название и строка «оценка · расстояние · категория».
+ *
+ * Обложка — логотип на размытом фоне его же цвета. На ней плашка: сколько
+ * боксов осталось, а если сегодня пусто — обложка приглушена и плашка
+ * «Сегодня боксов нет».
+ */
 @Composable
 internal fun HomeVenueCard(
     venue: HomeVenue,
@@ -775,26 +801,45 @@ internal fun HomeVenueCard(
     width: Dp? = 272.dp,
     modifier: Modifier = Modifier,
 ) {
-    HomeCard(
-        width = width,
-        onClick = onClick,
-        modifier = modifier,
-        photo = {
-            AsyncImage(venue.coverUrl, venue.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(Sq.Field))
-            if (venue.boxesLeft <= 0) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.35f)))
-            CardLogo(venue.name, venue.logoUrl.takeIf { it.isNotBlank() }, Modifier.align(Alignment.BottomStart).offset(x = 12.dp, y = 22.dp))
-        },
-        title = venue.name,
-        subtitle = if (venue.boxesLeft > 0) venue.category.title() else t("Сегодня боксов нет", "Бүгін бокс жоқ", "No boxes today"),
-        meta = {
+    val base = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
+    val hasBoxes = venue.boxesLeft > 0
+    Column(base.clip(Sq.CardShape).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Sq.CardShape)) {
+            LogoCover(venue.logoUrl, venue.name)
+            if (!hasBoxes) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.45f)))
+            Text(
+                if (hasBoxes) t("Есть боксы: ${venue.boxesLeft}", "Бокс бар: ${venue.boxesLeft}", "Boxes left: ${venue.boxesLeft}")
+                else t("Сегодня боксов нет", "Бүгін бокс жоқ", "No boxes today"),
+                color = if (hasBoxes) Color.White else Sq.Ink,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (hasBoxes) Sq.Green else Color.White)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            venueTitle(venue.id, venue.name), color = Sq.Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            VenueRatingMeta(venue.rating, venue.reviewCount)
             if (hasLocation) {
                 val km = remember(venue.id, origin) { distanceKm(origin, venue.anyListing.copy(lat = venue.lat, lng = venue.lng)) }
-                MetaItem(SqUi.Location, distanceLabel(km))
                 MetaDot()
+                MetaItem(null, distanceLabel(km))
             }
-            VenueRatingMeta(venue.rating, venue.reviewCount)
-        },
-    )
+            MetaDot()
+            MetaItem(null, venue.category.title())
+        }
+        Spacer(Modifier.height(4.dp))
+    }
 }
 
 /**
@@ -812,56 +857,6 @@ private fun VenueRatingMeta(rating: Float, reviewCount: Int) {
     } else {
         MetaItem(SqUi.Star, t("Новое", "Жаңа", "New"), iconTint = Sq.Star)
     }
-}
-
-/**
- * Бокс дня: на фото скидка и «Осталось», логотип заведения на кромке,
- * ниже — название бокса, заведение, цена со старой ценой и время выдачи.
- */
-@Composable
-internal fun BoxOfDayCard(
-    listing: Listing,
-    venueImage: String?,
-    distance: String?,
-    width: Dp?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    HomeCard(
-        width = width,
-        onClick = onClick,
-        modifier = modifier,
-        photo = {
-            AsyncImage(listing.imageUrl, listing.boxTitle(), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(Sq.Field))
-            if (listing.discountPercent > 0) {
-                Row(
-                    Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(50)).background(Sq.Red)
-                        .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(SqUi.Tag, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                    Text("−${listing.discountPercent}%", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            SqLeftBadge(listing.bagsLeft, Modifier.align(Alignment.TopEnd).padding(10.dp))
-            CardLogo(listing.name, venueImage, Modifier.align(Alignment.BottomStart).offset(x = 12.dp, y = 22.dp))
-        },
-        title = listing.boxTitle(),
-        subtitle = listing.name,
-        meta = {
-            Text("${listing.totalPrice.formatTenge()} ₸", color = Sq.GreenPrice, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            if (listing.oldPrice > listing.price) {
-                Text("${listing.oldPrice.formatTenge()} ₸", color = Sq.Muted, fontSize = 13.sp, textDecoration = TextDecoration.LineThrough)
-            }
-            MetaDot()
-            MetaItem(SqUi.Clock, listing.windowText())
-            if (distance != null) {
-                MetaDot()
-                MetaItem(null, distance)
-            }
-        },
-    )
 }
 
 /** Плавающая кнопка «На карте». */
@@ -918,7 +913,10 @@ internal fun Listing.windowText(): String {
     val label = pickupLabel()
     val times = ClockRegex.findAll(label).map { it.value }.toList()
     if (times.isEmpty()) return label
-    val window = if (times.size >= 2) "${times.first()}–${times.last()}" else times.first()
+    // Вечер и утро с перерывом на ночь: «18:00–20:00 и утром 08:00–10:00».
+    // Склеенное «18:00–10:00» читалось бы как работа всю ночь.
+    val window = if (pauseFrom > 0 && times.size >= 4) "${times[0]}–${times[1]} ${t("и утром", "және таңертең", "and morning")} ${times[2]}–${times[3]}"
+        else if (times.size >= 2) "${times.first()}–${times.last()}" else times.first()
     val day = label.substringBefore(',', "").trim()
     val today = t("Сегодня", "Бүгін", "Today")
     return if (day.isBlank() || day.equals(today, ignoreCase = true)) window else "$day, $window"
@@ -926,3 +924,153 @@ internal fun Listing.windowText(): String {
 
 /** Конец окна выдачи «20:00» или `null`, если в строке нет времени. */
 internal fun Listing.windowEnd(): String? = ClockRegex.findAll(pickupTime).lastOrNull()?.value
+
+/**
+ * Позиции витриной в две колонки: по паре карточек в строке списка.
+ * Нечётная последняя карточка остаётся слева, справа — пустое место,
+ * а не растянутая на всю ширину карточка.
+ */
+internal fun LazyListScope.boxGrid(
+    listings: List<Listing>,
+    keyPrefix: String,
+    venueImage: (Listing) -> String?,
+    distance: (Listing) -> String?,
+    inCart: (Listing) -> Int,
+    onClick: (Listing) -> Unit,
+    onAddToCart: (Listing) -> Unit,
+    onOpenCart: () -> Unit,
+    rowModifier: Modifier = Modifier,
+    rowPadding: PaddingValues = PaddingValues(horizontal = Sq.Gutter, vertical = 8.dp),
+) {
+    items(listings.chunked(2), key = { row -> keyPrefix + row.joinToString("-") { it.id.toString() } }) { row ->
+        // Box — чтобы ограниченная по ширине строка (планшет) стояла по центру.
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Row(
+            rowModifier.fillMaxWidth().padding(rowPadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            row.forEach { listing ->
+                BoxGridCard(
+                    listing = listing,
+                    venueImage = venueImage(listing),
+                    distance = distance(listing),
+                    inCart = inCart(listing),
+                    onClick = { onClick(listing) },
+                    onAddToCart = { onAddToCart(listing) },
+                    onOpenCart = onOpenCart,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        } }
+    }
+}
+
+/**
+ * Карточка позиции для сетки: квадратное фото со скидкой и логотипом,
+ * цена со старой ценой, название в две строки (у соседей в ряду
+ * одинаковая высота), заведение, расстояние, время, остаток и кнопка.
+ *
+ * Без тени: в сетке их десятки, а тень Compose на iOS перерисовывает
+ * размытие в каждом кадре прокрутки.
+ */
+@Composable
+internal fun BoxGridCard(
+    listing: Listing,
+    venueImage: String?,
+    distance: String?,
+    inCart: Int,
+    onClick: () -> Unit,
+    onAddToCart: () -> Unit,
+    onOpenCart: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.clip(Sq.CardShape).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(Sq.CardShape).background(Sq.Field)) {
+            AsyncImage(listing.imageUrl, listing.boxTitle(), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (listing.discountPercent > 0) {
+                Text(
+                    "−${listing.discountPercent}%",
+                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .clip(RoundedCornerShape(50)).background(Sq.Red)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            SqVenueAvatar(
+                listing.name, venueImage, size = 30.dp, ring = 2.dp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${listing.totalPrice.formatTenge()} ₸", color = Sq.GreenPrice, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            if (listing.oldPrice > listing.price) {
+                Text(
+                    "${listing.oldPrice.formatTenge()} ₸", color = Sq.Muted, fontSize = 13.sp,
+                    textDecoration = TextDecoration.LineThrough, maxLines = 1,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            listing.boxTitle(), color = Sq.Ink, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = SqMedium,
+            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(venueTitle(listing.merchantId, listing.name), color = Sq.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        if (distance != null) {
+            MetaItem(SqUi.Location, distance)
+            Spacer(Modifier.height(2.dp))
+        }
+        MetaItem(SqUi.Clock, listing.windowText())
+        Spacer(Modifier.height(8.dp))
+        SqLeftBadge(listing.bagsLeft)
+        Spacer(Modifier.height(10.dp))
+        GridCartButton(listing, inCart, onAddToCart, onOpenCart)
+    }
+}
+
+/**
+ * «В корзину» прямо с витрины: одна штука, без перехода. Уже в корзине —
+ * кнопка ведёт туда; разобрали — серая и не нажимается.
+ */
+@Composable
+private fun GridCartButton(listing: Listing, inCart: Int, onAdd: () -> Unit, onOpenCart: () -> Unit) {
+    val soldOut = listing.soldOut || listing.bagsLeft <= 0
+    val added = inCart > 0
+    val (text, bg, fg) = when {
+        added -> Triple(t("В корзине", "Себетте", "In cart"), Sq.Mint, Sq.GreenText)
+        soldOut -> Triple(t("Разобрали", "Бітті", "Sold out"), Sq.Field, Sq.Muted)
+        else -> Triple(t("В корзину", "Себетке", "Add to cart"), Sq.Green, Color.White)
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(Sq.Shape)
+            .background(bg)
+            .clickable(enabled = added || !soldOut, onClick = if (added) onOpenCart else onAdd),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = fg, fontSize = 14.sp, fontWeight = SqMedium, maxLines = 1)
+    }
+}
+
+/**
+ * Обложка из логотипа заведения на всю площадь. Отдельной фотографии
+ * заведения у нас нет, а логотип узнаётся сразу.
+ */
+@Composable
+internal fun LogoCover(logoUrl: String, name: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().background(Sq.Field), contentAlignment = Alignment.Center) {
+        if (logoUrl.isBlank()) {
+            SqVenueAvatar(name, null, size = 72.dp)
+            return@Box
+        }
+        // Логотип на всю обложку. Вписанный целиком, он оставлял по бокам
+        // полосы размытого фона — выглядело как недогруженная картинка.
+        AsyncImage(logoUrl, name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    }
+}

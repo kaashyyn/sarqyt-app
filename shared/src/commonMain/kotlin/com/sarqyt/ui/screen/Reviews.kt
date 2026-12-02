@@ -262,10 +262,10 @@ private fun ReviewRow(
 }
 
 /**
- * Окно написания отзыва.
+ * Оценка заведения после заказа: только звёзды.
  *
- * Текст необязателен: поставить звёзды — секунда, а написать абзац
- * готов один из десяти. Требовать текст значит не получить и звёзд.
+ * Текста и фото нет: как у агрегаторов еды, гости оставляют оценку,
+ * а не отзыв. Параметры фото остались ради совместимости с вызовом.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -287,7 +287,6 @@ fun ReviewBottomSheet(
     val border = if (isDark) DarkBorder else SlateBorder
 
     var rating by remember(order.id) { mutableStateOf(0) }
-    var text by remember(order.id) { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -310,18 +309,9 @@ fun ReviewBottomSheet(
                 fontWeight = FontWeight.ExtraBold,
             )
 
-            OutlinedButton(
-                onClick = onPickPhoto,
-                enabled = !sending && !photoUploading,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                if (photoUploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text(if (photoUrl.isBlank()) t("Добавить фото бокса", "Бокс фотосын қосу", "Add box photo") else t("Фото добавлено — заменить", "Фото қосылды — ауыстыру", "Photo added — replace"))
-            }
             Spacer(Modifier.height(6.dp))
             Text(
-                order.listing.name,
+                venueTitle(order.listing.merchantId, order.listing.name),
                 color = muted,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
@@ -336,48 +326,12 @@ fun ReviewBottomSheet(
                 onRate = { rating = it },
             )
 
-            Spacer(Modifier.height(18.dp))
-
-            OutlinedTextField(
-                value = text,
-                onValueChange = { if (it.length <= REVIEW_TEXT_MAX) text = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp),
-                placeholder = {
-                    Text(
-                        t(
-                            "Что было в боксе, как встретили, придёте ли ещё — по желанию",
-                            "Бокста не болды, қалай қарсы алды, тағы келесіз бе — қалауыңыз бойынша",
-                            "What was in the box, how you were met, whether you'd come back — optional",
-                        ),
-                        color = subtle,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
-                },
-                shape = RoundedCornerShape(18.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = sarqytAccent(),
-                    unfocusedBorderColor = border,
-                    focusedTextColor = onSurface,
-                    unfocusedTextColor = onSurface,
-                ),
-            )
-
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "${text.length} / $REVIEW_TEXT_MAX",
-                color = subtle,
-                fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.End),
-            )
-
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(24.dp))
 
             Button(
                 // Без оценки отправлять нечего: отзыв — это прежде всего
                 // балл, текст к нему прилагается.
-                onClick = { if (rating in REVIEW_RATINGS && !sending) onSubmit(rating, text) },
+                onClick = { if (rating in REVIEW_RATINGS && !sending) onSubmit(rating, "") },
                 enabled = rating in REVIEW_RATINGS && !sending,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 shape = RoundedCornerShape(18.dp),
@@ -395,7 +349,7 @@ fun ReviewBottomSheet(
                     )
                 } else {
                     Text(
-                        t("Отправить отзыв", "Пікір жіберу", "Send review"),
+                        t("Поставить оценку", "Баға қою", "Rate"),
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
                     )

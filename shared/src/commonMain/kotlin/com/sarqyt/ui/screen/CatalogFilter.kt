@@ -41,7 +41,7 @@ internal data class CatalogFilter(
     val isActive: Boolean get() = this != CatalogFilter()
 
     fun apply(listings: List<Listing>, origin: GeoPoint): List<Listing> {
-        val filtered = listings.filter { (categories.isEmpty() || it.category in categories) && (radiusKm == null || distanceKm(origin, it) <= radiusKm) }
+        val filtered = listings.filter { (categories.isEmpty() || matchesCategories(it)) && (radiusKm == null || distanceKm(origin, it) <= radiusKm) }
         val sorted = when (sort) {
             CatalogSort.POPULAR -> filtered.sortedByDescending { it.reviewCount }
             CatalogSort.RATING -> filtered.sortedWith(compareByDescending<Listing> { if (it.reviewCount > 0) it.rating else -1f }.thenByDescending { it.reviewCount })
@@ -65,12 +65,29 @@ internal fun ruPlural(n: Int, one: String, few: String, many: String): String {
     }
 }
 
+/**
+ * Позиция подходит под выбранные категории. «Выпечка» и «Десерты» — как
+ * у плиток главной, по названию позиции ([foodKinds]): торт у пекарни —
+ * десерт. Остальные категории — по категории заведения.
+ */
+private fun CatalogFilter.matchesCategories(listing: Listing): Boolean {
+    if (listing.category in categories) return true
+    val kinds = listing.foodKinds()
+    return (Category.BAKERY in categories && FoodKind.BAKERY in kinds) ||
+        (Category.DESSERT in categories && FoodKind.DESSERT in kinds)
+}
+
 internal fun distanceKm(origin: GeoPoint, listing: Listing): Double {
     val lat = (listing.lat - origin.lat) * PI / 180
     val lng = (listing.lng - origin.lng) * PI / 180
     val a = (sin(lat / 2).pow(2) + cos(origin.lat * PI / 180) * cos(listing.lat * PI / 180) * sin(lng / 2).pow(2)).coerceIn(0.0, 1.0)
     return 6371 * 2 * atan2(sqrt(a), sqrt(1 - a))
 }
+/**
+ * Фильтры каталога — в дизайне редизайна: белая шторка, заголовок с
+ * крестиком, разделы тёмным текстом, выбранное зелёным, невыбранное на
+ * светло-сером, внизу «Сбросить» и «Показать N боксов». Логика та же.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CatalogFilterSheet(value: CatalogFilter, listings: List<Listing>, origin: GeoPoint, onApply: (CatalogFilter) -> Unit, onDismiss: () -> Unit) {
@@ -81,43 +98,43 @@ internal fun CatalogFilterSheet(value: CatalogFilter, listings: List<Listing>, o
     // Применить можно и пустой результат, если фильтр меняется: иначе,
     // когда в городе нет ни одного бокса, узкий радиус нельзя было даже снять.
     val canApply = count > 0 || draft != value
-    val isDark = LocalDarkTheme.current
-    val surface = if (isDark) DarkCard else SlateCard
-    val onSurface = if (isDark) DarkText else SlateText
-    val muted = if (isDark) DarkTextMuted else SlateTextMuted
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = surface,
+        shape = Sq.SheetShape,
+        containerColor = Color.White,
+        scrimColor = Sq.Scrim,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 8.dp).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFDADDE2)))
+        },
+        contentWindowInsets = SqSheetInsets,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = sqSheetHeight(0.85f)).padding(horizontal = Sq.Gutter).padding(bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                Text(t("Фильтры", "Сүзгілер", "Filters"), fontSize = 20.sp, fontWeight = SqMedium, color = Sq.Ink, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Sq.Field).clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(com.sarqyt.ui.icons.SqUi.Close, t("Закрыть", "Жабу", "Close"), tint = Sq.Ink, modifier = Modifier.size(22.dp)) }
+            }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("Фильтры", "Сүзгілер", "Filters"), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = onSurface, modifier = Modifier.weight(1f))
-                    Box(
-                        Modifier.size(32.dp).clip(CircleShape).background(if (isDark) DarkSurfaceAlt else Color(0xFFF1F5F9)).clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(SqIcons.Close, t("Закрыть", "Жабу", "Close"), tint = muted, modifier = Modifier.size(18.dp)) }
-                }
-
-                FilterSection(t("Сортировка", "Сұрыптау", "Sort by"), onSurface)
+                FilterSection(t("Сортировка", "Сұрыптау", "Sort by"))
                 FilterOptions {
                     CatalogSort.entries.forEach { sort ->
                         val label = when (sort) {
                             CatalogSort.POPULAR -> t("По популярности", "Танымалдығы", "Popularity")
                             CatalogSort.RATING -> t("По рейтингу", "Рейтингі", "Rating")
-                            CatalogSort.PRICE_ASC -> t("По цене ↑", "Бағасы ↑", "Price ↑")
-                            CatalogSort.PRICE_DESC -> t("По цене ↓", "Бағасы ↓", "Price ↓")
-                            CatalogSort.DISTANCE -> t("По расстоянию", "Қашықтығы", "Distance")
+                            CatalogSort.PRICE_ASC -> t("Сначала дешевле", "Алдымен арзан", "Cheapest first")
+                            CatalogSort.PRICE_DESC -> t("Сначала дороже", "Алдымен қымбат", "Priciest first")
+                            CatalogSort.DISTANCE -> t("Ближе ко мне", "Маған жақын", "Nearest")
                         }
                         FilterPill(label, draft.sort == sort) { draft = draft.copy(sort = sort) }
                     }
                 }
 
-                FilterSection(t("Категории", "Санаттар", "Categories"), onSurface)
-                // Плитки сеткой, как в макете; на iPad колонок больше, чтобы
-                // плитка не растягивалась в полосу.
+                FilterSection(t("Категории", "Санаттар", "Categories"))
+                // Плитки сеткой; на iPad колонок больше, чтобы плитка не
+                // растягивалась в полосу.
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = when {
                         maxWidth >= 640.dp -> 5
@@ -142,11 +159,11 @@ internal fun CatalogFilterSheet(value: CatalogFilter, listings: List<Listing>, o
                     }
                 }
 
-                FilterSection(t("Радиус поиска", "Іздеу радиусы", "Search radius"), onSurface)
+                FilterSection(t("Радиус поиска", "Іздеу радиусы", "Search radius"))
                 FilterOptions {
                     listOf(null, 1, 3, 5, 10).forEach { radius ->
                         FilterPill(
-                            if (radius == null) t("Весь город", "Бүкіл қала", "Whole city") else t("$radius км", "$radius км", "$radius km"),
+                            if (radius == null) t("Весь город", "Бүкіл қала", "Whole city") else t("До $radius км", "$radius км дейін", "Within $radius km"),
                             draft.radiusKm == radius,
                         ) { draft = draft.copy(radiusKm = radius) }
                     }
@@ -155,48 +172,32 @@ internal fun CatalogFilterSheet(value: CatalogFilter, listings: List<Listing>, o
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    onClick = { draft = CatalogFilter() },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, if (isDark) DarkBorder else Color(0xFFE2E8F0)),
-                    contentPadding = PaddingValues(horizontal = 18.dp),
-                    modifier = Modifier.height(52.dp),
-                ) { Text(t("Сбросить", "Тазалау", "Reset"), color = onSurface, fontWeight = FontWeight.Bold) }
-                Button(
+                SqGrayButton(t("Сбросить", "Тазалау", "Reset"), onClick = { draft = CatalogFilter() }, modifier = Modifier.height(52.dp))
+                SqButton(
+                    text = when {
+                        count > 0 -> t(
+                            "Показать $count ${ruPlural(count, "бокс", "бокса", "боксов")}",
+                            "$count боксты көрсету",
+                            "Show $count ${if (count == 1) "box" else "boxes"}",
+                        )
+                        canApply -> t("Применить", "Қолдану", "Apply")
+                        else -> t("Ничего не найдено", "Ештеңе табылмады", "Nothing found")
+                    },
                     onClick = { onApply(draft) },
                     enabled = canApply,
-                    colors = ButtonDefaults.buttonColors(containerColor = SarqytGreenDark, disabledContainerColor = if (isDark) DarkSurfaceAlt else Color(0xFFE2E8F0)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(52.dp),
-                ) {
-                    Text(
-                        when {
-                            count > 0 -> t(
-                                "Показать $count ${ruPlural(count, "бокс", "бокса", "боксов")}",
-                                "$count боксты көрсету",
-                                "Show $count ${if (count == 1) "box" else "boxes"}",
-                            )
-                            canApply -> t("Применить", "Қолдану", "Apply")
-                            else -> t("Ничего не найдено", "Ештеңе табылмады", "Nothing found")
-                        },
-                        color = if (canApply) Color.White else muted,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
-                }
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun FilterSection(text: String, color: Color) {
-    Text(text, color = color, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 20.dp, bottom = 10.dp))
+private fun FilterSection(text: String) {
+    Text(text, color = Sq.Ink, fontSize = 16.sp, fontWeight = SqMedium, modifier = Modifier.padding(top = 20.dp, bottom = 10.dp))
 }
 
-/** Круглая пилюля выбора: фильтры каталога и сортировка заведений. */
+/** Пилюля выбора: выбранная — зелёная с белым текстом, остальные — на светло-сером. */
 @Composable
 internal fun FilterPill(
     label: String,
@@ -205,17 +206,14 @@ internal fun FilterPill(
     verticalPadding: Dp = 9.dp,
     onClick: () -> Unit,
 ) {
-    val isDark = LocalDarkTheme.current
-    val accent = sarqytAccent()
     Box(
         Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) (if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight) else Color.Transparent)
-            .border(1.dp, if (selected) accent else (if (isDark) DarkBorder else Color(0xFFE2E8F0)), RoundedCornerShape(50))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Sq.Green else Sq.Field)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = verticalPadding),
     ) {
-        Text(label, color = if (selected) accent else (if (isDark) DarkText else SlateText), fontSize = fontSize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        Text(label, color = if (selected) Color.White else Sq.Ink, fontSize = fontSize, fontWeight = SqMedium)
     }
 }
 
@@ -235,29 +233,29 @@ internal fun Category.icon(): ImageVector = when (this) {
     Category.MARKET, Category.ALL -> SqIcons.Storefront
 }
 
+/** Плитка категории: светло-серая, выбранная — мятная с зелёной рамкой. */
 @Composable
 private fun CategoryTile(category: Category, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val isDark = LocalDarkTheme.current
-    val accent = sarqytAccent()
+    val shape = RoundedCornerShape(12.dp)
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) (if (isDark) SarqytGreenDarker.copy(alpha = 0.5f) else SarqytGreenExtraLight) else (if (isDark) DarkSurfaceAlt else Color(0xFFF8FAFC)))
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else (if (isDark) DarkBorder else Color(0xFFF1F5F9)), RoundedCornerShape(16.dp))
+            .clip(shape)
+            .background(if (selected) Sq.Mint else Sq.Field)
+            .border(1.5.dp, if (selected) Sq.Green else Color.Transparent, shape)
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(40.dp).clip(CircleShape).background(if (isDark) DarkCard else SlateCard),
+            Modifier.size(40.dp).clip(CircleShape).background(Color.White),
             contentAlignment = Alignment.Center,
-        ) { Icon(category.icon(), null, tint = if (selected) accent else Color(0xFFEA580C), modifier = Modifier.size(22.dp)) }
+        ) { Icon(category.icon(), null, tint = if (selected) Sq.Green else Sq.Ink, modifier = Modifier.size(22.dp)) }
         Spacer(Modifier.height(6.dp))
         Text(
             category.title(),
-            color = if (selected) accent else (if (isDark) DarkText else SlateText),
+            color = if (selected) Sq.GreenText else Sq.Ink,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = SqMedium,
             textAlign = TextAlign.Center,
             maxLines = 2,
             lineHeight = 15.sp,

@@ -149,7 +149,7 @@ fun CartScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 SqVenueAvatar(venue.name, venueImages[venue.merchantId], size = 24.dp)
-                                Text(venue.name, color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium)
+                                Text(venueTitle(venue.merchantId, venue.name), color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium)
                             }
                         }
                         items(group, key = { "line-${it.listing.id}" }) { line ->
@@ -323,7 +323,7 @@ fun CheckoutSheet(
                     SqMapButton(
                         place,
                         Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        text = if (groups.size > 1) place.name else t("Посмотреть на карте", "Картадан көру", "View on the map"),
+                        text = if (groups.size > 1) venueTitle(place.merchantId, place.name) else t("Посмотреть на карте", "Картадан көру", "View on the map"),
                     )
                 }
                 Spacer(Modifier.height(24.dp))
@@ -387,7 +387,7 @@ internal fun PickupPlaces(listings: List<Listing>, venueImages: Map<String, Stri
         Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SqVenueAvatar(listing.name, venueImages[listing.merchantId], size = 24.dp)
-                Text(listing.name, color = Sq.Ink, fontSize = 16.sp, fontWeight = SqMedium)
+                Text(venueTitle(listing.merchantId, listing.name), color = Sq.Ink, fontSize = 16.sp, fontWeight = SqMedium)
             }
             SqInfoRow(SqUi.Clock, listing.pickupLabel())
             SqInfoRow(SqUi.Location, listing.address)

@@ -73,7 +73,7 @@ private const val CODE_LENGTH = 6
  * сейчас стоит сноска на экране входа. Меняется вместе с датой редакции
  * в `webApp/.../terms.html` и `privacy.html`.
  */
-const val LEGAL_TERMS_VERSION = "2026-11-12"
+const val LEGAL_TERMS_VERSION = "2026-12-02"
 
 class AuthService(
     private val config: Config,
@@ -193,6 +193,12 @@ class AuthService(
             throw ApiException(400, ErrorCode.INVALID_CODE, "Неверный код из приложения")
         }
         val accepted = transaction {
+            // Ensure the row exists before locking: concurrent first logins
+            // must serialize too. A missing row cannot be locked by SELECT.
+            ServerState.insertIgnore {
+                it[key] = ServerState.ADMIN_TOTP_LAST_STEP
+                it[value] = "-1"
+            }
             val last = ServerState.selectAll()
                 .where { ServerState.key eq ServerState.ADMIN_TOTP_LAST_STEP }
                 .forUpdate()
@@ -346,6 +352,12 @@ class AuthService(
         code: String,
         purpose: CodePurpose = CodePurpose.USER,
         source: String = "service",
+        /**
+         * Проверить код, но не гасить его: владельцу нескольких филиалов
+         * сначала доказываем доступ к почте, а уже потом говорим о филиале.
+         * Попытка всё равно засчитывается в лимит кода.
+         */
+        keepOnSuccess: Boolean = false,
     ) {
         val address = normalizeEmail(rawEmail)
         val identity = codeIdentity(address, purpose)
@@ -373,7 +385,7 @@ class AuthService(
                 "Слишком много попыток с этой сети. Попробуйте позже или обратитесь в поддержку.",
             )
         }
-        transaction { checkCode(identity, code) }?.let { throw it }
+        transaction { checkCode(identity, code, keepOnSuccess) }?.let { throw it }
         dailyAttempts.reset(attemptKey)
         bruteforceAlerts.reset(attemptKey)
     }
@@ -407,6 +419,86 @@ class AuthService(
     }
 
     /**
+     * Вход через Google или Apple.
+     *
+     * Порядок поиска: сначала по `sub` этого провайдера, затем по почте,
+     * которую провайдер подтвердил, — так человек, раньше входивший кодом
+     * на ту же почту, попадает в свой аккаунт, а не во второй пустой.
+     * Удалённый аккаунт не находится ни так, ни так: у него затёрта почта,
+     * а `sub` стирается при удалении.
+     *
+     * Возвращает id пользователя, профиль и признак «создан только что».
+     */
+    fun socialSignIn(identity: SocialIdentity): Triple<String, UserProfile, Boolean> = transaction {
+        val subColumn = when (identity.provider) {
+            SocialProvider.GOOGLE -> Users.googleSub
+            SocialProvider.APPLE -> Users.appleSub
+        }
+        val now = Instant.now()
+        val bySub = Users.selectAll()
+            .where { (subColumn eq identity.subject) and Users.deletedAt.isNull() }
+            .limit(1).firstOrNull()
+        val address = identity.email?.let(::normalizeEmail)
+        val existing = bySub ?: address?.let { mail ->
+            Users.selectAll()
+                .where { (Users.email eq mail) and Users.deletedAt.isNull() }
+                .limit(1).firstOrNull()
+        }
+        if (existing != null) {
+            val id = existing[Users.id]
+            val linkedSub = existing[subColumn]
+            if (bySub == null && linkedSub != null && linkedSub != identity.subject) {
+                // К этой почте уже привязан другой аккаунт того же провайдера.
+                // Молча перепривязывать нельзя — это был бы захват аккаунта.
+                throw ApiException(
+                    409, ErrorCode.VALIDATION,
+                    "Этот адрес уже связан с другим аккаунтом. Войдите по коду на почту.",
+                )
+            }
+            Users.update({ Users.id eq id }) {
+                it[subColumn] = identity.subject
+                it[lastSeenAt] = now
+                if (existing[Users.termsVersion] != LEGAL_TERMS_VERSION) {
+                    it[termsVersion] = LEGAL_TERMS_VERSION
+                    it[termsAcceptedAt] = now
+                }
+                // Имя из Google/Apple подставляем, только если своего ещё нет.
+                if (existing[Users.firstName].isBlank() && identity.firstName.isNotBlank()) {
+                    it[firstName] = identity.firstName.take(100)
+                }
+                if (existing[Users.lastName].isBlank() && identity.lastName.isNotBlank()) {
+                    it[lastName] = identity.lastName.take(100)
+                }
+            }
+            val profile = Users.selectAll().where { Users.id eq id }.limit(1).first().toProfile()
+            Triple(id, profile, false)
+        } else {
+            // Без почты новый аккаунт не заводим: на неё идут чеки и коды,
+            // и по ней человек сможет войти, если сменит телефон.
+            if (address == null) {
+                throw ApiException(
+                    400, ErrorCode.VALIDATION,
+                    "Не удалось получить почту. Войдите по коду на почту.",
+                )
+            }
+            val id = UUID.randomUUID().toString()
+            Users.insert {
+                it[Users.id] = id
+                it[Users.email] = address
+                it[subColumn] = identity.subject
+                it[firstName] = identity.firstName.take(100)
+                it[lastName] = identity.lastName.take(100)
+                it[createdAt] = now
+                it[lastSeenAt] = now
+                it[termsVersion] = LEGAL_TERMS_VERSION
+                it[termsAcceptedAt] = now
+            }
+            val profile = Users.selectAll().where { Users.id eq id }.limit(1).first().toProfile()
+            Triple(id, profile, true)
+        }
+    }
+
+    /**
      * Разбор одной попытки: код либо подошёл и стёрт, либо потрачена
      * попытка. Ошибку возвращает, а не бросает: исключение откатило бы
      * транзакцию, а с ней и списанную попытку.
@@ -414,7 +506,7 @@ class AuthService(
      * Попытка списывается одним условным UPDATE до сравнения: две
      * параллельные попытки не прочитают один и тот же остаток.
      */
-    private fun checkCode(address: String, code: String): ApiException? {
+    private fun checkCode(address: String, code: String, keepOnSuccess: Boolean = false): ApiException? {
         val row = LoginCodes.selectAll().where { LoginCodes.identity eq address }.limit(1).firstOrNull()
             ?: return ApiException(400, ErrorCode.INVALID_CODE, "Код не запрашивали или он уже использован")
 
@@ -436,7 +528,7 @@ class AuthService(
             return ApiException(400, ErrorCode.INVALID_CODE, "Неверный код")
         }
 
-        LoginCodes.deleteWhere { LoginCodes.identity eq address }
+        if (!keepOnSuccess) LoginCodes.deleteWhere { LoginCodes.identity eq address }
         return null
     }
 
@@ -808,6 +900,8 @@ class AuthService(
             // просто запросив на него код заново.
             it[email] = "deleted:" + randomToken(10)
             it[phone] = "deleted:" + randomToken(10)
+            it[googleSub] = null
+            it[appleSub] = null
             it[firstName] = ""
             it[lastName] = ""
             it[gender] = null

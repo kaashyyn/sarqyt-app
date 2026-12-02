@@ -53,7 +53,13 @@ fun humanDate(iso: String): String = when (iso) {
  * Окно выдачи сервер отдаёт готовой строкой: «20:00 – 21:00» для сегодня
  * и «Завтра, 20:00 – 21:00» для остальных дней.
  */
-fun isToday(listing: Listing): Boolean = !listing.pickupTime.contains(",")
+fun isToday(listing: Listing): Boolean {
+    // Публикация с утренним окном живёт через ночь: ночью строка уже
+    // «Завтра, 08:00 – 10:00», но это сегодняшняя публикация и её заказы.
+    val now = (kotlin.js.Date.now() / 1000).toLong()
+    if (listing.pauseFrom > 0 && now >= listing.pauseFrom && now < listing.expiresAt) return true
+    return !listing.pickupTime.contains(",")
+}
 
 /** Русское склонение для счётчиков кабинета. */
 fun plural(n: Int, one: String, few: String, many: String): String {

@@ -74,6 +74,10 @@ kotlin {
             // вместе с установкой (см. referral/Referrals.android.kt).
             implementation(libs.install.referrer)
             implementation(libs.androidx.activity.compose)
+            // Вход через Google: системная шторка выбора аккаунта.
+            implementation("androidx.credentials:credentials:1.5.0")
+            implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+            implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
         }
 
         iosMain.dependencies {

@@ -64,12 +64,22 @@ class PartnerService(
         code: String,
         device: AuthService.DeviceInfo = AuthService.DeviceInfo.UNKNOWN,
         source: String = "service",
+        merchantCode: String? = null,
     ): PartnerAuthResponse {
         val address = normalizeEmail(rawEmail)
-        // Reveal ownership only after proving access to this mailbox. User
-        // and App Review codes cannot be reused for a merchant session.
+        // Сколько филиалов у почты и подходит ли код филиала — сведения
+        // о владельце. Раньше chooseBranch отвечал до проверки кода из
+        // письма, и без доступа к почте можно было узнать, что у адреса
+        // несколько заведений и какой код ALM-… к нему относится.
+        // Теперь сначала код из письма: проверяем, но не гасим, — если
+        // владелец забыл код филиала, письмо остаётся в силе.
+        // User and App Review codes cannot be reused for a merchant session.
+        val branch = if (findOwners(address).size >= 2) {
+            auth.consumeCode(address, code, AuthService.CodePurpose.PARTNER, source, keepOnSuccess = true)
+            chooseBranch(address, merchantCode)
+        } else null
         auth.consumeCode(address, code, AuthService.CodePurpose.PARTNER, source)
-        val merchantId = requireOwner(address)
+        val merchantId = branch ?: requireOwner(address)
 
         val merchant = merchants.merchant(merchantId)
             ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
@@ -155,13 +165,36 @@ class PartnerService(
         return PartnerApplicationResponse(id = id, status = ApplicationStatus.PENDING)
     }
 
-    /** @return id заведения, к которому привязан номер, либо null. */
-    private fun findOwner(address: String): String? = transaction {
+    /** @return id заведения, к которому привязан адрес, либо null. */
+    private fun findOwner(address: String): String? = findOwners(address).firstOrNull()
+
+    /** Все активные филиалы, к которым привязан адрес. */
+    private fun findOwners(address: String): List<String> = transaction {
         Merchants.selectAll()
             .where { (Merchants.ownerEmail eq address) and (Merchants.active eq true) }
-            .limit(1)
             .map { it[Merchants.id] }
-            .firstOrNull()
+    }
+
+    /**
+     * Филиал для входа владельца, у которого на одну почту записано
+     * несколько заведений. Почта доказывает, что это владелец, а код
+     * филиала (тот же `ALM-…`, что мы выдаём заведению) — в какой из
+     * его кабинетов пускать. Код чужого филиала не подходит.
+     *
+     * null — у адреса не больше одного филиала, выбирать нечего.
+     */
+    private fun chooseBranch(address: String, merchantCode: String?): String? {
+        val owned = findOwners(address)
+        if (owned.size < 2) return null
+        if (merchantCode.isNullOrBlank()) {
+            throw ApiException(
+                400,
+                ErrorCode.VALIDATION,
+                "На эту почту записано несколько филиалов. Введите код филиала, который мы вам выдали.",
+            )
+        }
+        return merchants.idByLoginCode(merchantCode)?.takeIf { it in owned }
+            ?: throw ApiException(400, ErrorCode.VALIDATION, "Код филиала не подходит к этой почте.")
     }
 
     /** То же, но для шага проверки кода, где отказ уже ничего не выдаёт. */

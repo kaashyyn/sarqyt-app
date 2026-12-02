@@ -117,6 +117,66 @@ class OrderServiceTest {
     }
 
     @Test
+    fun `expired orders close even for withdrawn listings without changing stock or money`() {
+        val order = buy()
+        val cutoff = Instant.now().minusSeconds(3600)
+        transaction {
+            Listings.update({ Listings.id eq listingId }) {
+                it[pickupTo] = cutoff
+                it[active] = false
+            }
+        }
+        assertEquals(0, merchants.expireStaleOrders("another-merchant"))
+        assertEquals(1, merchants.expireStaleOrders())
+        assertEquals(0, merchants.expireStaleOrders())
+        assertEquals(OrderStatus.NO_SHOW, merchants.orders(shopId).single().status)
+        assertEquals(1, bagsLeft())
+        val payouts = merchants.payouts(shopId)
+        assertEquals(1150, payouts.gross)
+        assertEquals(150, payouts.commission)
+        assertEquals(1000, payouts.net)
+        transaction {
+            val row = com.sarqyt.server.db.Orders.selectAll().single()
+            assertEquals(order.id, row[com.sarqyt.server.db.Orders.id])
+            assertNotNull(row[com.sarqyt.server.db.Orders.closedAt])
+        }
+    }
+
+    @Test
+    fun `expiry uses pickup deadline including exact boundary and keeps open windows`() {
+        buy()
+        val deadline = Instant.parse("2030-01-02T18:00:00Z")
+        transaction { Listings.update({ Listings.id eq listingId }) { it[pickupTo] = deadline } }
+        assertEquals(0, merchants.expireStaleOrders(now = deadline.minusSeconds(1)))
+        assertEquals(OrderStatus.ACTIVE, merchants.orders(shopId).single().status)
+        assertEquals(1, merchants.expireStaleOrders(now = deadline))
+        assertEquals(OrderStatus.NO_SHOW, merchants.orders(shopId).single().status)
+    }
+
+    @Test
+    fun `dashboard refresh closes old active orders without waiting for worker`() {
+        buy()
+        transaction {
+            Listings.update({ Listings.id eq listingId }) { it[pickupTo] = Instant.now().minusSeconds(86400) }
+        }
+        assertEquals(OrderStatus.NO_SHOW, merchants.orders(shopId).single().status)
+    }
+
+    @Test
+    fun `expiry preserves picked up and cancelled orders`() {
+        val pickedUp = buy()
+        val cancelled = buy()
+        merchants.confirmPickup(shopId, pickedUp.pickupCode)
+        orders.cancel(userId, cancelled.id)
+        val before = merchants.orders(shopId).associate { it.id to it.status }
+        transaction {
+            Listings.update({ Listings.id eq listingId }) { it[pickupTo] = Instant.now().minusSeconds(86400) }
+        }
+        assertEquals(0, merchants.expireStaleOrders())
+        assertEquals(before, merchants.orders(shopId).associate { it.id to it.status })
+    }
+
+    @Test
     fun `payment keeps its service fee when listing price changes`() {
         val payment = orders.initPayment(userId, listingId)
         transaction { Listings.update({ Listings.id eq listingId }) { it[price] = 2000 } }
@@ -705,8 +765,29 @@ class OrderServiceTest {
         assertEquals(com.sarqyt.api.ErrorCode.VALIDATION, assertFailsWith<ApiException> { publish("one", bags = 10) }.code)
     }
 
-    @Test fun `separate publication keys allow intentional identical batches`() {
-        assertTrue(publish("first").id != publish("second").id)
+    @Test fun `identical publication with a new key within two minutes is the same listing`() {
+        // Клиент меняет ключ после каждой успешной публикации: повторные
+        // нажатия раньше создавали дубли (Luma coffee, 29.11 — четыре
+        // одинаковые позиции за 10 секунд).
+        assertEquals(publish("first").id, publish("second").id)
+    }
+
+    @Test fun `different content with a new key is a new listing`() {
+        assertTrue(publish("first").id != publish("second", bags = 10).id)
+    }
+
+    @Test fun `identical publication after the window is a new listing`() {
+        val first = publish("first")
+        transaction {
+            Listings.update({ Listings.id eq first.id.toLong() }) { it[createdAt] = Instant.now().minusSeconds(121) }
+        }
+        assertTrue(first.id != publish("second").id)
+    }
+
+    @Test fun `identical publication after withdrawal is a new listing`() {
+        val first = publish("first")
+        merchants.withdrawListing(shopId, first.id.toLong())
+        assertTrue(first.id != publish("second").id)
     }
 
     @Test fun `twenty published five paid and repeated edits leave fifteen`() {

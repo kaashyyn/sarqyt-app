@@ -210,13 +210,17 @@ class PartnerStore(private val api: WebApi, private val scope: CoroutineScope) {
         }
     }
 
-    fun verifyCode(code: String) {
+    /**
+     * [branchCode] — код филиала (`ALM-…`). Нужен, только если на почту
+     * записано несколько филиалов: по нему сервер выбирает кабинет.
+     */
+    fun verifyCode(code: String, branchCode: String = "") {
         val address = codeSentTo ?: return
         if (loading || code.length != 6 || code.any { !it.isDigit() }) return
         loading = true
         sessionScope.launch {
             loginError = null
-            request { api.partnerVerify(address, code) }
+            request { api.partnerVerify(address, code, branchCode.trim().uppercase().takeIf(String::isNotEmpty)) }
                 .onSuccess { auth ->
                     api.setToken(auth.token)
                     sessionStorage[K_TOKEN] = auth.token

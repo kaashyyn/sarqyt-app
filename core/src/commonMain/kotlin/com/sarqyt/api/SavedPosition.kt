@@ -16,7 +16,15 @@ data class SavedPosition(
     val from: String,
     val to: String,
     val kind: ListingKind = ListingKind.ITEM,
-)
+    /**
+     * Второе окно выдачи на следующее утро, HH:mm. Пусто — только [from]–[to].
+     * Еда остаётся на витрине на ночь, а забрать её можно и вечером, и утром.
+     */
+    val morningFrom: String = "",
+    val morningTo: String = "",
+) {
+    val hasMorning: Boolean get() = morningFrom.isNotBlank() && morningTo.isNotBlank()
+}
 
 @Serializable
 data class PublishPositionRequest(val bags: Int, val date: String, val requestId: String)

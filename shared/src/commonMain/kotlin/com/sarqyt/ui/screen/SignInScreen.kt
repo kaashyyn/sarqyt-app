@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -85,6 +87,9 @@ private const val RESEND_SECONDS = 59
  * @param devCode код из ответа, если сервер поднят с SMS_CODE_IN_RESPONSE
  * @param onBack вернуться с кода к адресу
  * @param onDismiss закрыть вход и вернуться в приложение
+ * @param onApple вход через Apple; null — кнопки нет (Android, веб)
+ * @param onGoogle вход через Google; null — кнопки нет
+ * @param socialPending какая из кнопок ждёт ответа провайдера
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,10 +102,25 @@ fun SignInScreen(
     onVerify: (email: String, code: String) -> Unit,
     onBack: () -> Unit,
     onDismiss: () -> Unit,
+    onApple: (() -> Unit)? = null,
+    onGoogle: (() -> Unit)? = null,
+    socialPending: SocialPending = SocialPending.NONE,
 ) {
     val draft = rememberFormDraft("auth.email")
     var email by draft.string("email")
     var code by remember { mutableStateOf("") }
+    var lastVerified by remember { mutableStateOf<String?>(null) }
+    var refocus by remember { mutableStateOf(0) }
+    // Код не подошёл — очищаем поле и снова открываем клавиатуру, как в
+    // банковских приложениях. Раньше неверный код оставался в клетках,
+    // клавиатура была спрятана, и стереть его не получалось.
+    LaunchedEffect(errorMessage) {
+        if (errorMessage != null && codeSent && code.length == CODE_LENGTH) {
+            code = ""
+            lastVerified = null
+            refocus++
+        }
+    }
     var showHelp by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -155,6 +175,9 @@ fun SignInScreen(
         ) {
             if (!codeSent) {
                 EmailStep(
+                    // С кнопками Apple и Google клавиатуру сразу не открываем:
+                    // она закрывала бы половину вариантов входа.
+                    autofocus = onApple == null && onGoogle == null,
                     email = email,
                     onEmail = { email = it.trim() },
                     onSubmit = { if (emailOk && !isLoading) { keyboard?.hide(); onRequestCode(email) } },
@@ -164,14 +187,22 @@ fun SignInScreen(
                     email = email,
                     code = code,
                     devCode = devCode,
+                    refocus = refocus,
                     onCode = { value ->
                         code = value
-                        if (value.length == CODE_LENGTH && !isLoading) {
+                        // Один и тот же код — на проверку один раз: повторная
+                        // отправка гасит его на сервере, и вторая попытка
+                        // приходит с «код уже использован».
+                        if (value.length == CODE_LENGTH && !isLoading && value != lastVerified) {
+                            lastVerified = value
                             keyboard?.hide()
                             onVerify(email, value)
                         }
                     },
-                    onResend = { onRequestCode(email) },
+                    onResend = {
+                        lastVerified = null
+                        onRequestCode(email)
+                    },
                 )
             }
             if (errorMessage != null) {
@@ -198,6 +229,17 @@ fun SignInScreen(
             loading = isLoading,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
         )
+        // Apple и Google — внизу, под основной кнопкой: сверху экран
+        // остаётся за почтой, а быстрый вход лежит под большим пальцем.
+        if (!codeSent) {
+            SocialSignInButtons(
+                onApple = onApple?.let { action -> { keyboard?.hide(); action() } },
+                onGoogle = onGoogle?.let { action -> { keyboard?.hide(); action() } },
+                pending = socialPending,
+                enabled = !isLoading,
+                modifier = Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp),
+            )
+        }
     }
 
     if (showHelp) {
@@ -214,9 +256,9 @@ fun SignInScreen(
 }
 
 @Composable
-private fun EmailStep(email: String, onEmail: (String) -> Unit, onSubmit: () -> Unit) {
+private fun EmailStep(autofocus: Boolean, email: String, onEmail: (String) -> Unit, onSubmit: () -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (autofocus) runCatching { focus.requestFocus() } }
     Text(t("Вход по почте", "Пошта арқылы кіру", "Sign in with email"), color = Color.Black, fontSize = 20.sp, fontWeight = SqMedium)
     Spacer(Modifier.height(10.dp))
     Text(
@@ -240,9 +282,15 @@ private fun EmailStep(email: String, onEmail: (String) -> Unit, onSubmit: () -> 
 }
 
 @Composable
-private fun CodeStep(email: String, code: String, devCode: String?, onCode: (String) -> Unit, onResend: () -> Unit) {
+private fun CodeStep(email: String, code: String, devCode: String?, refocus: Int, onCode: (String) -> Unit, onResend: () -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Клавиатура — при открытии шага и каждый раз, когда код не подошёл и
+    // поле очистилось: человек сразу вводит заново, ничего не стирая.
+    LaunchedEffect(refocus) {
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+    }
     var secondsLeft by remember { mutableIntStateOf(RESEND_SECONDS) }
     var resendRound by remember { mutableIntStateOf(0) }
     LaunchedEffect(resendRound) {
@@ -266,16 +314,46 @@ private fun CodeStep(email: String, code: String, devCode: String?, onCode: (Str
     // Одно скрытое поле принимает все цифры, а шесть клеток только
     // показывают их: так работают вставка из буфера и подсказка кода
     // из письма на клавиатуре, чего шесть отдельных полей не дают.
+    //
+    // Курсор поля не виден, поэтому держим его всегда в конце. Иначе касание
+    // по клеткам ставило курсор в начало или середину невидимого текста,
+    // и «стереть» убирало не последнюю цифру, а ту, что перед курсором,
+    // или не убирало ничего.
     BasicTextField(
-        value = code,
-        onValueChange = { value -> onCode(value.filter(Char::isDigit).take(CODE_LENGTH)) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+        value = TextFieldValue(code, selection = TextRange(code.length)),
+        // Поле зовёт onValueChange и когда меняется только курсор: такой
+        // вызов дальше не передаём, иначе готовый код уходил на проверку
+        // второй раз и сервер отвечал «код уже использован».
+        onValueChange = { value ->
+            val digits = value.text.filter(Char::isDigit).take(CODE_LENGTH)
+            if (digits != code) onCode(digits)
+        },
+        // Number, а не NumberPassword: «парольное» поле iOS делает защищённым,
+        // а для таких клавиатура не подсказывает код из письма. Подсказку
+        // включает oneTimeCodeImeOptions (textContentType = .oneTimeCode).
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+            imeAction = ImeAction.Done,
+            platformImeOptions = com.sarqyt.platform.oneTimeCodeImeOptions(),
+        ),
         textStyle = TextStyle(color = Color.Transparent),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.Transparent),
         modifier = Modifier.focusRequester(focus).fillMaxWidth(),
         decorationBox = { inner ->
             Box {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Касание по клеткам всегда возвращает клавиатуру — после
+                // шестой цифры она прячется, и без этого стереть ошибку
+                // было нечем.
+                Row(
+                    Modifier.fillMaxWidth().clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        runCatching { focus.requestFocus() }
+                        keyboard?.show()
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     repeat(CODE_LENGTH) { index ->
                         val digit = code.getOrNull(index)?.toString().orEmpty()
                         val current = index == code.length

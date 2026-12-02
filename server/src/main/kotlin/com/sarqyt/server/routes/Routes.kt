@@ -71,6 +71,9 @@ import io.ktor.http.CacheControl
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.auth.authenticate
+import com.sarqyt.api.SocialLoginRequest
+import com.sarqyt.server.service.SocialProvider
+import com.sarqyt.server.service.SocialTokenVerifier
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
 import io.ktor.http.content.PartData
@@ -150,6 +153,7 @@ fun Route.authRoutes(
     reviews: ReviewService,
     support: SupportService,
     monitor: Monitoring,
+    social: SocialTokenVerifier,
 ) {
 
     // Лимиты на стороне приложения: nginx ограничивает только api.sarqytapp.com,
@@ -194,6 +198,33 @@ fun Route.authRoutes(
             // Ничего не блокируем — заметка человеку в панели: если
             // с этим аккаунтом потом что-то не так, начинать смотреть
             // стоит отсюда.
+            monitor.security.record(
+                SecurityKind.DEVICE_INTEGRITY, call.clientIp(), call.request.path(),
+                "Вход с устройства с признаками root/jailbreak: ${device.name.ifBlank { "без названия" }}",
+            )
+        }
+        call.respond(
+            AuthResponse(
+                token = auth.issueToken(userId, device = device),
+                user = profile,
+                isNew = isNew,
+            ),
+        )
+    }
+
+    // Вход через Google и Apple. Токен проверяется по ключам провайдера,
+    // перебирать тут нечего, но лимит по IP тот же, что у кода: каждый
+    // вызов — сетевой запрос и, возможно, новая строка в users.
+    post(Api.Auth.SOCIAL) {
+        val body = call.receive<SocialLoginRequest>()
+        verifyByIp.check(call.clientIp())
+        if (body.idToken.isBlank() || body.idToken.length > 8_192) {
+            throw ApiException(400, ErrorCode.VALIDATION, "Пустой токен входа")
+        }
+        val identity = social.verify(SocialProvider.parse(body.provider), body.idToken)
+        val (userId, profile, isNew) = auth.socialSignIn(identity)
+        val device = call.deviceInfo()
+        if (device.suspect) {
             monitor.security.record(
                 SecurityKind.DEVICE_INTEGRITY, call.clientIp(), call.request.path(),
                 "Вход с устройства с признаками root/jailbreak: ${device.name.ifBlank { "без названия" }}",
@@ -735,7 +766,12 @@ fun Route.orderRoutes(orders: OrderService, config: Config, monitor: Monitoring)
             )
             // payment.failed и payment.expired — оба означают, что денег
             // не будет и бокс пора вернуть на витрину.
-            else -> orders.failPayment(paymentId)
+            in IPAY_EVENTS_FAILED -> orders.failPayment(paymentId)
+            // Незнакомое событие (новое у шлюза, промежуточное) резерв не
+            // снимает: раньше любое такое уведомление возвращало бокс на
+            // витрину, хотя покупатель мог ещё платить. Финал всё равно
+            // узнаем — опрос статуса в paymentView спрашивает шлюз сам.
+            else -> audit.record(PaymentEvent.DUPLICATE_EVENT, paymentId, "I-Pay: событие ${body.event.take(40)} пропущено", call.clientIp())
         }
         call.respond(OkResponse())
     }
@@ -766,6 +802,9 @@ private const val IPAY_SIGNATURE_HEADER = "X-Webhook-Signature"
 
 /** Событие успешной оплаты в вебхуке I-Pay. */
 private const val IPAY_EVENT_SUCCESS = "payment.success"
+
+/** События I-Pay, после которых денег не будет и резерв снимается. */
+private val IPAY_EVENTS_FAILED = setOf("payment.failed", "payment.expired")
 
 /**
  * Тело вебхука I-Pay.
@@ -841,7 +880,7 @@ fun Route.partnerRoutes(partners: PartnerService, monitor: Monitoring) {
         // Планшет в зале — то самое устройство, которое уходит из рук
         // вместе с персоналом: строка сессии на него нужна не меньше,
         // чем на телефон покупателя.
-        val response = partners.verify(body.email, body.code, call.deviceInfo(), source = call.clientIp())
+        val response = partners.verify(body.email, body.code, call.deviceInfo(), source = call.clientIp(), merchantCode = body.merchantCode)
         verifyByIp.reset(call.clientIp())
         call.respond(response)
     }
@@ -1034,6 +1073,8 @@ fun Route.merchantRoutes(
                     title = body.title,
                     photoUrl = body.photoUrl,
                     requestId = body.requestId,
+                    morningFrom = body.morningFrom,
+                    morningTo = body.morningTo,
                 )
             call.respond(created)
         }
@@ -1093,7 +1134,10 @@ fun Route.merchantRoutes(
          * название из-за незнакомого адреса, хуже обоих.
          */
         patch(Api.Merchant.PROFILE) {
-            val id = ownerSubject(merchants, recent = true)
+            // Без «входа не дольше 15 минут назад»: реквизиты после первого
+            // заполнения меняет только поддержка (см. updateProfile), а ради
+            // названия и фото выгонять владельца из кабинета незачем.
+            val id = ownerSubject(merchants)
             val body = call.receive<UpdateMerchantProfileRequest>()
             val current = merchants.merchant(id)
                 ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")

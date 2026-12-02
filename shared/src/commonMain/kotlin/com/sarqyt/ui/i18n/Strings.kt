@@ -151,8 +151,13 @@ internal fun localizedPickup(value: String, lang: Lang): String {
         Triple("Завтра", "Ертең", "Tomorrow"),
         Triple("Послезавтра", "Бүрсігүні", "Day after tomorrow"),
     )
-    val label = labels.firstOrNull { value.startsWith(it.first, ignoreCase = true) } ?: return value
-    return t(lang, label.first, label.second, label.third) + value.drop(label.first.length)
+    // Второе, утреннее окно: «18:00 – 20:00 и завтра 08:00 – 10:00».
+    val morning = value
+        .replace(" и завтра ", t(lang, " и завтра ", " және ертең ", " and tomorrow "))
+        .replace(" и сегодня ", t(lang, " и сегодня ", " және бүгін ", " and today "))
+        .replace(" и ", t(lang, " и ", " және ", " and "))
+    val label = labels.firstOrNull { morning.startsWith(it.first, ignoreCase = true) } ?: return morning
+    return t(lang, label.first, label.second, label.third) + morning.drop(label.first.length)
 }
 
 @Composable

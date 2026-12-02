@@ -76,6 +76,16 @@ class MerchantService(private val config: Config) {
             ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Код заведения не найден")
     }
 
+    /** id активного заведения с этим кодом входа либо null. */
+    fun idByLoginCode(code: String): String? = transaction {
+        val hash = hmacSha256(config.codeHmacKey, code.trim().uppercase())
+        Merchants.selectAll()
+            .where { (Merchants.loginCodeHash eq hash) and (Merchants.active eq true) }
+            .limit(1)
+            .map { it[Merchants.id] }
+            .firstOrNull()
+    }
+
     fun merchant(id: String): MerchantDto? = transaction {
         Merchants.selectAll().where { Merchants.id eq id }.limit(1).map { it.toMerchantDto() }.firstOrNull()
     }
@@ -189,7 +199,7 @@ class MerchantService(private val config: Config) {
             ?: throw ApiException(404, ErrorCode.VALIDATION, "Сохранённая позиция не найдена")
         return createListing(merchantId, position.description, position.price, position.oldPrice,
             request.bags, request.date, position.from, position.to, position.kind, position.title,
-            position.photoUrl, request.requestId)
+            position.photoUrl, request.requestId, position.morningFrom, position.morningTo)
     }
 
     /** Includes withdrawn and expired publications; deleting a template never deletes these rows. */
@@ -297,6 +307,8 @@ class MerchantService(private val config: Config) {
         title: String = "",
         photoUrl: String = "",
         requestId: String = "",
+        morningFrom: String = "",
+        morningTo: String = "",
     ): Listing {
         var newlyCreated = false
         val result = transaction {
@@ -308,21 +320,32 @@ class MerchantService(private val config: Config) {
             val fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(
                 listOf(description.trim().take(500), price, oldPrice, bags, date, from, to, kind,
                     if (kind == ListingKind.ITEM) title.trim().take(120) else "", photoUrl.trim())
+                    // Утреннее окно — только если есть: у обычных публикаций
+                    // отпечаток остаётся прежним, и защита от дублей не сбивается.
+                    .plus(if (morningFrom.isBlank() && morningTo.isBlank()) emptyList() else listOf(morningFrom, morningTo))
                     .joinToString("") { value -> value.toString().let { "${it.length}:$it" } }.toByteArray(),
             ).joinToString("") { "%02x".format(it) }
-            val previous = Listings.selectAll().where {
-                (Listings.merchantId eq merchantId) and (if (requestId.isNotBlank()) {
-                    Listings.publicationKey eq requestId
-                } else {
+            val byKey = if (requestId.isNotBlank()) {
+                Listings.selectAll().where {
+                    (Listings.merchantId eq merchantId) and (Listings.publicationKey eq requestId)
+                }.firstOrNull()
+            } else null
+            if (byKey != null && byKey[Listings.publicationFingerprint] != fingerprint) {
+                throw ApiException(409, ErrorCode.VALIDATION, "Этот запрос уже использован для другой публикации")
+            }
+            // Та же позиция (цена, время, фото, количество — всё в отпечатке),
+            // выставленная этим заведением за последние две минуты, — повторное
+            // нажатие, а не новая публикация, даже с новым ключом. Клиент
+            // меняет ключ после каждой успешной публикации, и 29.11 Luma coffee
+            // так выставила «булочки с маком» четыре раза за 10 секунд, а
+            // лишние потом снимала руками.
+            val previous = byKey ?: Listings.selectAll().where {
+                (Listings.merchantId eq merchantId) and
                     (Listings.publicationFingerprint eq fingerprint) and
-                        (Listings.createdAt greater Instant.now().minusSeconds(120)) and
-                        (Listings.active eq true)
-                })
+                    (Listings.createdAt greater Instant.now().minusSeconds(120)) and
+                    (Listings.active eq true)
             }.firstOrNull()
             if (previous != null) {
-                if (previous[Listings.publicationFingerprint] != fingerprint) {
-                    throw ApiException(409, ErrorCode.VALIDATION, "Этот запрос уже использован для другой публикации")
-                }
                 return@transaction Listings.join(Merchants, JoinType.INNER, Listings.merchantId, Merchants.id)
                     .selectAll().where { Listings.id eq previous[Listings.id] }.first().toListing()
             }
@@ -343,7 +366,7 @@ class MerchantService(private val config: Config) {
             val day = runCatching { LocalDate.parse(date) }.getOrElse {
                 throw ApiException(400, ErrorCode.VALIDATION, "Дата должна быть в формате ГГГГ-ММ-ДД")
             }
-            val (start, end) = pickupWindow(day, from, to)
+            val window = publicationWindow(day, from, to, morningFrom, morningTo)
 
             val id = Listings.insertAndGetId {
                 it[publicationKey] = requestId.takeIf { key -> key.isNotBlank() }
@@ -359,8 +382,10 @@ class MerchantService(private val config: Config) {
                 it[Listings.oldPrice] = oldPrice
                 it[bagsTotal] = bags
                 it[bagsLeft] = bags
-                it[pickupFrom] = start
-                it[pickupTo] = end
+                it[pickupFrom] = window.start
+                it[pickupTo] = window.end
+                it[pauseFrom] = window.pauseFrom
+                it[pauseTo] = window.pauseTo
                 it[createdAt] = Instant.now()
             }
 
@@ -378,6 +403,7 @@ class MerchantService(private val config: Config) {
                 appendLine("Количество: $bags")
                 appendLine("Цена заведения: $price ₸")
                 append("Выдача: $date, $from–$to")
+                if (window.pauseTo != null) append(" и утром $morningFrom–$morningTo")
             })
             newlyCreated = true
             published
@@ -438,8 +464,12 @@ class MerchantService(private val config: Config) {
         val cleanPhoto = cleanPhotoUrl(photoUrl)
 
         // День берём у самой позиции: меняются только часы внутри него.
+        // У публикации с утренним окном время не правится: вечер мог уже
+        // пройти, и «новые часы» сдвинули бы весь срок заказов. Такие окна
+        // меняются новой публикацией.
         val day = row[Listings.pickupFrom].atZone(KZ_ZONE).toLocalDate()
-        val (start, end) = pickupWindow(day, from, to)
+        val (start, end) = if (row[Listings.pauseFrom] != null) row[Listings.pickupFrom] to row[Listings.pickupTo]
+            else pickupWindow(day, from, to)
 
         /*
          * Проданное вычитается из нового количества, а не затирается им.
@@ -491,7 +521,21 @@ class MerchantService(private val config: Config) {
         if (updated == 0) throw ApiException(404, ErrorCode.LISTING_NOT_FOUND, "Бокс не найден")
     }
 
+    /** Close uncollected paid orders, including orders for withdrawn listings. */
+    fun expireStaleOrders(merchantId: String? = null, now: Instant = Instant.now()): Int = transaction {
+        val expiredListings = Listings.select(Listings.id).where { Listings.pickupTo lessEq now }
+        if (merchantId != null) expiredListings.andWhere { Listings.merchantId eq merchantId }
+        Orders.update({
+            (Orders.status eq OrderStatus.ACTIVE) and (Orders.listingId inSubQuery expiredListings)
+        }) {
+            it[status] = OrderStatus.NO_SHOW
+            it[closedAt] = now
+        }
+    }
+
     fun orders(merchantId: String): List<MerchantOrderDto> = transaction {
+        // Refresh the stored status before building the dashboard, even between worker runs.
+        expireStaleOrders(merchantId)
         Orders
             .join(Listings, JoinType.INNER, Orders.listingId, Listings.id)
             .join(Users, JoinType.INNER, Orders.userId, Users.id)
@@ -659,6 +703,24 @@ class MerchantService(private val config: Config) {
         // что деньги в пути.
         val account = normalizePayoutAccount(payoutAccount)
 
+        // Реквизиты владелец заполняет один раз, дальше их меняет только
+        // поддержка (панель администратора). Так кабинет не требует заново
+        // входить по почте, а увести выплаты на чужой счёт из кабинета
+        // нельзя, даже получив доступ к телефону владельца.
+        val current = Merchants.selectAll().where { Merchants.id eq merchantId }.limit(1).firstOrNull()
+            ?: throw ApiException(401, ErrorCode.UNAUTHORIZED, "Заведение не найдено")
+        if (!current[Merchants.payoutIban].isNullOrBlank()) {
+            val same = account != null &&
+                account.iban == current[Merchants.payoutIban] &&
+                account.bic == current[Merchants.payoutBic] &&
+                account.bin == current[Merchants.payoutBin] &&
+                account.name == current[Merchants.payoutName]
+            if (!same) throw ApiException(
+                403, ErrorCode.FORBIDDEN,
+                "Реквизиты уже заполнены. Чтобы их изменить, напишите в поддержку Sarqyt.",
+            )
+        }
+
         val updated = Merchants.update({ Merchants.id eq merchantId }) {
             it[Merchants.name] = cleanName
             it[Merchants.address] = cleanAddress
@@ -778,9 +840,10 @@ private fun ResultRow.toMerchantOrder(): MerchantOrderDto {
         customer = name,
         pricePaid = this[Orders.pricePaid],
         status = this[Orders.status],
-        window = "${HHMM.format(this[Listings.pickupFrom])}–${HHMM.format(this[Listings.pickupTo])}",
+        window = shortWindow(this[Listings.pickupFrom], this[Listings.pickupTo], this[Listings.pauseFrom], this[Listings.pauseTo]),
         createdAt = ISO.format(this[Orders.createdAt]),
         serviceFee = this[Orders.serviceFee],
+        itemTitle = this[Listings.title],
     )
 }
 
@@ -809,7 +872,27 @@ private fun cleanPhotoUrl(raw: String): String {
 }
 
 /** Окно выдачи внутри дня [day]: непустое и ещё не прошедшее. */
-private fun pickupWindow(day: LocalDate, from: String, to: String): Pair<Instant, Instant> {
+private class PublicationWindow(val start: Instant, val end: Instant, val pauseFrom: Instant?, val pauseTo: Instant?)
+
+/**
+ * Окно публикации: вечернее [from]–[to] в [day] и, если задано, утреннее
+ * [morningFrom]–[morningTo] на следующий день. Утреннее склеивается
+ * с вечерним в одно окно с ночным перерывом — см. [Listings.pauseFrom].
+ */
+private fun publicationWindow(day: LocalDate, from: String, to: String, morningFrom: String, morningTo: String): PublicationWindow {
+    if (morningFrom.isBlank() && morningTo.isBlank()) {
+        val (start, end) = pickupWindow(day, from, to)
+        return PublicationWindow(start, end, null, null)
+    }
+    // Вечер может быть уже позади — публикация тогда живёт ради утра.
+    val (start, evening) = pickupWindow(day, from, to, allowPast = true)
+    val (morning, end) = runCatching { pickupWindow(day.plusDays(1), morningFrom, morningTo) }.getOrElse {
+        throw ApiException(400, ErrorCode.VALIDATION, "Проверьте утреннее окно выдачи: начало раньше конца, формат ЧЧ:ММ")
+    }
+    return PublicationWindow(start, end, evening, morning)
+}
+
+private fun pickupWindow(day: LocalDate, from: String, to: String, allowPast: Boolean = false): Pair<Instant, Instant> {
     val start = runCatching { day.atTime(LocalTime.parse(from)).atZone(KZ_ZONE).toInstant() }
         .getOrElse { throw ApiException(400, ErrorCode.VALIDATION, "Время начала окна некорректно") }
     val end = runCatching { day.atTime(LocalTime.parse(to)).atZone(KZ_ZONE).toInstant() }
@@ -818,7 +901,7 @@ private fun pickupWindow(day: LocalDate, from: String, to: String): Pair<Instant
     if (!end.isAfter(start)) {
         throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи должно заканчиваться позже начала")
     }
-    if (end.isBefore(Instant.now())) {
+    if (!allowPast && end.isBefore(Instant.now())) {
         throw ApiException(400, ErrorCode.VALIDATION, "Окно выдачи уже прошло")
     }
     return start to end

@@ -506,8 +506,8 @@ class WebApi(
         return checked(r).body()
     }
 
-    suspend fun partnerVerify(phone: String, code: String): PartnerAuthResponse {
-        val r = client.post(url(Api.Partner.VERIFY)) { jsonBody(PartnerVerifyRequest(phone, code)) }
+    suspend fun partnerVerify(email: String, code: String, merchantCode: String? = null): PartnerAuthResponse {
+        val r = client.post(url(Api.Partner.VERIFY)) { jsonBody(PartnerVerifyRequest(email, code, merchantCode)) }
         return checked(r).body()
     }
 

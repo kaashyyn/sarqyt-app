@@ -47,6 +47,7 @@ fun connectDatabase(config: Config): HikariDataSource {
         SchemaUtils.createMissingTablesAndColumns(*ALL_TABLES)
     }
     dropOwnerPhoneUnique()
+    dropOwnerEmailUnique()
     migrateLoginCodes(config)
 
     log.info("БД подключена: {}", if (isPostgres) "PostgreSQL" else "H2 (режим совместимости)")
@@ -181,4 +182,20 @@ internal fun dropOwnerPhoneUnique() = transaction {
             "WHERE lower(table_name) = 'merchants' AND lower(constraint_name) = 'merchants_owner_phone_unique'",
     ) { rs -> present = rs.next() }
     if (present) exec("ALTER TABLE merchants DROP CONSTRAINT IF EXISTS merchants_owner_phone_unique")
+}
+
+/**
+ * Снимает уникальность с почты владельца.
+ *
+ * Одна почта была ровно одним кабинетом, и владелец двух филиалов не мог
+ * войти по почте во второй. Теперь филиал при входе выбирается его кодом
+ * (PartnerService.verify). Обычный индекс вместо уникального заводит Exposed.
+ */
+internal fun dropOwnerEmailUnique() = transaction {
+    var present = false
+    exec(
+        "SELECT 1 FROM information_schema.table_constraints " +
+            "WHERE lower(table_name) = 'merchants' AND lower(constraint_name) = 'merchants_owner_email_unique'",
+    ) { rs -> present = rs.next() }
+    if (present) exec("ALTER TABLE merchants DROP CONSTRAINT IF EXISTS merchants_owner_email_unique")
 }

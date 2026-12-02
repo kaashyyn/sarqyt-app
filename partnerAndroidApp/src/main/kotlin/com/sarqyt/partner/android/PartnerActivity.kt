@@ -13,6 +13,10 @@ class PartnerActivity : ComponentActivity() {
         com.sarqyt.platform.initNotificationPermission(this)
         initPartnerPhotoPicker(this)
         enableEdgeToEdge()
-        setContent { PartnerRoot(demoPage = intent.getIntExtra("screenshot_page", -1)) }
+        // Режим снимков для магазинов — только в debug. Activity экспортирована,
+        // и в релизе любое приложение могло открыть кабинет на демо-экране,
+        // кнопки которого работают с настоящей сессией (аудит 2026-12-02, D11).
+        val demoPage = if (BuildConfig.DEBUG) intent.getIntExtra("screenshot_page", -1) else -1
+        setContent { PartnerRoot(demoPage = demoPage) }
     }
 }

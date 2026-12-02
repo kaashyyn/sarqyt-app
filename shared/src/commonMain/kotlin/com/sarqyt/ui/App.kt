@@ -1,5 +1,12 @@
 package com.sarqyt.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.Animatable
@@ -171,6 +178,7 @@ fun SarqytRoot() {
             }
 
             uiState.authPrompt?.let {
+                val social = com.sarqyt.platform.rememberSocialSignIn()
                 SignInScreen(
                     isLoading = uiState.isAuthLoading,
                     codeSent = uiState.codeSent,
@@ -180,6 +188,17 @@ fun SarqytRoot() {
                     onVerify = viewModel::verifyCode,
                     onBack = viewModel::resetCodeEntry,
                     onDismiss = viewModel::dismissAuthPrompt,
+                    onApple = if (social.appleAvailable) {
+                        { viewModel.socialSignIn("apple", social::apple) }
+                    } else null,
+                    onGoogle = if (social.googleAvailable) {
+                        { viewModel.socialSignIn("google", social::google) }
+                    } else null,
+                    socialPending = when (uiState.socialProvider) {
+                        "apple" -> com.sarqyt.ui.screen.SocialPending.APPLE
+                        "google" -> com.sarqyt.ui.screen.SocialPending.GOOGLE
+                        else -> com.sarqyt.ui.screen.SocialPending.NONE
+                    },
                 )
                 // Вход лежит поверх приложения, и «назад» возвращает туда,
                 // откуда он позван: с кода — к адресу, с адреса — в приложение.
@@ -446,7 +465,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             viewModel.clearError()
         }
     }
-    val reviewSentText = t("Спасибо! Отзыв опубликован", "Рахмет! Пікір жарияланды", "Thank you! Your review is published")
+    val reviewSentText = t("Спасибо за оценку!", "Бағаңызға рахмет!", "Thanks for rating!")
     val pickupDoneText = t("Заказ выдан — приятного аппетита!", "Тапсырыс берілді — ас болсын!", "Order collected — enjoy your meal!")
     LaunchedEffect(uiState.pickupConfirmedAt) {
         if (uiState.pickupConfirmedAt != null) {
@@ -463,6 +482,8 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
 
     // ── Данные для экранов ──
     val lang = LocalLang.current
+    // Улицы филиалов для названий вида «Luma coffee на Желтоксан».
+    LaunchedEffect(uiState.venues) { com.sarqyt.ui.screen.VenueStreets.update(uiState.venues) }
     val venueImages = remember(uiState.venues) {
         uiState.venues.filter { it.imageUrl.isNotBlank() }.associate { it.id to it.imageUrl }
     }
@@ -477,6 +498,8 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         if (quick == null) base else base.filter { quick.matches(it, uiState::isFavourite) }
     }
     val hasLocation = uiState.userLocation != null
+    // Сколько штук позиции уже в корзине — для кнопки на карточках сетки.
+    val cartQty: (com.sarqyt.model.Listing) -> Int = { listing -> uiState.cart.firstOrNull { it.listing.id == listing.id }?.qty ?: 0 }
     // Все заведения города, включая те, у кого сегодня боксов нет: их
     // показывает «Все» у подборки «Заведения рядом». На главной — первые 20.
     val allVenues = remember(uiState.venues, uiState.listings, uiState.origin, hasLocation) {
@@ -488,7 +511,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 id = venue.id,
                 name = venue.name,
                 logoUrl = venue.imageUrl,
-                coverUrl = live.firstOrNull { it.imageUrl.isNotBlank() }?.imageUrl ?: venue.imageUrl,
+                coverUrl = venue.imageUrl,
                 category = venue.category,
                 rating = venue.rating,
                 reviewCount = venue.reviewCount,
@@ -604,6 +627,9 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 val readable = Modifier.widthIn(max = SarqytReadableWidth).fillMaxHeight().align(Alignment.TopCenter)
                 when (currentTab) {
                     Tab.FEED -> HomeScreen(
+                        cartQty = cartQty,
+                        onAddToCart = { viewModel.addToCart(it) },
+                        onOpenCart = { currentTab = Tab.CART },
                         isRefreshing = uiState.isLoading && uiState.listings.isNotEmpty(),
                         onRefresh = { viewModel.loadListings(); viewModel.loadComingSoon(); viewModel.loadNews() },
                         listings = catalog,
@@ -768,6 +794,12 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 onVenueClick = { viewModel.openVenue(it) },
                 onClose = { closeSearch() },
                 modifier = underVenue,
+                cartQty = cartQty,
+                onAddToCart = { viewModel.addToCart(it) },
+                onOpenCart = {
+                    closeSearch()
+                    currentTab = Tab.CART
+                },
             )
         }
 
@@ -806,19 +838,23 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
             ) {
                 VenueScreen(
                     venue = venue,
+                    logoUrl = venueImages[venue.merchantId],
                     listings = venueListings,
                     origin = uiState.origin,
                     reviews = uiState.venueReviews,
-                    reviewsLoading = uiState.venueReviewsLoading,
                     isFavourite = uiState.isFavourite(venue),
                     isAlerted = uiState.isVenueAlerted(venue.venueKey),
                     onBack = viewModel::closeVenue,
                     onListingClick = { viewModel.selectListing(it) },
                     onToggleFavourite = { viewModel.toggleFavourite(venue) },
                     onAlertToggle = { viewModel.toggleVenueAlert(venue.venueKey) },
-                    onReportReview = viewModel::reportReview,
-                    reviewReports = uiState.reviewReports,
                     modifier = Modifier.fillMaxSize(),
+                    cartQty = cartQty,
+                    onAddToCart = { viewModel.addToCart(it) },
+                    onOpenCart = {
+                        viewModel.closeVenue()
+                        currentTab = Tab.CART
+                    },
                 )
             }
         }
@@ -894,9 +930,7 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
         ItemSheet(
             listing = listing,
             venueImage = venueImages[listing.merchantId],
-            isFavourite = uiState.isFavourite(listing),
             inCart = uiState.cart.firstOrNull { it.listing.id == listing.id }?.qty ?: 0,
-            reviews = uiState.venueReviews,
             sheetState = detailSheetState,
             onDismiss = {
                 viewModel.selectListing(null)
@@ -910,7 +944,6 @@ private fun SarqytApp(viewModel: SarqytViewModel) {
                 viewModel.closeVenue()
                 currentTab = Tab.CART
             },
-            onToggleFavourite = { viewModel.toggleFavourite(listing) },
             onOpenVenue = {
                 viewModel.openVenue(listing)
                 viewModel.selectListing(null)
@@ -1125,13 +1158,17 @@ private fun Tab.label(): String = when (this) {
 }
 
 /**
- * Нижняя навигация: плавающая белая «таблетка» с мягкой тенью.
+ * Нижняя навигация: плавающая белая «таблетка» с «линзой» в духе iOS 26.
  *
- * Выбранную вкладку отмечает одна мятная плашка, которая переезжает под
- * неё пружиной. Цвета плашек не анимируются: переход «мятный →
- * прозрачный» шёл через серый, и при переключении мигали серые пятна.
- * Панель прижата к полоске «домой», а не стоит над ней на полный отступ.
- * У корзины — число товаров, у заказов — точка, пока есть активный.
+ * Выбранную вкладку отмечает мятная линза. Касание её приподнимает и
+ * увеличивает (может выйти за края панели), зажал и ведёшь — линза едет
+ * за пальцем, вкладка под ней окрашивается в зелёный, отпустил — линза
+ * пружиной садится на ближайшую вкладку и открывает её. Настоящее стекло
+ * с преломлением рисует только UIKit; здесь та же механика своими силами.
+ *
+ * Цвета плашек не анимируются: переход «мятный → прозрачный» шёл через
+ * серый, и при переключении мигали серые пятна. Панель прижата к полоске
+ * «домой». У корзины — число товаров, у заказов — точка, пока есть активный.
  */
 @Composable
 private fun SarqytBottomNav(
@@ -1142,15 +1179,15 @@ private fun SarqytBottomNav(
 ) {
     val barShape = RoundedCornerShape(28.dp)
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val inset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     // На iPhone полоска «домой» занимает 34 dp; панели хватает половины.
     val bottom = if (inset > 0.dp) (inset - 16.dp).coerceAtLeast(6.dp) else 8.dp
-    val selectedIndex = Tab.entries.indexOf(currentTab)
-    val indicator by androidx.compose.animation.core.animateFloatAsState(
-        selectedIndex.toFloat(),
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f),
-        label = "tabIndicator",
-    )
+    val tabs = Tab.entries
+    val selectedIndex = tabs.indexOf(currentTab)
+    val currentSelect by rememberUpdatedState(onTabSelect)
+    val scope = rememberCoroutineScope()
+
     Box(
         Modifier
             .fillMaxWidth()
@@ -1158,61 +1195,141 @@ private fun SarqytBottomNav(
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottom),
         contentAlignment = Alignment.Center,
     ) {
-        BoxWithConstraints(
-            Modifier
-                .widthIn(max = SarqytReadableWidth)
-                .fillMaxWidth()
-                .shadow(16.dp, barShape, ambientColor = Sq.SoftShadow, spotColor = Sq.SoftShadow)
-                .clip(barShape)
-                .background(Color.White)
-                .border(1.dp, Sq.BarBorder, barShape)
-                .padding(6.dp),
-        ) {
-            val slot = maxWidth / Tab.entries.size
+        BoxWithConstraints(Modifier.widthIn(max = SarqytReadableWidth).fillMaxWidth()) {
+            // Фон панели — отдельным слоем: линза поверх не обрезается его
+            // скруглением и при нажатии выходит за края, как в iOS.
             Box(
                 Modifier
-                    .offset(x = slot * indicator)
-                    .width(slot)
-                    .height(TabItemHeight)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Sq.Mint),
+                    .matchParentSize()
+                    .shadow(16.dp, barShape, ambientColor = Sq.SoftShadow, spotColor = Sq.SoftShadow)
+                    .clip(barShape)
+                    .background(Color.White)
+                    .border(1.dp, Sq.BarBorder, barShape),
             )
-            Row(Modifier.fillMaxWidth()) {
-                Tab.entries.forEach { tab ->
-                    val selected = tab == currentTab
-                    val tint = if (selected) Sq.GreenText else Sq.TabIdle
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .height(TabItemHeight)
-                            .clickable(
-                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                indication = null,
-                            ) { onTabSelect(tab) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                when {
-                                    tab == Tab.CART && cartCount > 0 -> Badge(containerColor = Sq.Green) {
-                                        Text(cartCount.coerceAtMost(99).toString(), color = Color.White, fontSize = 10.sp)
-                                    }
-                                    tab == Tab.ORDERS && orderCount > 0 -> Badge(containerColor = Sq.Red)
-                                }
-                            },
-                        ) {
-                            Icon(tab.icon, contentDescription = tab.label(), tint = tint, modifier = Modifier.size(24.dp))
+            val innerWidth = maxWidth - 12.dp
+            val slot = innerWidth / tabs.size
+            val slotPx = with(density) { slot.toPx() }
+            val lens = remember { androidx.compose.animation.core.Animatable(selectedIndex * slotPx) }
+            var pressed by remember { mutableStateOf(false) }
+            val lift by androidx.compose.animation.core.animateFloatAsState(
+                if (pressed) 1f else 0f,
+                androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 600f),
+                label = "lensLift",
+            )
+            // Вкладку переключили не пальцем (например, «В корзину») —
+            // линза переезжает туда сама.
+            LaunchedEffect(selectedIndex, slotPx) {
+                if (!pressed) lens.animateTo(selectedIndex * slotPx, LensSpring)
+            }
+            // Какая вкладка сейчас под центром линзы — её и красим.
+            val hovered = ((lens.value + slotPx / 2) / slotPx).toInt().coerceIn(0, tabs.lastIndex)
+            LaunchedEffect(hovered) {
+                if (pressed) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            }
+
+            Box(
+                Modifier
+                    .padding(6.dp)
+                    .fillMaxWidth()
+                    .height(TabItemHeight)
+                    .pointerInput(slotPx) {
+                        val maxLeft = slotPx * (tabs.size - 1)
+                        fun leftFor(x: Float) = (x - slotPx / 2).coerceIn(0f, maxLeft)
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            pressed = true
+                            var lastX = down.position.x
+                            scope.launch { lens.animateTo(leftFor(lastX), LensFollow) }
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                lastX = change.position.x
+                                scope.launch { lens.snapTo(leftFor(lastX)) }
+                                change.consume()
+                            }
+                            pressed = false
+                            val index = (lastX / slotPx).toInt().coerceIn(0, tabs.lastIndex)
+                            scope.launch { lens.animateTo(index * slotPx, LensSpring) }
+                            currentSelect(tabs[index])
                         }
-                        // Вес шрифта одинаковый у всех: жирная подпись у
-                        // выбранной вкладки меняла ширину, и текст прыгал.
-                        Text(tab.label(), color = tint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = SqMedium, maxLines = 1)
+                    },
+            ) {
+                // Линза.
+                Box(
+                    Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(lens.value.toInt(), 0) }
+                        .width(slot)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = 1f + 0.16f * lift
+                            scaleY = 1f + 0.22f * lift
+                            translationY = -3.dp.toPx() * lift
+                        }
+                        .shadow((10 * lift).dp, RoundedCornerShape(22.dp), ambientColor = Sq.SoftShadow, spotColor = Sq.SoftShadow)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.35f + 0.4f * lift), Sq.Mint, Sq.Mint),
+                            ),
+                        )
+                        .border(
+                            1.dp,
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color.White, Sq.Green.copy(alpha = 0.12f + 0.18f * lift)),
+                            ),
+                            RoundedCornerShape(22.dp),
+                        ),
+                )
+                Row(Modifier.fillMaxSize()) {
+                    tabs.forEachIndexed { index, tab ->
+                        val tint = if (index == hovered) Sq.GreenText else Sq.TabIdle
+                        val label = tab.label()
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    val s = if (index == hovered) 1f + 0.08f * lift else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .semantics(mergeDescendants = true) {
+                                    role = androidx.compose.ui.semantics.Role.Tab
+                                    selected = tab == currentTab
+                                    onClick(label) { currentSelect(tab); true }
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    when {
+                                        tab == Tab.CART && cartCount > 0 -> Badge(containerColor = Sq.Green) {
+                                            Text(cartCount.coerceAtMost(99).toString(), color = Color.White, fontSize = 10.sp)
+                                        }
+                                        tab == Tab.ORDERS && orderCount > 0 -> Badge(containerColor = Sq.Red)
+                                    }
+                                },
+                            ) {
+                                Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+                            }
+                            // Вес шрифта одинаковый у всех: жирная подпись у
+                            // выбранной вкладки меняла ширину, и текст прыгал.
+                            Text(label, color = tint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = SqMedium, maxLines = 1)
+                        }
                     }
                 }
             }
         }
     }
 }
+
+/** Линза садится на вкладку с лёгким перелётом, как в iOS. */
+private val LensSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.62f, stiffness = 420f)
+
+/** Линза догоняет палец при касании — быстро и без перелёта. */
+private val LensFollow = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 1400f)
 
 /**
  * Полоска о потерянной связи.

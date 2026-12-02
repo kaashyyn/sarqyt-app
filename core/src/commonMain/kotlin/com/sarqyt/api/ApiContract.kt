@@ -56,6 +56,8 @@ object Api {
     object Auth {
         const val REQUEST_CODE = "$BASE_PATH/auth/request-code"
         const val VERIFY = "$BASE_PATH/auth/verify"
+        /** POST — вход по ID-токену Google или Apple, см. [SocialLoginRequest]. */
+        const val SOCIAL = "$BASE_PATH/auth/social"
         const val ONBOARDING = "$BASE_PATH/auth/onboarding"
         /** POST — отзывает все токены пользователя, не только текущий. */
         const val LOGOUT = "$BASE_PATH/auth/logout"
@@ -472,6 +474,16 @@ data class RequestCodeResponse(val ok: Boolean = true, val devCode: String? = nu
 @Serializable
 data class VerifyRequest(val email: String, val code: String)
 
+/**
+ * Вход через Google или Apple.
+ *
+ * @param provider `google` или `apple`.
+ * @param idToken ID-токен, который выдал провайдер на устройстве.
+ * Ответ — тот же [AuthResponse], что и у входа по коду.
+ */
+@Serializable
+data class SocialLoginRequest(val provider: String, val idToken: String)
+
 @Serializable
 data class AuthResponse(
     val token: String,
@@ -842,6 +854,9 @@ data class CreateListingRequest(
     val photoUrl: String = "",
     /** Stable for retries of one publication; empty for older clients. */
     val requestId: String = "",
+    /** Второе окно на следующее утро, HH:mm; пусто — его нет. См. [com.sarqyt.api.SavedPosition.morningFrom]. */
+    val morningFrom: String = "",
+    val morningTo: String = "",
 )
 
 /**
@@ -911,7 +926,19 @@ data class MerchantOrderDto(
     val window: String,
     val createdAt: String,
     val serviceFee: Int = 0,
-)
+    /**
+     * Что купили: название позиции, у сюрприз-бокса пустое. Без него
+     * заведение видело только имя и сумму и не знало, что выдавать.
+     */
+    val itemTitle: String = "",
+) {
+    /**
+     * Сколько стоит заказ для заведения — цена позиции без нашего
+     * сервисного сбора. [pricePaid] включает сбор, и заведение принимало
+     * его за свою цену.
+     */
+    val itemPrice: Int get() = pricePaid - serviceFee
+}
 
 @Serializable
 data class MerchantStateResponse(

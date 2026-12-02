@@ -33,8 +33,8 @@ android {
         applicationId = "com.sarqytapp.partner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.1.3"
+        versionCode = 12
+        versionName = "1.1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"${config("PARTNER_API_BASE_URL") ?: providers.gradleProperty("sarqyt.productionApiBaseUrl").get()}\"")
     }

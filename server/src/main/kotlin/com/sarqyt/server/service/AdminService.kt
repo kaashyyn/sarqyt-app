@@ -1194,15 +1194,8 @@ class AdminService(
     fun setMerchantOwnerEmail(merchantId: String, rawEmail: String): String = transaction {
         val address = rawEmail.trim().takeIf(String::isNotEmpty)?.let(::normalizeEmail)
 
-        if (address != null) {
-            val busy = Merchants.selectAll()
-                .where { (Merchants.ownerEmail eq address) and (Merchants.id neq merchantId) }
-                .limit(1)
-                .any()
-            if (busy) {
-                throw ApiException(400, ErrorCode.VALIDATION, "Эта почта уже привязана к другому заведению")
-            }
-        }
+        // Почта не уникальна: у филиалов одного владельца она общая, а нужный
+        // кабинет при входе выбирается кодом филиала (PartnerService.verify).
 
         val updated = Merchants.update({ Merchants.id eq merchantId }) {
             it[ownerEmail] = address
@@ -1293,15 +1286,8 @@ class AdminService(
 
         val phone = row[PartnerApplications.phone]
         val ownerEmail = row[PartnerApplications.email].takeIf(String::isNotBlank)
-        // Почта уникальна среди заведений: по ней владелец входит в кабинет,
-        // и по одной почте нельзя понять, в чей кабинет пускать. У каждого
-        // филиала поэтому своя почта. Телефон — только контакт и общий у
-        // филиалов одного владельца бывает: его не проверяем.
-        val busy = ownerEmail != null &&
-            Merchants.selectAll().where { Merchants.ownerEmail eq ownerEmail }.limit(1).any()
-        if (busy) {
-            throw ApiException(409, ErrorCode.VALIDATION, "Эта почта уже привязана к другому заведению")
-        }
+        // Почта и телефон не уникальны: у филиалов одного владельца они общие.
+        // Нужный кабинет при входе по почте выбирается кодом филиала.
 
         val categories = parseCategories(row[PartnerApplications.categories])
         val city = row[PartnerApplications.city]
@@ -1381,17 +1367,11 @@ class AdminService(
             throw ApiException(400, ErrorCode.VALIDATION, "Сервисный сбор вне диапазона 0–100")
         }
 
-        // Почта уникальна среди заведений, и пустая строка — такое же
-        // значение, как любое другое: второе заведение без почты не
-        // завелось бы вовсе. Пусто здесь значит «неизвестно», то есть null.
-        // Телефон не уникален: у филиалов одного владельца он общий.
+        // Пусто здесь значит «неизвестно», то есть null. Почта и телефон не
+        // уникальны: у филиалов одного владельца они общие, а нужный кабинет
+        // при входе по почте выбирается кодом филиала.
         val ownerPhone = request.ownerPhone.trim().takeIf(String::isNotBlank)
         val ownerEmail = request.ownerEmail.trim().lowercase().takeIf(String::isNotBlank)
-        if (ownerEmail != null &&
-            Merchants.selectAll().where { Merchants.ownerEmail eq ownerEmail }.limit(1).any()
-        ) {
-            throw ApiException(409, ErrorCode.VALIDATION, "Эта почта уже привязана к другому заведению")
-        }
 
         val duplicate = Merchants.selectAll()
             .where { (Merchants.city eq city) and (Merchants.name eq name) }
@@ -1502,7 +1482,7 @@ private fun ResultRow.toAdminOrder(payment: ResultRow?): AdminOrderDto {
         merchantId = this[Merchants.id],
         city = this[Merchants.city],
         listingId = this[Orders.listingId].toInt(),
-        window = "${HHMM.format(this[Listings.pickupFrom])}–${HHMM.format(this[Listings.pickupTo])}",
+        window = shortWindow(this[Listings.pickupFrom], this[Listings.pickupTo], this[Listings.pauseFrom], this[Listings.pauseTo]),
         pricePaid = this[Orders.pricePaid],
         savedMoney = this[Orders.savedMoney],
         pickupCode = this[Orders.pickupCode],

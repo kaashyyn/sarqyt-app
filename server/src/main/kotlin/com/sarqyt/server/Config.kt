@@ -286,6 +286,16 @@ data class Config(
     val jwtSecretGenerated: Boolean = false,
     /** Подтверждённая оценка CO₂ на бокс; 0 означает, что оценка не задана. */
     val orderSavedCo2Kg: Float = 0f,
+    /**
+     * Client ID из Google Auth Platform, которым разрешено выпускать токены
+     * входа: iOS-клиент (SDK на айфоне) и Web-клиент (на него выписывает
+     * токен Credential Manager на Android). Задаётся только в окружении
+     * (GOOGLE_CLIENT_IDS через запятую), в коде значений нет. Пусто — кнопка
+     * Google на сервере выключена. Секрет Web-клиента серверу не нужен.
+     */
+    val googleClientIds: List<String> = emptyList(),
+    /** APPLE_CLIENT_IDS: Bundle ID (и Services ID для веба), на который Apple выписывает токен. */
+    val appleClientIds: List<String> = emptyList(),
 ) {
     /**
      * Боевой режим — это когда хоть что-то работает по-настоящему.
@@ -427,6 +437,8 @@ data class Config(
                 appUpdateNotesRu = parseUpdateNotes(str("APP_UPDATE_NOTES_RU", "")),
                 appUpdateNotesKz = parseUpdateNotes(str("APP_UPDATE_NOTES_KZ", "")),
                 appUpdateNotesEn = parseUpdateNotes(str("APP_UPDATE_NOTES_EN", "")),
+                googleClientIds = parseList(str("GOOGLE_CLIENT_IDS", "")),
+                appleClientIds = parseList(str("APPLE_CLIENT_IDS", "")),
             )
         }
 
@@ -437,6 +449,9 @@ data class Config(
          * как `https://sarqytapp.com` — слишком естественная ошибка, чтобы ронять
          * ею прод, поэтому схему и хвост пути срезаем сами.
          */
+        internal fun parseList(raw: String): List<String> =
+            raw.split(",").map(String::trim).filter(String::isNotEmpty)
+
         internal fun parseCorsHosts(raw: String): List<String> =
             raw.split(",")
                 .map { it.trim().substringAfter("://").substringBefore('/').trim() }
@@ -448,7 +463,7 @@ data class Config(
          * которая лежит в открытом репозитории.
          */
         /** Старое небезопасное значение: сохраняется только для запрета при валидации. */
-        const val DEV_SECRET = "dev-only-insecure-secret-change-me"
+        const val DEV_SECRET = "dev-only-insecure-secret-change-me" // hardcode-ok: запрещённое значение, не ключ
 
         /** Короткий секрет подбирается офлайн по любому выданному токену. */
         const val MIN_SECRET_LENGTH = 32

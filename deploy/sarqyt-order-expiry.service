@@ -1,0 +1,10 @@
+[Unit]
+Description=Close Sarqyt uncollected orders after pickup deadline
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec -i sarqyt-db psql -U sarqyt -d sarqyt -v ON_ERROR_STOP=1
+StandardInput=file:/opt/sarqyt/deploy/expire-uncollected-orders.sql
+TimeoutStartSec=30

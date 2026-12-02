@@ -67,6 +67,7 @@ fun LoginScreen(store: PartnerStore, onJoin: () -> Unit) {
 private fun EmailLogin(store: PartnerStore, onCodeLogin: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var branch by remember { mutableStateOf("") }
     var seconds by remember { mutableStateOf(0) }
 
     val sent = store.codeSentTo != null
@@ -118,8 +119,19 @@ private fun EmailLogin(store: PartnerStore, onCodeLogin: () -> Unit) {
                 attr("aria-label", t("Код из письма", "Хаттағы код", "Code from the email"))
                 value(code)
                 onInput { code = it.value.filter(Char::isDigit).take(6) }
-                onKeyDown { if (it.key == "Enter" && code.length == 6) store.verifyCode(code) }
+                onKeyDown { if (it.key == "Enter" && code.length == 6) store.verifyCode(code, branch) }
             }
+            // У владельца нескольких филиалов почта общая, и кабинет
+            // выбирается кодом филиала. С одним филиалом поле не нужно.
+            FloatField(
+                label = t(
+                    "Код филиала, если их несколько",
+                    "Филиалдар бірнешеу болса, филиал коды",
+                    "Branch code, if you have several",
+                ),
+                value = branch,
+                maxLength = 32,
+            ) { branch = it.uppercase() }
         }
     }
 
@@ -137,7 +149,7 @@ private fun EmailLogin(store: PartnerStore, onCodeLogin: () -> Unit) {
             classes(PSS.btn, PSS.btnPrimary)
             val blocked = store.loading || (if (sent) code.length < 6 else !looksLikeEmail(email.trim()))
             if (blocked) attr("disabled", "")
-            onClick { if (sent) store.verifyCode(code) else store.requestCode(email) }
+            onClick { if (sent) store.verifyCode(code, branch) else store.requestCode(email) }
         }) {
             Text(
                 when {

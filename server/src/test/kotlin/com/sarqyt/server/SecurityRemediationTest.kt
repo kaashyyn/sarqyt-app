@@ -149,9 +149,15 @@ class SecurityRemediationTest {
         val stale=JWT.create().withIssuer(config.jwtIssuer).withSubject("audit-merchant").withClaim("typ","merchant")
             .withClaim("owner_email",owner).withIssuedAt(Date.from(Instant.now().minusSeconds(901)))
             .withExpiresAt(Date.from(Instant.now().plusSeconds(3600))).sign(Algorithm.HMAC256(config.jwtSecret))
-        for(token in listOf(legacy,stale)) {
-            assertEquals(HttpStatusCode.Forbidden,client.patch(Api.Merchant.PROFILE) { bearerAuth(token); contentType(ContentType.Application.Json); setBody(profileBody) }.status)
-        }
+        // Без почты владельца в токене реквизиты не трогаются вовсе.
+        assertEquals(HttpStatusCode.Forbidden,client.patch(Api.Merchant.PROFILE) { bearerAuth(legacy); contentType(ContentType.Application.Json); setBody(profileBody) }.status)
+        // Владелец, вошедший давно, заполняет пустые реквизиты (один раз)...
+        assertEquals(HttpStatusCode.OK,client.patch(Api.Merchant.PROFILE) { bearerAuth(stale); contentType(ContentType.Application.Json); setBody(profileBody) }.status)
+        // ...но заменить уже сохранённый счёт из кабинета нельзя — только через поддержку.
+        val other=profileBody.replace("Audit replacement","Someone else")
+        assertEquals(HttpStatusCode.Forbidden,client.patch(Api.Merchant.PROFILE) { bearerAuth(stale); contentType(ContentType.Application.Json); setBody(other) }.status)
+        val saved=transaction { Merchants.selectAll().where { Merchants.id eq "audit-merchant" }.first()[Merchants.payoutName] }
+        assertEquals("Audit replacement",saved)
     }
     @Test fun `signing document preflight rejects stale owner before asking for a signature`() = testApplication {
         application { module(config,gateway) }

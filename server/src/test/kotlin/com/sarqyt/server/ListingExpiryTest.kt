@@ -72,6 +72,27 @@ class ListingExpiryTest {
     @AfterTest
     fun tearDown() = transaction { SchemaUtils.drop(*ALL_TABLES) }
 
+    @Test
+    fun `вечер и утро следующего дня — одно окно с перерывом на ночь`() {
+        val today = LocalDate.now(KZ_ZONE)
+        val published = merchants.createListing(
+            merchantId = shopId, description = "", price = 1000, oldPrice = 2000, bags = 3,
+            date = today.toString(), from = "00:00", to = "00:01",
+            morningFrom = "08:00", morningTo = "10:00",
+        )
+        val row = transaction { Listings.selectAll().where { Listings.id eq published.id.toLong() }.first() }
+        val tomorrow = today.plusDays(1)
+        // Заказ живёт до утреннего конца: «не забрали» и снятие с витрины
+        // считаются по нему, а не по вечернему.
+        assertEquals(tomorrow.atTime(10, 0).atZone(KZ_ZONE).toInstant(), row[Listings.pickupTo])
+        assertEquals(today.atTime(0, 1).atZone(KZ_ZONE).toInstant(), row[Listings.pauseFrom])
+        assertEquals(tomorrow.atTime(8, 0).atZone(KZ_ZONE).toInstant(), row[Listings.pauseTo])
+        // Вечер уже прошёл, но бокс на витрине — его заберут утром.
+        val fromCatalog = catalog.listings().first { it.id == published.id }
+        assertEquals("Завтра, 08:00 – 10:00", fromCatalog.pickupTime)
+        assertTrue(fromCatalog.isPausedAt(Instant.now().epochSecond))
+    }
+
     /** Бокс с окном выдачи в заданные сутки; часы — местные, казахстанские. */
     private fun listing(day: LocalDate, from: String = "19:00", to: String = "21:00"): Long = transaction {
         Listings.insertAndGetId {

@@ -95,6 +95,17 @@ object Users : Table("users") {
     val termsVersion = varchar("terms_version", 20).nullable()
     val termsAcceptedAt = timestamp("terms_accepted_at").nullable()
 
+    /**
+     * Постоянные идентификаторы человека у Google и Apple (claim `sub`).
+     *
+     * Ключ входа через эти кнопки — именно `sub`, а не почта: Apple отдаёт
+     * почту, а человек может её сменить или скрыть, а `sub` у одного
+     * приложения не меняется никогда. Почта используется только чтобы
+     * при первом входе найти уже существующий аккаунт.
+     */
+    val googleSub = varchar("google_sub", 255).nullable().uniqueIndex()
+    val appleSub = varchar("apple_sub", 255).nullable().uniqueIndex()
+
     override val primaryKey = PrimaryKey(id)
 
     init {
@@ -250,8 +261,12 @@ object Merchants : Table("merchants") {
     /**
      * Почта владельца — то, чем стал [ownerPhone] после переезда с Telegram.
      * По ней приходит код входа в кабинет; телефон остаётся для связи.
+     *
+     * Не уникальна: у филиалов одного владельца почта общая, и при входе
+     * по ней филиал выбирается его кодом. Уникальность снимает
+     * [dropOwnerEmailUnique].
      */
-    val ownerEmail = varchar("owner_email", 200).nullable().uniqueIndex()
+    val ownerEmail = varchar("owner_email", 200).nullable().index()
     /**
      * Токен QR выдачи. Висит на кассе распечатанным, поэтому он не секрет
      * сам по себе: по нему нельзя ни войти в кабинет, ни узнать заказы —
@@ -304,6 +319,12 @@ object Listings : LongIdTable("listings") {
     val bagsLeft = integer("bags_left")
     val pickupFrom = timestamp("pickup_from")
     val pickupTo = timestamp("pickup_to")
+    /**
+     * Ночной перерыв внутри окна: вечером выдают до [pauseFrom], утром
+     * снова с [pauseTo] и до [pickupTo]. null — окно сплошное.
+     */
+    val pauseFrom = timestamp("pause_from").nullable()
+    val pauseTo = timestamp("pause_to").nullable()
     val active = bool("active").default(true)
     val createdAt = timestamp("created_at")
 

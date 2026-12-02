@@ -32,6 +32,13 @@ object AppConfig {
     var appVersion: String = ""
     var osVersion: String = ""
 
+    /**
+     * Client ID Google для входа: на iOS — iOS-клиент, на Android — Web-клиент
+     * (Credential Manager выписывает токен на него). Приходит из настроек
+     * сборки, как адрес API. Пусто — кнопки Google нет.
+     */
+    var googleClientId: String = ""
+
     /** Есть ли у приложения сервер. Без него показываем понятную ошибку. */
     val hasBackend: Boolean get() = apiBaseUrl.isNotBlank()
 }

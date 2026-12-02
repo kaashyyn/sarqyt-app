@@ -59,7 +59,8 @@ fun TodayScreen(store: PartnerStore, onGoToBoxes: () -> Unit) {
         Div({ classes(PS.sectionGap, PS.stats) }) {
             Stat(today.count { it.status == OrderStatus.PICKED_UP }.toString(), t("выдано за сегодня", "бүгін берілді", "handed over today"))
             Stat(waiting.size.toString(), t("ждут выдачи", "беруді күтуде", "waiting for pickup"))
-            Stat(store.gross(today).tenge(), t("продано на сумму", "сатылған сома", "sold for"))
+            // Без нашего сбора — как в строках заказов и в выплатах.
+            Stat(store.payout(today).tenge(), t("продано на сумму", "сатылған сома", "sold for"))
             Stat(store.payout(today).tenge(), t("к выплате вам", "сізге төленеді", "your payout"))
         }
 
@@ -265,8 +266,13 @@ fun OrderRow(store: PartnerStore, order: MerchantOrderDto, showCode: Boolean = t
 
         Div({ classes(PS.grow) }) {
             Div({ classes(PS.rowTitle) }) { Text(order.customer) }
+            // Что выдавать и сколько это стоит для заведения — без нашего сбора.
+            val item = order.itemTitle
+                .ifBlank { store.listings.firstOrNull { it.id == order.listingId }?.title.orEmpty() }
+                .ifBlank { t("Сюрприз-бокс", "Сюрприз-бокс", "Surprise box") }
+            Div({ classes(PS.rowSub) }) { Text(item) }
             Div({ classes(PS.rowSub) }) {
-                Text(listOf(order.id, order.window, order.pricePaid.tenge()).joinToString(" · "))
+                Text(listOf(order.id, order.window, order.itemPrice.coerceAtLeast(0).tenge()).joinToString(" · "))
             }
         }
 

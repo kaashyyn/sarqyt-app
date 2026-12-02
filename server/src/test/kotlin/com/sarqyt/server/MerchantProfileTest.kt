@@ -195,6 +195,26 @@ class MerchantProfileTest {
         assertEquals(false, updated.payoutAccount.filled)
     }
 
+    @Test
+    fun `реквизиты заполняются один раз, дальше их меняет только поддержка`() {
+        merchants.updateProfile(shopId, name = "Пекарня", address = "Абая, 1", imageUrl = "", payoutAccount = account())
+
+        // Название и фото правятся дальше — с теми же реквизитами.
+        val renamed = merchants.updateProfile(shopId, name = "Пекарня №1", address = "Абая, 1", imageUrl = "", payoutAccount = account())
+        assertEquals("Пекарня №1", renamed.name)
+
+        // А счёт из кабинета уже не меняется: ни на другой, ни на пустой.
+        assertFailsWith<ApiException> {
+            merchants.updateProfile(shopId, name = "Пекарня", address = "Абая, 1", imageUrl = "",
+                payoutAccount = account().copy(name = "ИП Чужой"))
+        }
+        assertFailsWith<ApiException> {
+            merchants.updateProfile(shopId, name = "Пекарня", address = "Абая, 1", imageUrl = "", payoutAccount = PayoutAccountDto())
+        }
+        val iban = transaction { Merchants.selectAll().where { Merchants.id eq shopId }.first()[Merchants.payoutIban] }
+        assertEquals("KZ86125KZT5004100100", iban)
+    }
+
     /** Годные реквизиты: их проверяет банк, а не мы, — поэтому они настоящие по форме. */
     private fun account(iban: String = "KZ86125KZT5004100100") = PayoutAccountDto(
         iban = iban,

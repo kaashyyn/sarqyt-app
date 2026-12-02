@@ -3,13 +3,11 @@ package com.sarqyt.ui.screen
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,8 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -59,8 +55,6 @@ import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import com.sarqyt.model.Listing
 import com.sarqyt.model.ListingKind
-import com.sarqyt.model.MerchantReviews
-import com.sarqyt.model.Review
 import com.sarqyt.platform.MapFocus
 import com.sarqyt.platform.PlatformMap
 import com.sarqyt.platform.nowEpochSeconds
@@ -79,13 +73,13 @@ import com.sarqyt.ui.theme.SqInfoRow
 import com.sarqyt.ui.theme.SqLeftBadge
 import com.sarqyt.ui.theme.SqMedium
 import com.sarqyt.ui.theme.SqRating
-import com.sarqyt.ui.theme.SqStars
 import com.sarqyt.ui.theme.SqVenueAvatar
 
 /**
  * Карточка товара шторкой почти во весь экран: фото с крестиком
- * и сердцем, цена со скидкой, окно выдачи, заведение с картой,
- * отзывы и закреплённая снизу кнопка «В корзину».
+ * и сердцем, цена со скидкой и оценкой заведения, окно выдачи,
+ * заведение с картой и закреплённая снизу кнопка «В корзину».
+ * Отзывов нет — как у агрегаторов еды, только оценка.
  *
  * Кнопки «Купить сразу» в макете нет: всё идёт через корзину, и
  * оформление одно — из неё.
@@ -95,13 +89,10 @@ import com.sarqyt.ui.theme.SqVenueAvatar
 fun ItemSheet(
     listing: Listing,
     venueImage: String?,
-    isFavourite: Boolean,
     inCart: Int,
-    reviews: MerchantReviews?,
     sheetState: SheetState,
     onDismiss: () -> Unit,
     onAddToCart: (quantity: Int) -> Unit,
-    onToggleFavourite: () -> Unit,
     onOpenVenue: () -> Unit,
 ) {
     // Закрываем, только когда шторка уехала вниз: если убрать её из
@@ -150,7 +141,7 @@ fun ItemSheet(
         // шторки — тянешь список, а едет вся карточка.
         CompositionLocalProvider(LocalOverscrollFactory provides null) { Column(Modifier.fillMaxWidth().height(sqSheetHeight())) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                ItemPhoto(listing, isFavourite, { closeThen { dismiss() } }, onToggleFavourite)
+                ItemPhoto(listing) { closeThen { dismiss() } }
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(listing.boxTitle(), color = Sq.Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = SqMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -190,8 +181,6 @@ fun ItemSheet(
                 }
                 Spacer(Modifier.height(20.dp))
                 VenueBlock(listing, venueImage, mapReady) { closeThen { openVenue() } }
-                Spacer(Modifier.height(20.dp))
-                ReviewsBlock(listing, reviews)
                 if (listing.sellerName.isNotBlank()) {
                     Text(
                         t("Продавец: ", "Сатушы: ", "Seller: ") + listing.sellerName +
@@ -208,22 +197,25 @@ fun ItemSheet(
 }
 
 @Composable
-private fun ItemPhoto(listing: Listing, isFavourite: Boolean, onClose: () -> Unit, onFavourite: () -> Unit) {
+// Сердечка здесь нет: «любимое» — это заведение, а не позиция (позиции
+// живут один день). Сердечко на позиции отмечало всё кафе, и вместе с ней
+// «любимыми» становились его остальные позиции. Оно — на странице заведения.
+private fun ItemPhoto(listing: Listing, onClose: () -> Unit) {
+    // Касание по фото — просмотр на весь экран с увеличением.
+    var viewing by remember { mutableStateOf(false) }
+    if (viewing && listing.imageUrl.isNotBlank()) {
+        PhotoViewer(listing.imageUrl, listing.boxTitle(), onClose = { viewing = false })
+    }
     Box(Modifier.fillMaxWidth().height(241.dp).padding(10.dp)) {
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Sq.Field)) {
+        Box(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Sq.Field)
+                .clickable(enabled = listing.imageUrl.isNotBlank()) { viewing = true },
+        ) {
             AsyncImage(listing.imageUrl, listing.boxTitle(), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.05f)))
         }
         PhotoButton(Modifier.align(Alignment.TopStart).padding(8.dp), onClose) {
             Icon(SqUi.Close, t("Закрыть", "Жабу", "Close"), tint = Sq.Ink, modifier = Modifier.size(24.dp))
-        }
-        PhotoButton(Modifier.align(Alignment.TopEnd).padding(8.dp), onFavourite) {
-            Icon(
-                if (isFavourite) SqUi.Heart else SqUi.HeartOutline,
-                if (isFavourite) t("Убрать из любимых", "Сүйіктілерден алу", "Remove from favourites") else t("В любимые", "Сүйіктілерге", "Add to favourites"),
-                tint = if (isFavourite) Sq.Red else Sq.Ink,
-                modifier = Modifier.size(22.dp),
-            )
         }
     }
 }
@@ -245,7 +237,7 @@ private fun VenueBlock(listing: Listing, venueImage: String?, mapReady: Boolean,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SqVenueAvatar(listing.name, venueImage, size = 20.dp)
-            Text(listing.name, color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium)
+            Text(venueTitle(listing.merchantId, listing.name), color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium)
             SqChevron(rotation = 90f, size = 18.dp)
         }
         SqInfoRow(SqUi.Location, listing.address)
@@ -287,45 +279,6 @@ internal fun MapPreview(listings: List<Listing>, modifier: Modifier = Modifier) 
                 openMap(first.lat, first.lng, first.name)
             },
         )
-    }
-}
-
-@Composable
-private fun ReviewsBlock(listing: Listing, reviews: MerchantReviews?) {
-    val list = reviews?.reviews.orEmpty().filter { !it.hidden && it.text.isNotBlank() }
-    val rating = reviews?.rating?.takeIf { (reviews.count) > 0 } ?: listing.rating
-    val count = reviews?.count ?: listing.reviewCount
-    if (count <= 0 && list.isEmpty()) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(t("Отзывы", "Пікірлер", "Reviews"), color = Sq.Ink, fontSize = 16.sp, fontWeight = SqMedium, modifier = Modifier.weight(1f))
-        SqRating(rating, count)
-    }
-    if (list.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(list, key = { it.id }) { review -> ReviewCard(review) }
-        }
-    }
-}
-
-@Composable
-private fun ReviewCard(review: Review) {
-    Column(
-        Modifier
-            .width(260.dp)
-            .clip(Sq.Shape)
-            .border(1.dp, Sq.Divider, Sq.Shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Text(review.authorName.ifBlank { t("Гость", "Қонақ", "Guest") }, color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(relativeDay(review.createdAt), color = Sq.Muted, fontSize = 12.sp)
-            }
-            SqStars(review.rating)
-        }
-        Text(review.text, color = Sq.Ink, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
 }
 

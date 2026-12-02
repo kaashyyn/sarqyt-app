@@ -195,7 +195,8 @@ private fun OrderThumb(order: Order) {
 @Composable
 private fun ActiveOrderCard(order: Order, venueImage: String?, onOpen: () -> Unit) {
     val now = rememberNow(30)
-    val waiting = order.listing.startsAt > 0 && now < order.listing.startsAt
+    val waiting = order.listing.nextOpenAt(now) > 0
+    val paused = order.listing.isPausedAt(now)
     Column(Modifier.padding(bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
             OrderThumb(order)
@@ -206,14 +207,15 @@ private fun ActiveOrderCard(order: Order, venueImage: String?, onOpen: () -> Uni
                     Text(order.listing.windowText(), color = Sq.Ink, fontSize = 13.sp, fontWeight = SqMedium, maxLines = 1)
                 }
                 Text(
-                    if (waiting) t("Выдача ещё не началась", "Беру әлі басталмады", "Pickup hasn't started") else t("Готов к выдаче", "Беруге дайын", "Ready for pickup"),
+                    if (paused) t("Заберите утром", "Таңертең алыңыз", "Pick up in the morning")
+                    else if (waiting) t("Выдача ещё не началась", "Беру әлі басталмады", "Pickup hasn't started") else t("Готов к выдаче", "Беруге дайын", "Ready for pickup"),
                     color = if (waiting) Sq.Muted else Sq.Green, fontSize = 13.sp, fontWeight = SqMedium,
                 )
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             SqVenueAvatar(order.listing.name, venueImage, size = 18.dp)
-            Text(order.listing.name, color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium, modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1)
+            Text(venueTitle(order.listing.merchantId, order.listing.name), color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium, modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1)
             Text(order.listing.pickupLabel().substringBefore(',').trim(), color = Sq.Ink, fontSize = 13.sp, fontWeight = SqMedium)
         }
         SqButton(t("Забрать заказ", "Тапсырысты алу", "Pick up order"), onOpen, Modifier.fillMaxWidth().height(48.dp))
@@ -252,7 +254,7 @@ private fun HistoryOrderRow(
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             SqVenueAvatar(order.listing.name, venueImage, size = 14.dp)
-            Text(order.listing.name, color = Sq.Ink, fontSize = 12.sp, fontWeight = SqMedium, modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1)
+            Text(venueTitle(order.listing.merchantId, order.listing.name), color = Sq.Ink, fontSize = 12.sp, fontWeight = SqMedium, modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1)
             if (canReview) {
                 Text(
                     t("Оценить", "Бағалау", "Rate"),
@@ -363,7 +365,7 @@ fun ActiveOrderScreen(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SqVenueAvatar(order.listing.name, venueImage, size = 24.dp)
-                        Text(order.listing.name, color = Sq.Ink, fontSize = 16.sp, fontWeight = SqMedium)
+                        Text(venueTitle(order.listing.merchantId, order.listing.name), color = Sq.Ink, fontSize = 16.sp, fontWeight = SqMedium)
                     }
                     SqInfoRow(SqUi.Clock, order.listing.pickupLabel())
                     SqInfoRow(SqUi.Location, order.listing.address)
@@ -420,7 +422,7 @@ private fun BigQrDialog(order: Order, onClose: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(order.listing.name, color = Sq.Ink, fontSize = 18.sp, fontWeight = SqMedium, textAlign = TextAlign.Center)
+            Text(venueTitle(order.listing.merchantId, order.listing.name), color = Sq.Ink, fontSize = 18.sp, fontWeight = SqMedium, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
             QrCodeImage(
                 payload = orderQrPayload(order),
@@ -497,8 +499,9 @@ private fun CatWithQr(order: Order, active: Boolean, onClick: () -> Unit, modifi
 @Composable
 private fun PickupCountdown(order: Order) {
     val now = rememberNow(1)
-    val waiting = order.listing.startsAt > 0 && now < order.listing.startsAt
-    val target = if (waiting) order.listing.startsAt else order.listing.expiresAt
+    val opensAt = order.listing.nextOpenAt(now)
+    val waiting = opensAt > 0
+    val target = if (waiting) opensAt else order.listing.expiresAt
     Text(
         if (waiting) t("До начала выдачи:", "Беру басталғанша:", "Pickup starts in:") else t("До получения осталось:", "Алуға дейін қалды:", "Time left to pick up:"),
         color = Sq.Ink, fontSize = 14.sp, fontWeight = SqMedium,

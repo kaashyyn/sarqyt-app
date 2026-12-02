@@ -22,6 +22,10 @@ fun MainViewController(): UIViewController {
             ?: ""
     AppConfig.kaspiPayUrl =
         NSBundle.mainBundle.objectForInfoDictionaryKey("KaspiPayUrl") as? String ?: ""
+    // Client ID iOS-клиента Google — из настроек сборки, как адрес API.
+    AppConfig.googleClientId =
+        (NSBundle.mainBundle.objectForInfoDictionaryKey("GoogleClientId") as? String)
+            ?.takeUnless { it.startsWith("$(") }.orEmpty()
     // Версию берём из бандла, а не из константы в коде: в Xcode её задаёт
     // MARKETING_VERSION таргета, и вторая копия номера рано или поздно
     // разъехалась бы с той, что уехала в App Store.

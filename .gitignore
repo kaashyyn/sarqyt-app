@@ -53,3 +53,28 @@ docs/sarqyt-legal-review.zip
 
 # Готовая сборка для деплоя с ноутбука — собирается заново каждый раз
 deploy/prebuilt/
+
+# Конфигурация Firebase с ключом API: в сборку попадает локально, в git — нет
+# (на неё падает tools/check-hardcode.sh).
+**/src/main/res/values/firebase.xml
+**/GoogleService-Info.plist
+
+# Рабочие папки и мусор инструментов
+__pycache__/
+/Claude outputs/
+/output/
+
+# Готовые сборки, архивы и картинки магазинов — большие бинарные файлы,
+# хранятся вне git (рабочий стол, Play Console, App Store Connect).
+*.aab
+*.apk
+*.ipa
+*.xcarchive/
+store/**/*.zip
+store/**/mapping-*.txt
+store/**/*.png
+store/**/*.jpg
+
+# Подпись и досудебная переписка владельца — личные документы
+docs/ip/signature/
+docs/ip/pretrial-*/

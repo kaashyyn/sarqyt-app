@@ -98,14 +98,12 @@ class MerchantCreationTest {
         assertEquals(2, catalog.venues("almaty").size)
     }
 
-    @Test fun ownerEmailBelongsToOneVenueOnly() {
+    @Test fun ownerEmailMayBeSharedByBranches() {
         admin.createMerchant(request(ownerEmail = "owner@flask.kz"))
-        val busy = assertFailsWith<ApiException> {
-            admin.createMerchant(
-                request(name = "Buna Tea", address = "ул. Рыскулбекова, 26/1", lat = 43.206150, lng = 76.878149, ownerEmail = "OWNER@flask.kz"),
-            )
-        }
-        assertEquals(409, busy.status)
+        admin.createMerchant(
+            request(name = "Buna Tea", address = "ул. Рыскулбекова, 26/1", lat = 43.206150, lng = 76.878149, ownerEmail = "OWNER@flask.kz"),
+        )
+        assertEquals(2, transaction { Merchants.selectAll().where { Merchants.ownerEmail eq "owner@flask.kz" }.count() })
     }
 
     @Test fun unknownCityIsRefusedBeforeAnythingIsWritten() {

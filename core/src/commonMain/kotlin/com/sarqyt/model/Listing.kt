@@ -90,6 +90,17 @@ data class Listing(
      */
     val startsAt: Long = 0,
     /**
+     * Перерыв на ночь внутри окна выдачи — секунды эпохи UTC.
+     *
+     * Заведение выдаёт вечером (18:00–20:00) и ещё утром следующего дня
+     * (08:00–10:00). Окно хранится одним куском от [startsAt] до
+     * [expiresAt], чтобы срок заказа, «не забрали» и снятие с витрины
+     * считались по утреннему концу, а [pauseFrom]..[pauseTo] — время,
+     * когда заведение закрыто. Ноль — перерыва нет.
+     */
+    val pauseFrom: Long = 0,
+    val pauseTo: Long = 0,
+    /**
      * Продавец: наименование и БИН/ИИН заведения из его реквизитов.
      *
      * Продаёт бокс заведение, а не Sarqyt App, и покупатель до оплаты
@@ -123,6 +134,20 @@ data class Listing(
      * свои — Android, iOS и браузер берут их каждый по-своему.
      */
     fun isExpiredAt(nowEpochSeconds: Long): Boolean = expiresAt in 1..nowEpochSeconds
+
+    /** Идёт ли сейчас ночной перерыв между вечерним и утренним окном. */
+    fun isPausedAt(nowEpochSeconds: Long): Boolean =
+        pauseFrom > 0 && pauseTo > pauseFrom && nowEpochSeconds in pauseFrom until pauseTo
+
+    /**
+     * Когда снова можно будет забрать: начало окна или конец ночного
+     * перерыва. Ноль — забирать можно уже сейчас.
+     */
+    fun nextOpenAt(nowEpochSeconds: Long): Long = when {
+        startsAt > 0 && nowEpochSeconds < startsAt -> startsAt
+        isPausedAt(nowEpochSeconds) -> pauseTo
+        else -> 0
+    }
 
     /**
      * Заголовок карточки. У позиции это её название, у бокса — заведение:

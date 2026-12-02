@@ -350,13 +350,19 @@ private fun LoginScreen(store: AdminStore) {
     }) {
         H1({ classes(PS.h1) }) { Text(t("Вход в админку", "Әкімші панеліне кіру", "Admin sign-in")) }
         P({ classes(PS.sub) }) {
-            Text(
+            Text(if (store.mfaRequired && store.mfaTotp) {
                 t(
-                    "Введите пароль. Код подтверждения придёт на почту администратора.",
-                    "Құпиясөзді енгізіңіз. Растау коды әкімшінің поштасына келеді.",
-                    "Enter your password. A verification code will be sent to the administrator’s email.",
-                ),
-            )
+                    "Введите шестизначный код из Google Authenticator.",
+                    "Google Authenticator қолданбасындағы алты таңбалы кодты енгізіңіз.",
+                    "Enter the six-digit code from Google Authenticator.",
+                )
+            } else {
+                t(
+                    "Введите пароль, затем подтвердите вход одноразовым кодом.",
+                    "Құпиясөзді енгізіп, кіруді бір реттік кодпен растаңыз.",
+                    "Enter your password, then verify your sign-in with a one-time code.",
+                )
+            })
         }
 
         Div({ style { property("margin-top", "24px") } }) {

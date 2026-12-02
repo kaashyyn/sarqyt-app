@@ -72,8 +72,13 @@ data class PartnerCodeRequest(val email: String)
 @Serializable
 data class PartnerCodeResponse(val ok: Boolean = true, val devCode: String? = null)
 
+/**
+ * [merchantCode] — код филиала (`ALM-…`), который выдаём заведению.
+ * Нужен, только если на эту почту записано несколько филиалов: по нему
+ * сервер понимает, в чей кабинет пускать. С одним филиалом не нужен.
+ */
 @Serializable
-data class PartnerVerifyRequest(val email: String, val code: String)
+data class PartnerVerifyRequest(val email: String, val code: String, val merchantCode: String? = null)
 
 @Serializable
 enum class MerchantRole(val label: String) {

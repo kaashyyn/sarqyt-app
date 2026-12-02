@@ -1,0 +1,127 @@
+# CI/CD Sarqyt в GitLab (gitlab.com/kashyyn/sarqyt).
+#
+#   check  — поиск секретов в истории и тесты сервера и общей модели;
+#            на каждый push и Merge Request.
+#   build  — готовая сборка сервера и сайта (то же, что делает push.sh
+#            на ноутбуке); на main и в Merge Request.
+#   deploy — выкатка на прод. Только с main и только кнопкой: прод
+#            расходился с git, и автоматическая выкатка однажды увезла бы
+#            недоделанное. Едут только deploy/prebuilt/{api,web} — без
+#            rsync --delete всего дерева, который стёр бы файлы, живущие
+#            только на сервере.
+#
+# Переменные проекта (Settings → CI/CD → Variables, Protected + Masked):
+#   SSH_PRIVATE_KEY  — тип File, ключ пользователя ubuntu на проде
+#   SSH_KNOWN_HOSTS  — тип File, вывод `ssh-keyscan PROD_HOST`
+#   SARQYT_HOST      — необязательно, по умолчанию ubuntu@PROD_HOST
+
+stages: [check, build, deploy]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-home"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2"
+
+.gradle:
+  image: eclipse-temurin:17-jdk
+  cache:
+    key:
+      files: [gradle/libs.versions.toml, gradle/wrapper/gradle-wrapper.properties]
+    paths: [.gradle-home/caches, .gradle-home/wrapper]
+  before_script:
+    - chmod +x gradlew
+
+secrets:
+  stage: check
+  image:
+    name: zricethezav/gitleaks:v8.30.1
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - gitleaks git --redact --no-banner --log-opts=--all .
+  timeout: 10m
+
+# Хардкоды в боевом коде: Client ID, адреса серверов, ключи, пароли,
+# личные почты. Правила и исключения — в tools/check-hardcode.sh.
+hardcode:
+  stage: check
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache bash grep git >/dev/null
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+  script:
+    - ./tools/check-hardcode.sh
+  timeout: 5m
+
+server-tests:
+  extends: .gradle
+  stage: check
+  script:
+    - ./gradlew :server:test :core:jvmTest --console=plain
+  artifacts:
+    when: always
+    reports:
+      junit: [server/build/test-results/test/*.xml, core/build/test-results/jvmTest/*.xml]
+    expire_in: 14 days
+  timeout: 40m
+
+build:
+  extends: .gradle
+  stage: build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - ./gradlew :server:installDist :webApp:jsBrowserDistribution --console=plain
+    - mkdir -p deploy/prebuilt/api deploy/prebuilt/web
+    - cp -a server/build/install/server/. deploy/prebuilt/api/
+    - cp -a webApp/build/dist/js/productionExecutable/. deploy/prebuilt/web/
+    - test -x deploy/prebuilt/api/bin/server
+    - test -f deploy/prebuilt/web/index.html
+  artifacts:
+    paths: [deploy/prebuilt/api/, deploy/prebuilt/web/]
+    expire_in: 30 days
+  timeout: 40m
+
+deploy-production:
+  stage: deploy
+  image: alpine:3.22
+  needs: [build, server-tests, secrets, hardcode]
+  # Код на проде пока расходится с git (хотфиксы поверх исходников прода),
+  # а эта задача заменяет API и сайт сборкой из main и стёрла бы их.
+  # Кнопка появится, только когда прод сведут с git и в настройках CI
+  # задать переменную SARQYT_CI_DEPLOY_ENABLED=true.
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SARQYT_CI_DEPLOY_ENABLED == "true"
+      when: manual
+  environment:
+    name: production
+    url: https://sarqytapp.com
+  resource_group: production
+  variables:
+    GIT_STRATEGY: none
+  before_script:
+    - apk add --no-cache openssh-client rsync bash
+    - install -m 700 -d ~/.ssh
+    - install -m 600 "$SSH_PRIVATE_KEY" ~/.ssh/id_ed25519
+    - install -m 644 "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
+  script:
+    - HOST="${SARQYT_HOST:-ubuntu@PROD_HOST}"
+    - DEST=/opt/sarqyt
+    - STAMP="ci-$CI_PIPELINE_ID"
+    # Точка отката: текущие образы и текущая сборка остаются рядом.
+    - >-
+      ssh "$HOST" "set -e; cd $DEST; if [ -f deploy/MIGRATED-TO-YANDEX ]; then echo 'Сервер помечен как перенесённый' >&2; exit 1; fi;
+      for img in sarqyt-api sarqyt-web; do if docker image inspect \$img:latest >/dev/null 2>&1; then docker tag \$img:latest \$img:rollback-$STAMP; fi; done;
+      mkdir -p deploy/releases; cp -a deploy/prebuilt deploy/releases/prebuilt-before-$STAMP"
+    - rsync -az --delete deploy/prebuilt/api/ "$HOST:$DEST/deploy/prebuilt/api/"
+    - rsync -az --delete deploy/prebuilt/web/ "$HOST:$DEST/deploy/prebuilt/web/"
+    - ssh "$HOST" "cd $DEST && SARQYT_PREBUILT=1 ./deploy/deploy.sh --no-pull"
+  timeout: 30m

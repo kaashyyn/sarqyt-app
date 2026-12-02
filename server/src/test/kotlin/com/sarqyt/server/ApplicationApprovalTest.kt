@@ -199,16 +199,18 @@ class ApplicationApprovalTest {
     }
 
     @Test
-    fun `одна почта не привязывается к двум заведениям`() {
-        admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
-        val second = apply()
+    fun `второй филиал с той же почтой подключается`() {
+        val first = admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        val second = admin.approveApplication(apply().id, ApproveApplicationRequest(lat = 43.20, lng = 76.90))
 
-        // Почта владельца уникальна: иначе по ней нельзя понять, в чей
-        // кабинет пускать при входе.
-        val e = assertFailsWith<ApiException> {
-            admin.approveApplication(second.id, ApproveApplicationRequest(lat = 43.24, lng = 76.89))
+        // У филиалов одного владельца почта общая: при входе по ней
+        // филиал выбирается его кодом (PartnerLoginTest).
+        val emails = transaction {
+            listOf(first.merchantId, second.merchantId).map { id ->
+                Merchants.selectAll().where { Merchants.id eq id }.first()[Merchants.ownerEmail]
+            }
         }
-        assertEquals(409, e.status)
+        assertEquals(1, emails.distinct().size)
     }
 
     @Test

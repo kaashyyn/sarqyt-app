@@ -214,7 +214,7 @@ private fun VenuePin(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                listing.name,
+                venueTitle(listing.merchantId, listing.name),
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 15.sp,
                 color = onSurface,

@@ -45,6 +45,7 @@ import com.sarqyt.api.SendSupportMessageRequest
 import com.sarqyt.api.ServerInfo
 import com.sarqyt.api.SupportThreadResponse
 import com.sarqyt.api.VerifyRequest
+import com.sarqyt.api.SocialLoginRequest
 import com.sarqyt.model.Category
 import com.sarqyt.model.Gender
 import com.sarqyt.model.Listing
@@ -195,6 +196,15 @@ class SarqytApi(
         return checked(r).body()
     }
 
+    /** Вход по ID-токену Google или Apple. */
+    suspend fun socialSignIn(provider: String, idToken: String): AuthResponse {
+        val r = client.post(url(Api.Auth.SOCIAL)) {
+            jsonBody(SocialLoginRequest(provider, idToken))
+            device()
+        }
+        return checked(r).body()
+    }
+
     /** Устройства, на которых выполнен вход. */
     suspend fun sessions(): List<SessionDto> =
         checked(client.get(url(Api.Auth.SESSIONS)) { auth() }).body<SessionsResponse>().sessions
@@ -234,9 +244,9 @@ class SarqytApi(
         return checked(r).body<PartnerCodeResponse>().devCode
     }
 
-    suspend fun verifyPartner(email: String, code: String): PartnerAuthResponse {
+    suspend fun verifyPartner(email: String, code: String, merchantCode: String? = null): PartnerAuthResponse {
         val r = client.post(url(Api.Partner.VERIFY)) {
-            jsonBody(PartnerVerifyRequest(email, code))
+            jsonBody(PartnerVerifyRequest(email, code, merchantCode))
             device()
         }
         return checked(r).body()

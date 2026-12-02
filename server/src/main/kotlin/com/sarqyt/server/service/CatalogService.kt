@@ -29,16 +29,32 @@ private val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZ
  * остальных. Без дня две карточки одного заведения на сегодня и на завтра
  * выглядят как дубль.
  */
-internal fun formatWindow(from: java.time.Instant, to: java.time.Instant): String {
-    val day = from.atZone(KZ_ZONE).toLocalDate()
+internal fun formatWindow(
+    from: java.time.Instant,
+    to: java.time.Instant,
+    pauseFrom: java.time.Instant? = null,
+    pauseTo: java.time.Instant? = null,
+): String {
     val today = java.time.LocalDate.now(KZ_ZONE)
-    val prefix = when (day) {
-        today -> ""
-        today.plusDays(1) -> "Завтра, "
-        else -> "${day.dayOfMonth}.${"%02d".format(day.monthValue)}, "
+    fun prefix(at: java.time.Instant): String {
+        val day = at.atZone(KZ_ZONE).toLocalDate()
+        return when (day) {
+            today -> ""
+            today.plusDays(1) -> "Завтра, "
+            else -> "${day.dayOfMonth}.${"%02d".format(day.monthValue)}, "
+        }
     }
-    return "$prefix${HHMM.format(from)} – ${HHMM.format(to)}"
+    if (pauseFrom == null || pauseTo == null) return "${prefix(from)}${HHMM.format(from)} – ${HHMM.format(to)}"
+    // Вечер уже прошёл — осталось только утро, его и показываем.
+    if (!java.time.Instant.now().isBefore(pauseFrom)) return "${prefix(pauseTo)}${HHMM.format(pauseTo)} – ${HHMM.format(to)}"
+    val morning = prefix(pauseTo).removeSuffix(", ").lowercase().ifBlank { "сегодня" }
+    return "${prefix(from)}${HHMM.format(from)} – ${HHMM.format(pauseFrom)} и $morning ${HHMM.format(pauseTo)} – ${HHMM.format(to)}"
 }
+
+/** «18:00–20:00» или «18:00–20:00 и утром 08:00–10:00» — для строк заказов. */
+internal fun shortWindow(from: java.time.Instant, to: java.time.Instant, pauseFrom: java.time.Instant?, pauseTo: java.time.Instant?): String =
+    if (pauseFrom == null || pauseTo == null) "${HHMM.format(from)}–${HHMM.format(to)}"
+    else "${HHMM.format(from)}–${HHMM.format(pauseFrom)} и утром ${HHMM.format(pauseTo)}–${HHMM.format(to)}"
 
 /**
  * Каталог витрины: только живые боксы, отфильтрованные в SQL, а не в приложении.
@@ -178,7 +194,7 @@ internal fun ResultRow.toListing(): Listing = Listing(
     bagsTotal = this[Listings.bagsTotal],
     price = this[Listings.price],
     oldPrice = this[Listings.oldPrice],
-    pickupTime = formatWindow(this[Listings.pickupFrom], this[Listings.pickupTo]),
+    pickupTime = formatWindow(this[Listings.pickupFrom], this[Listings.pickupTo], this[Listings.pauseFrom], this[Listings.pauseTo]),
     address = this[Merchants.address],
     description = this[Listings.description],
     // Фото позиции перекрывает фото заведения: карточка блюда с общим
@@ -195,7 +211,15 @@ internal fun ResultRow.toListing(): Listing = Listing(
     // Срок службы карточки у клиента: по нему приложение и сайт убирают
     // вчерашние боксы сами, не дожидаясь ответа каталога.
     expiresAt = this[Listings.pickupTo].epochSecond,
-    startsAt = this[Listings.pickupFrom].epochSecond,
+    // Ночью, в перерыве, выдача «начинается» утром: так и старые версии
+    // приложения, не знающие о перерыве, покажут «выдача ещё не началась»
+    // с отсчётом до утра, а не «готов к выдаче» в закрытом заведении.
+    startsAt = this[Listings.pauseTo]?.takeIf { pauseEnd ->
+        val now = java.time.Instant.now()
+        this[Listings.pauseFrom]?.let { !now.isBefore(it) } == true && now.isBefore(pauseEnd)
+    }?.epochSecond ?: this[Listings.pickupFrom].epochSecond,
+    pauseFrom = this[Listings.pauseFrom]?.epochSecond ?: 0,
+    pauseTo = this[Listings.pauseTo]?.epochSecond ?: 0,
     // Кто продавец по закону: реквизиты заведения из договора.
     sellerName = this[Merchants.payoutName],
     sellerBin = this[Merchants.payoutBin],

@@ -180,7 +180,9 @@ class SavedPositionTest {
 
     @Test fun `history pagination includes every publication without overlap`() {
         merchants.savePosition(shopId, position())
-        repeat(53) { merchants.publishPosition(shopId, position().id, request("publish-$it")) }
+        // Количество разное: одинаковая публикация за две минуты — это повтор
+        // нажатия и новую запись не создаёт.
+        repeat(53) { merchants.publishPosition(shopId, position().id, request("publish-$it", bags = 1 + it)) }
         val first = merchants.publicationHistory(shopId)
         val second = merchants.publicationHistory(shopId, first.nextBefore)
         assertEquals(50, first.entries.size)

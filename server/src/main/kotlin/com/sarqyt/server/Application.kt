@@ -171,6 +171,8 @@ fun Application.module(
     posIntegration: com.sarqyt.server.pos.PosIntegrationService = com.sarqyt.server.pos.PosIntegrationService(
         com.sarqyt.server.pos.PosConfiguration.fromEnv(),
     ),
+    socialVerifier: com.sarqyt.server.service.SocialTokenVerifier =
+        com.sarqyt.server.service.JwksSocialTokenVerifier(config),
 ) {
     // Секретный сегмент прячется в журнале и в метриках: панель показывают
     // с экрана и присылают её скриншоты, а на них не должен быть виден
@@ -235,6 +237,9 @@ fun Application.module(
     // ни покупателю, ни заведению.
     launch {
         while (true) {
+            runCatching { merchantService.expireStaleOrders() }
+                .onSuccess { if (it > 0) log.info("Закрыто невыданных заказов после окна выдачи: {}", it) }
+                .onFailure { log.error("Закрытие просроченных заказов не прошло", it) }
             delay(EXPIRE_INTERVAL_MS)
             runCatching { merchantService.expireStaleListings() }
                 .onSuccess { if (it > 0) log.info("Снято с публикации боксов с закрытым окном выдачи: {}", it) }
@@ -461,7 +466,7 @@ fun Application.module(
             )
         }
 
-        authRoutes(authService, orderService, reviewService, supportService, monitor)
+        authRoutes(authService, orderService, reviewService, supportService, monitor, socialVerifier)
         catalogRoutes(catalogService)
         comingSoonRoutes(comingSoonService)
         newsRoutes(newsService)
@@ -513,7 +518,8 @@ internal fun Application.installApiErrorHandling(config: Config, monitor: Monito
          * Текст исключения наружу не отдаём: в нём перечислены поля контракта.
          */
         exception<BadRequestException> { call, cause ->
-            log.warn("Неразобранное тело запроса {}: {}", call.request.path(), cause.message)
+            // Путь — через normalizePath: в нём бывает токен подписи mGov.
+            log.warn("Неразобранное тело запроса {}: {}", normalizePath(call.request.path(), config.adminPath), cause.message)
             call.respond(
                 HttpStatusCode.BadRequest,
                 ApiError(ErrorCode.VALIDATION, "Проверьте введённые данные"),

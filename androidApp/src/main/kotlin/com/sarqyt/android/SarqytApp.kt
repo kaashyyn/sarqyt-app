@@ -13,6 +13,7 @@ class SarqytApp : Application() {
         com.sarqyt.push.initFirebasePush(this)
         AppConfig.apiBaseUrl = BuildConfig.API_BASE_URL
         AppConfig.kaspiPayUrl = BuildConfig.KASPI_PAY_URL
+        AppConfig.googleClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
         AppConfig.appVersion = BuildConfig.VERSION_NAME
     }
 }

@@ -469,6 +469,33 @@ class AdminTest {
     // ── Google Authenticator ─────────────────────────────────
 
     @Test
+    fun `первый TOTP нельзя принять одновременно дважды`() {
+        val auth = AuthService(config("ADMIN_TOTP_SECRET" to TOTP_SECRET))
+        val now = Instant.ofEpochSecond(1_800_000_000)
+        val code = Totp.codeAt(Totp.decodeBase32(TOTP_SECRET), Totp.step(now.epochSecond))
+        val start = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val attempts = (1..2).map {
+                pool.submit<Boolean> {
+                    start.await()
+                    try {
+                        auth.verifyAdminTotp(code, "127.0.0.1", now)
+                        true
+                    } catch (e: ApiException) {
+                        assertEquals(com.sarqyt.api.ErrorCode.INVALID_CODE, e.code)
+                        false
+                    }
+                }
+            }
+            start.countDown()
+            assertEquals(1, attempts.count { it.get(10, java.util.concurrent.TimeUnit.SECONDS) })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `TOTP совпадает с тестовым вектором RFC 6238`() {
         // Секрет "12345678901234567890" из приложения B RFC 6238, SHA-1.
         val key = "12345678901234567890".toByteArray()

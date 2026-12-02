@@ -42,6 +42,9 @@ services:
       LATEST_PARTNER_ANDROID_APP_VERSION: ${LATEST_PARTNER_ANDROID_APP_VERSION:-}
       JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET в .env}
       ORDER_SAVED_CO2_KG: ${ORDER_SAVED_CO2_KG:-0}
+      # Вход через Google и Apple: Client ID через запятую. Пусто — вход выключен.
+      GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
+      APPLE_CLIENT_IDS: ${APPLE_CLIENT_IDS:-}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       # Боевая интеграция Kaspi. Со включённым KASPI_ENABLED сервер
       # откажется стартовать без остальных четырёх значений — см. Config.validate.
@@ -99,6 +102,7 @@ services:
       # состояние до её настройки.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_MFA_EMAIL: ${ADMIN_MFA_EMAIL:-}
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
       SECURITY_AUDIT_DIR: /data/audit
       ADMIN_PATH: ${ADMIN_PATH:-}
       CORS_HOSTS: ${CORS_HOSTS:-https://sarqytapp.com}
