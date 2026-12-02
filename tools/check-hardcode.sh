@@ -14,6 +14,7 @@
 # Запуск: ./tools/check-hardcode.sh   (код выхода 1 — есть находки)
 set -uo pipefail
 cd "$(dirname "$0")/.."
+git rev-parse --is-inside-work-tree >/dev/null || { echo "Запускать внутри git-репозитория" >&2; exit 2; }
 
 # Только боевой код; тестовые наборы исходников не входят.
 ROOTS=()
@@ -22,14 +23,23 @@ for d in server/src/main core/src/commonMain core/src/jvmMain shared/src/commonM
          androidApp/src/main partnerAndroidApp/src/main iosApp/iosApp partnerIosApp/iosApp; do
     [[ -d "$d" ]] && ROOTS+=("$d")
 done
-INCLUDE=(--include='*.kt' --include='*.kts' --include='*.swift' --include='*.java' \
-         --include='*.xml' --include='*.json' --include='*.conf' --include='*.yml' --include='*.properties')
+EXTS=(kt kts swift java xml json conf yml properties)
+# Пути вида каталог/**/*.kt для git grep.
+PATHSPECS=()
+for d in "${ROOTS[@]}"; do for e in "${EXTS[@]}"; do PATHSPECS+=("$d/**/*.$e"); done; done
 
 found=0
 check() {
     local title="$1" pattern="$2" exclude="${3:-}"
     local hits
-    hits=$(grep -rnIE "${INCLUDE[@]}" "$pattern" "${ROOTS[@]}" 2>/dev/null | grep -vE 'hardcode-ok: *[^ ]' || true)
+    # git grep: отслеживаемые и новые файлы, но не то, что в .gitignore
+    # (firebase.xml, local.properties) — в git оно не попадёт.
+    local rc=0
+    hits=$(git grep -nIE --untracked -e "$pattern" -- "${PATHSPECS[@]}") || rc=$?
+    # 0 — нашлось, 1 — пусто, больше — сама проверка не сработала:
+    # молча пройти нельзя.
+    if (( rc > 1 )); then echo "✗ git grep не сработал (код $rc) на проверке «${title}»" >&2; exit 2; fi
+    hits=$(grep -vE 'hardcode-ok: *[^ ]' <<<"$hits" || true)
     if [[ -n "$exclude" && -n "$hits" ]]; then
         hits=$(grep -vE "$exclude" <<<"$hits" || true)
     fi
