@@ -78,7 +78,9 @@ jobs:
           retention-days: 7
 
   ios-keychain:
-    runs-on: macos-15
+    # iOS 26 SDK: CoreLocation линкуется с _LocationEssentials, которого
+    # нет в Xcode 16 на macos-15.
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
