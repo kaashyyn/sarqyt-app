@@ -38,7 +38,7 @@ installReferrer = "2.2"
 serializationJson = "1.9.0"
 # Multiplatform-версии androidx-библиотек от JetBrains: те же API, но с iOS-таргетами.
 lifecycleMultiplatform = "2.10.0"
-coil3 = "3.3.0"
+coil3 = "3.6.3"
 okio = "3.9.1"
 # ── Бэкенд ───────────────────────────────────────────────────────────────────
 exposed = "0.55.0"
