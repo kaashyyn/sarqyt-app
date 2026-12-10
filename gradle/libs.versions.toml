@@ -7,7 +7,7 @@ activityCompose = "1.10.1"
 coreKtx = "1.16.0"
 lifecycleRuntimeKtx = "2.9.1"
 coroutines = "1.11.0"
-ktor = "2.3.13"
+ktor = "3.6.2"
 # Netty и Jackson приезжают транзитивно через Ktor и java-jwt, и приезжали
 # с уязвимостями: Netty 4.1.111 — CVE-2026-47691/45674 (CVSS 10.0) прямо
 # на периметре HTTP, jackson-databind 2.15.0 — CVE-2026-54512/54513.
