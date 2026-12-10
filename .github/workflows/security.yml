@@ -57,7 +57,7 @@ jobs:
           --tests 'com.sarqyt.data.*' --tests 'com.sarqyt.network.LogoutSessionTest'
           --no-daemon --console=plain
       - name: Scan actual server runtime JARs including transitive dependencies
-        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           path: server/build/install/server
           grype-version: v0.121.1
