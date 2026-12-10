@@ -1,15 +1,8 @@
 name: Web (GitHub Pages)
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'webApp/**'
-      - 'core/**'
-      - 'gradle/**'
-      - '*.gradle.kts'
-      - '.github/workflows/web-pages.yml'
-  # Позволяет выкатить сайт вручную из вкладки Actions.
+  # Только вручную: основной сайт живёт на sarqytapp.com, автодеплой
+  # копии на GitHub Pages не нужен.
   workflow_dispatch:
 
 # Токен нужен только на публикацию Pages.
