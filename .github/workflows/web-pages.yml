@@ -5,11 +5,9 @@ on:
   # копии на GitHub Pages не нужен.
   workflow_dispatch:
 
-# Токен нужен только на публикацию Pages.
+# По умолчанию только чтение; права на публикацию Pages — у задания deploy.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Параллельные выкладки конфликтуют; свежий пуш отменяет предыдущий,
 # но уже начатый деплой не рвём.
@@ -21,15 +19,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
       - name: Cache Gradle
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.gradle/caches
@@ -53,16 +53,19 @@ jobs:
         # Без этого GitHub Pages игнорирует файлы и папки, начинающиеся с "_".
         run: touch webApp/build/dist/js/productionExecutable/.nojekyll
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: webApp/build/dist/js/productionExecutable
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

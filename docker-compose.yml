@@ -48,7 +48,9 @@ services:
       # Пусто — код печатается в лог контейнера, как раньше.
       TELEGRAM_GATEWAY_TOKEN: ${TELEGRAM_GATEWAY_TOKEN:-}
       TELEGRAM_SENDER_USERNAME: ${TELEGRAM_SENDER_USERNAME:-}
-      JWT_SECRET: ${JWT_SECRET:-dev-only-insecure-secret-change-me}
+      # Пусто — сервер генерирует случайный ключ на каждый запуск (токены
+      # входа сбрасываются при перезапуске). Известного ключа здесь нет.
+      JWT_SECRET: ${JWT_SECRET:-}
       KASPI_WEBHOOK_SECRET: ${KASPI_WEBHOOK_SECRET:-}
       # Локально боевой Kaspi выключен: без договора его включить нечем.
       KASPI_ENABLED: ${KASPI_ENABLED:-false}
@@ -83,8 +85,8 @@ services:
       # картинки, которые заведения загрузили из кабинета.
       MEDIA_DIR: /data/media
       # Корневые сертификаты НУЦ РК: по ним проверяется цепочка ЭЦП, которой
-      # партнёр подписывает договор. Каталога нет — подпись принимается,
-      # но помечается непроверенной (docs/LEGAL_SIGNING.md). Файлы лежат
+      # партнёр подписывает договор. Без каталога и без SIGEX подпись не
+      # принимается: сервер отвечает 503 (ContractService.accept). Файлы лежат
       # в репозитории с закреплёнными отпечатками (deploy/nca-roots).
       NCA_TRUST_DIR: /data/nca-roots
       LEGAL_EMAIL: ${LEGAL_EMAIL:-info@sarqytapp.com}
@@ -92,8 +94,11 @@ services:
       - sarqyt-media:/data/media
       # Только чтение: контейнеру эти файлы менять незачем.
       - ./deploy/nca-roots:/data/nca-roots:ro
+    # Только на этот компьютер: в локальном режиме включены симуляции и
+    # dev-секрет JWT, такой API нельзя показывать в сеть. Для проверки с
+    # телефона по Wi-Fi: SARQYT_BIND=0.0.0.0 docker compose up.
     ports:
-      - "8080:8080"
+      - "${SARQYT_BIND:-127.0.0.1}:8080:8080"
     restart: unless-stopped
 
   web:
@@ -105,7 +110,7 @@ services:
     depends_on:
       - api
     ports:
-      - "8081:80"
+      - "${SARQYT_BIND:-127.0.0.1}:8081:80"
     restart: unless-stopped
 
 volumes:

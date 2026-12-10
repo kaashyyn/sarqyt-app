@@ -62,7 +62,7 @@ class MapLinkTest {
 
     @Test
     fun `почта вместо адреса координатами не притворяется`() {
-        assertNull(MapLink.parse("tairbahi@gmail.com"))
+        assertNull(MapLink.parse("someone@example.invalid"))
     }
 
     @Test

@@ -465,6 +465,13 @@ data class Config(
         /** Старое небезопасное значение: сохраняется только для запрета при валидации. */
         const val DEV_SECRET = "dev-only-insecure-secret-change-me" // hardcode-ok: запрещённое значение, не ключ
 
+        /**
+         * Пароли БД, которые видны в открытом репозитории или подбираются
+         * первыми. Локальный docker-compose.yml подставляет первый из них,
+         * поэтому на боевом или публичном сервере они запрещены.
+         */
+        val KNOWN_DB_PASSWORDS = setOf("sarqyt-local", "sarqyt", "postgres", "password") // hardcode-ok: запрещённые значения, не ключи
+
         /** Короткий секрет подбирается офлайн по любому выданному токену. */
         const val MIN_SECRET_LENGTH = 32
 
@@ -550,6 +557,14 @@ data class Config(
                 "при $serverInstances инстансах каждый лимит фактически умножается на $serverInstances " +
                 "(подбор кода входа получает в $serverInstances раз больше попыток). " +
                 "Перенеси RateLimiter в общее хранилище (Redis) перед горизонтальным масштабированием."
+        }
+        require(jwtSecret != DEV_SECRET) {
+            "JWT_SECRET равен отладочному значению из открытого репозитория — с ним подделывается " +
+                "любой токен входа. Оставь JWT_SECRET пустым: локально ключ сгенерируется сам."
+        }
+        require(!((isProduction || isPublicDeployment) && databasePassword in KNOWN_DB_PASSWORDS)) {
+            "DATABASE_PASSWORD — известное значение из открытого репозитория. " +
+                "Сгенерируй новый: openssl rand -base64 24, и смени его в Postgres."
         }
         require(!(isProduction && (jwtSecretGenerated || jwtSecret == DEV_SECRET))) {
             "JWT_SECRET не задан, а боевой режим включён. Сгенерируй: openssl rand -base64 36"
