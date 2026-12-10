@@ -37,7 +37,7 @@ zxingEmbedded = "4.3.0"
 installReferrer = "2.2"
 serializationJson = "1.9.0"
 # Multiplatform-версии androidx-библиотек от JetBrains: те же API, но с iOS-таргетами.
-lifecycleMultiplatform = "2.10.0"
+lifecycleMultiplatform = "2.11.0"
 coil3 = "3.3.0"
 okio = "3.9.1"
 # ── Бэкенд ───────────────────────────────────────────────────────────────────
