@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────
 # Этап 1: сборка Kotlin/JS бандла
 # ─────────────────────────────────────────────────────────────
-FROM eclipse-temurin:17-jdk AS build
+FROM eclipse-temurin:24-jdk AS build
 
 WORKDIR /src
 
